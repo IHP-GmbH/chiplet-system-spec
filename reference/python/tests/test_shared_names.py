@@ -23,7 +23,8 @@ contract: its form name, its out lists and its table of bound rows are
 pinned, so the form cannot move without a new name. Release 1.27.0 made it
 die-content/v2: the digest map's row field, its two value prefixes, the
 stamped kinds and the header entries their canons drop, and the keys that
-make an object a candidate. A value
+make an object a candidate. Release 1.28.0 added the die abstract's two
+file names, its schema name and its version. A value
 that moves fails here, at any depth and by type as well as by value, and so
 does a public name added or removed.
 """
@@ -51,6 +52,10 @@ GOLDEN = {
         "PADMAP": "padmap.json",
         "BUILD_RECORD": "build-record.json",
         "CONTRACT": "die-contract.json",
+        "ABSTRACT_JSON": "abstract.json",
+        "ABSTRACT_GDS": "abstract.gds",
+        "ABSTRACT_SCHEMA": "chiplet_die.abstract",
+        "ABSTRACT_VERSION": "1.0",
         "CHECKS_VERSION": "1.0",
         "LVS_RUN_CHECKS": ("deck_log", "options", "deck_input", "ports", "view_receipt", "view_rehash",
                            "view_xor", "design_cdl", "deck_tree_at_build"),

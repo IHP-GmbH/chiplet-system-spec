@@ -1,0 +1,294 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ihp.example/chiplet-spec/die_abstract.schema.json",
+  "title": "Die abstract (abstract.json)",
+  "description": "A die's outline and pins in database units of its own frame, written beside the die's ready files from its die contract and pin list; no geometry is read from the layout. abstract.gds is drawn from this document alone. Every coordinate is an integer in units of dbu_um, in the die's local GDS frame. Structural validation only: that each pin is a terminal of the contract and a row of the pin list, that each shape is that row's opening, that a pin's layer is one of layers, and that the sources digests are those files' are checked by the consumer that holds the files, not here. Unknown additive fields are allowed. A value outside a listed set (a layer purpose, a role, a direction, a shape kind) is refused: a minor that adds one updates this schema. Consumers apply the shared contract version policy before reading.",
+  "type": "object",
+  "required": [
+    "schema",
+    "version",
+    "chiplet_name",
+    "top_cell",
+    "dbu_um",
+    "frame",
+    "outline",
+    "layers",
+    "pins",
+    "obstructions",
+    "bumps",
+    "sources"
+  ],
+  "properties": {
+    "schema": {
+      "const": "chiplet_die.abstract"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?(?![\\s\\S])",
+      "description": "Contract version under docs/VERSION_POLICY.md: check_contract_version accepts the supported major, warns once on a newer minor, and refuses other majors; PATCH is ignored. Supported: 1.0."
+    },
+    "chiplet_name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The die contract's die.name."
+    },
+    "top_cell": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The die contract's die.top_cell; abstract.gds names its one structure after it, with _ABSTRACT appended."
+    },
+    "dbu_um": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Micrometres per database unit."
+    },
+    "frame": {
+      "const": "die_local_gds_origin",
+      "description": "The die contract's die.frame."
+    },
+    "outline": {
+      "type": "object",
+      "required": [
+        "polygon_dbu"
+      ],
+      "properties": {
+        "polygon_dbu": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/point"
+          },
+          "minItems": 3,
+          "description": "The die's outline as a closed polygon, its first point not repeated. Version 1.0 writers give the pin list's die box as four points."
+        }
+      }
+    },
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Every layer pair the document draws on, with what it is drawn for. Layers carry no name: the die contract states none.",
+      "items": {
+        "type": "object",
+        "required": [
+          "gds_layer",
+          "gds_datatype",
+          "purpose"
+        ],
+        "properties": {
+          "gds_layer": {
+            "$ref": "#/$defs/gds_number"
+          },
+          "gds_datatype": {
+            "$ref": "#/$defs/gds_number"
+          },
+          "purpose": {
+            "enum": [
+              "pin",
+              "boundary",
+              "blockage"
+            ]
+          }
+        }
+      }
+    },
+    "pins": {
+      "type": "array",
+      "description": "One entry per pin-list row, joined to its die contract terminal by (name, pad_index).",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "pad_index",
+          "role",
+          "direction",
+          "shapes"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The terminal's name."
+          },
+          "pad_index": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The terminal's pad_index."
+          },
+          "port": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The terminal's port, when it states one."
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The terminal's ordinal in its port, when it states one."
+          },
+          "net": {
+            "type": "string",
+            "description": "The pin-list row's net, when it states one, as written: an empty net is kept."
+          },
+          "role": {
+            "enum": [
+              "signal",
+              "power",
+              "ground",
+              "no_connect"
+            ],
+            "description": "The die contract terminal's role, in the contract's words."
+          },
+          "direction": {
+            "enum": [
+              "input",
+              "output",
+              "bidir",
+              "analog",
+              "none"
+            ],
+            "description": "The die contract terminal's direction, in the contract's words."
+          },
+          "supply_domain": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The terminal's supply domain, when it states one."
+          },
+          "volts": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The supply domain's volts, when the contract states supply_domains; never on a signal pin."
+          },
+          "shapes": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "layer",
+                "kind",
+                "points_dbu"
+              ],
+              "properties": {
+                "layer": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "$ref": "#/$defs/gds_number"
+                    },
+                    {
+                      "$ref": "#/$defs/gds_number"
+                    }
+                  ],
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "description": "The shape's [gds_layer, gds_datatype]."
+                },
+                "kind": {
+                  "enum": [
+                    "rect"
+                  ],
+                  "description": "rect at version 1.0."
+                },
+                "points_dbu": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/point"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "description": "The rect's lower-left and upper-right corners."
+                }
+              }
+            }
+          }
+        },
+        "dependentRequired": {
+          "volts": [
+            "supply_domain"
+          ]
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "role": {
+                  "const": "signal"
+                }
+              },
+              "required": [
+                "role"
+              ]
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "volts"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    "obstructions": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "description": "Version 1.0 writers leave it empty: no die source states one."
+    },
+    "bumps": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "description": "Version 1.0 writers leave it empty: bumps are the interposer's, not the die's."
+    },
+    "sources": {
+      "type": "object",
+      "required": [
+        "pins_sha256",
+        "contract_sha256"
+      ],
+      "description": "The raw sha256 of the bytes the document was drawn from or written beside, as they sit in the die folder.",
+      "properties": {
+        "pins_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "contract_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "layout_sha256": {
+          "$ref": "#/$defs/sha256",
+          "description": "layout.gds, when the die folder holds one; the consumer that holds the folder checks that it does."
+        },
+        "declaration_sha256": {
+          "$ref": "#/$defs/sha256",
+          "description": "The declaration of a die built by its partner rather than by the die flow, as the die's build record names it."
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "gds_number": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 32767
+    },
+    "point": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "integer"
+        }
+      ],
+      "minItems": 2,
+      "maxItems": 2
+    }
+  }
+}

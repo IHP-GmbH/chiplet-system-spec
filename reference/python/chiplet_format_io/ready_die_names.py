@@ -29,6 +29,10 @@ __all__ = [
     "PADMAP",
     "BUILD_RECORD",
     "CONTRACT",
+    "ABSTRACT_JSON",
+    "ABSTRACT_GDS",
+    "ABSTRACT_SCHEMA",
+    "ABSTRACT_VERSION",
     "CHECKS_VERSION",
     "LVS_RUN_CHECKS",
     "CHECKS_VERSION_NOT_CHECKED",
@@ -109,6 +113,18 @@ INVENTORY = "pins.json"
 PADMAP = "padmap.json"
 BUILD_RECORD = "build-record.json"
 CONTRACT = "die-contract.json"
+
+#: The die abstract, the two files a die directory carries beside its ready
+#: files when its producer wrote them: the outline and pins in database units
+#: (``schemas/die_abstract.schema.json``) and the GDS drawn from that document
+#: alone. They are optional: a ready die is the four files above, with or
+#: without the pair. The document names itself by :data:`ABSTRACT_SCHEMA` and
+#: states its version, read under the shared version policy against
+#: :data:`ABSTRACT_VERSION`.
+ABSTRACT_JSON = "abstract.json"
+ABSTRACT_GDS = "abstract.gds"
+ABSTRACT_SCHEMA = "chiplet_die.abstract"
+ABSTRACT_VERSION = "1.0"
 
 #: The ``checks`` block the emitter writes into its build record, beside
 #: ``view``: its version, and the LVS run checks of that version, in the order
