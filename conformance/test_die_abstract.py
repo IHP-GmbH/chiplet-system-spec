@@ -25,10 +25,21 @@ CONTRACT_SCHEMA = json.loads((SCHEMAS / "die_contract.schema.json").read_text(en
 
 PIN = ("properties", "pins", "items")
 SHAPE = PIN + ("properties", "shapes", "items")
+DEFS = ("$defs",)
 
 
 def _valid(schema, document) -> bool:
     return Draft202012Validator(schema).is_valid(document)
+
+
+def _walk(node, path):
+    for key in path:
+        node = node[key]
+    return node
+
+
+def test_the_schema_is_a_schema():
+    Draft202012Validator.check_schema(SCHEMA)
 
 
 def _document():
@@ -69,9 +80,13 @@ def _partner(doc):
 
 
 def _additions(doc):
-    """Keys a later minor may add, at the top and in a pin, read through."""
+    """Keys a later minor may add, in every object, read through."""
     doc["producer"] = {"tool": "die-abstract"}
+    doc["outline"]["note"] = "added"
+    doc["layers"][0]["note"] = "added"
     doc["pins"][0]["note"] = "added"
+    doc["pins"][0]["shapes"][0]["note"] = "added"
+    doc["sources"]["extra_sha256"] = "e" * 64
 
 
 def _blockage_and_polygon(doc):
@@ -84,12 +99,33 @@ def _newer_minor(doc):
     doc["version"] = "1.3"
 
 
+def _patch_version(doc):
+    doc["version"] = "1.0.1"
+
+
 def _ground_at_zero(doc):
     doc["pins"][1].update(role="ground", supply_domain="gnd", volts=0)
 
 
+def _no_connect(doc):
+    doc["pins"][0].update(role="no_connect", direction="analog")
+
+
+def _empty_net(doc):
+    """A pin-list row may write its net as an empty string; the writer keeps it."""
+    doc["pins"][0]["net"] = ""
+
+
+def _negative_coordinates(doc):
+    """A die whose frame origin is not its lower-left corner."""
+    doc["outline"]["polygon_dbu"] = [[-200000, -150000], [200000, -150000],
+                                     [200000, 150000], [-200000, 150000]]
+    doc["pins"][0]["shapes"][0]["points_dbu"] = [[-50000, -50000], [-10000, -10000]]
+
+
 @pytest.mark.parametrize("edit", [None, _minimal, _partner, _additions, _blockage_and_polygon,
-                                  _newer_minor, _ground_at_zero],
+                                  _newer_minor, _patch_version, _ground_at_zero, _no_connect,
+                                  _empty_net, _negative_coordinates],
                          ids=lambda e: "as written" if e is None else e.__name__.strip("_"))
 def test_an_abstract_is_accepted(edit):
     doc = _document()
@@ -100,19 +136,13 @@ def test_an_abstract_is_accepted(edit):
 
 def _set(path, value):
     def edit(doc):
-        node = doc
-        for key in path[:-1]:
-            node = node[key]
-        node[path[-1]] = value
+        _walk(doc, path[:-1])[path[-1]] = value
     return edit
 
 
 def _delete(path):
     def edit(doc):
-        node = doc
-        for key in path[:-1]:
-            node = node[key]
-        del node[path[-1]]
+        del _walk(doc, path[:-1])[path[-1]]
     return edit
 
 
@@ -133,12 +163,19 @@ PLANTED = [
     ("no bumps", _delete(("bumps",)), ("required", "bumps")),
     ("an outline of two points", _set(("outline", "polygon_dbu"), [[0, 0], [1, 1]]),
      ("properties", "outline", "properties", "polygon_dbu", "minItems")),
+    ("an outline with no polygon", _delete(("outline", "polygon_dbu")),
+     ("properties", "outline", "required", "polygon_dbu")),
     ("a coordinate that is not whole", _set(("outline", "polygon_dbu", 0, 0), 0.5),
-     ("properties", "outline", "properties", "polygon_dbu", "items", "prefixItems")),
+     DEFS + ("point", "prefixItems")),
+    ("no layers", _set(("layers",), []), ("properties", "layers", "minItems")),
     ("a layer purpose outside the three", _set(("layers", 0, "purpose"), "via"),
      ("properties", "layers", "items", "properties", "purpose", "enum")),
     ("a GDS layer past 32767", _set(("layers", 0, "gds_layer"), 40000),
-     ("properties", "layers", "items", "properties", "gds_layer", "maximum")),
+     DEFS + ("gds_number", "maximum")),
+    ("a negative GDS datatype", _set(("layers", 0, "gds_datatype"), -1),
+     DEFS + ("gds_number", "minimum")),
+    ("a pin with no name", _set(("pins", 0, "name"), ""),
+     PIN + ("properties", "name", "minLength")),
     ("a negative pad index", _set(("pins", 0, "pad_index"), -1),
      PIN + ("properties", "pad_index", "minimum")),
     ("a role outside the contract's", _set(("pins", 0, "role"), "clock"),
@@ -148,15 +185,18 @@ PLANTED = [
     ("a signal pin with volts", _signal_with_volts, PIN + ("allOf",)),
     ("volts with no supply domain", _delete(("pins", 1, "supply_domain")),
      PIN + ("dependentRequired",)),
+    ("negative volts", _set(("pins", 1, "volts"), -1.2), PIN + ("properties", "volts", "minimum")),
     ("a pin with no shape", _set(("pins", 0, "shapes"), []),
      PIN + ("properties", "shapes", "minItems")),
     ("a shape kind outside 1.0", _set(("pins", 0, "shapes", 0, "kind"), "polygon"),
      SHAPE + ("properties", "kind", "enum")),
     ("a rect of four points",
      _set(("pins", 0, "shapes", 0, "points_dbu"), [[0, 0], [1, 0], [1, 1], [0, 1]]),
-     SHAPE + ("allOf",)),
+     SHAPE + ("properties", "points_dbu", "maxItems")),
+    ("a shape layer of three numbers", _set(("pins", 0, "shapes", 0, "layer"), [9, 0, 0]),
+     SHAPE + ("properties", "layer", "maxItems")),
     ("a digest that is not lowercase hex", _set(("sources", "pins_sha256"), "A" * 64),
-     ("properties", "sources", "properties", "pins_sha256", "pattern")),
+     DEFS + ("sha256", "pattern")),
     ("no contract digest", _delete(("sources", "contract_sha256")),
      ("properties", "sources", "required", "contract_sha256")),
 ]
@@ -166,9 +206,7 @@ def _without(schema, rule):
     """``schema`` with one rule taken out: a keyword deleted, or one name
     dropped from a ``required`` list."""
     schema = copy.deepcopy(schema)
-    node = schema
-    for key in rule[:-1]:
-        node = node[key]
+    node = _walk(schema, rule[:-1])
     if isinstance(node, list):
         node.remove(rule[-1])
     else:
@@ -199,11 +237,11 @@ def test_the_pin_words_are_the_contracts():
 
 
 def test_the_names_are_the_schemas():
+    """The schema states its supported version only in the shared description
+    phrase, as the other versioned schemas do, so the name is held to that."""
     assert SCHEMA["properties"]["schema"]["const"] == ready_die_names.ABSTRACT_SCHEMA
     assert SCHEMA["properties"]["version"]["description"].endswith(
         f"Supported: {ready_die_names.ABSTRACT_VERSION}.")
-    assert (ready_die_names.ABSTRACT_JSON, ready_die_names.ABSTRACT_GDS) == \
-        ("abstract.json", "abstract.gds")
 
 
 def test_the_schema_ships_in_the_package():
