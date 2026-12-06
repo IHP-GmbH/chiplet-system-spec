@@ -54,6 +54,12 @@ What the sheet says:
   line, unless its pads share one name (``open_shared_pads``: connect it or
   tie it to a rail). A flag on no pin of its symbol is ``unknown_terminal``,
   as a net's endpoint is.
+- Read into its project file, a die the file already draws from the same
+  folder keeps what the file leaves open. A port the file states in no block
+  (:func:`stated_ports`), every pin of which the sheet leaves bare, is still
+  unwired: no edit. An empty ``Thickness_um`` on such a die, where the file
+  leaves the thickness open, stays open. A stated port left bare, a stated
+  thickness blanked, and a die new on the sheet are refused as above.
 - Passed a previous form, the one that produced the current source, a symbol
   whose ``instance_id`` (its ``key`` on a KiCad form) that form has under
   another reference is ``reference_changed`` (set the reference back). A tool
@@ -175,7 +181,7 @@ class ClassicDie:
     die: str                # the Die field, a folder relative to the project file
     folder: DieFolder
     method: str
-    thickness: Decimal      # um
+    thickness: Optional[Decimal]    # um; None: open, as the file leaves it
 
 
 @dataclass(frozen=True)
@@ -212,6 +218,9 @@ class ClassicSheet:
     #: Every net the system elaborates, named as the planner names it, with
     #: its die terminals: what the written file must give back.
     nets: Mapping[str, FrozenSet[Terminal]]
+    #: The ports (``U1.CLK``) the file states in no block and the sheet leaves
+    #: bare: still unwired, so the written file leaves them unaccounted.
+    unwired: FrozenSet[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -225,6 +234,42 @@ class _Part:
 
 def _natural_pair(item: Tuple[str, Any]):
     return natural(item[0])
+
+
+def stated_ports(source: Source) -> FrozenSet[Port]:
+    """Every die port the file states in a block: a link, a bus, a rail,
+    ``open``, ``alone``, an external edge or ``unplaced.pins``. A port in
+    none of them is one the file leaves unwired."""
+    refs = [r for link in source.links for r in (link.a, link.b)]
+    refs += [PortRef(end, name) for bus in source.buses for name in bus.ports
+             for end in bus.ends]
+    refs += [r for rail in source.rails for r in rail.ports]
+    refs += [r for item in source.alone + source.open for r in item.refs]
+    entries = [e for edge in (source.external.edges if source.external else ())
+               for e in edge.entries]
+    entries += list(source.unplaced.pins) if source.unplaced else []
+    refs += [e for e in entries if isinstance(e, PortRef)]
+    return frozenset((r.instance, r.port) for r in refs)
+
+
+@dataclass(frozen=True)
+class _Held:
+    """What the project file leaves open on a die it already draws: the
+    folder it draws it from, whether its thickness is open, and the ports it
+    states."""
+
+    folder: Path
+    thickness_open: bool
+    stated: FrozenSet[str]
+
+
+def _held(source: Optional[Source]) -> Dict[str, _Held]:
+    if source is None:
+        return {}
+    stated = stated_ports(source)
+    return {d.id: _Held((source.folder / d.die).resolve(), d.thickness is None,
+                        frozenset(port for inst, port in stated if inst == d.id))
+            for d in source.dies}
 
 
 class PadsDiffer(Exception):
@@ -294,8 +339,11 @@ def _field(fields: Tuple[Tuple[str, str], ...], name: str) -> Optional[str]:
 class _Reader:
     def __init__(self, form: ConnectivityForm, folder: Path, given: str,
                  registry: Optional[str], methods: Optional[Callable[[str], Sequence[str]]],
-                 previous: Optional[ConnectivityForm] = None):
+                 previous: Optional[ConnectivityForm] = None,
+                 source: Optional[Source] = None):
         self.form, self.folder, self.given, self.registry = form, folder, given, registry
+        #: The dies the project file draws, as it draws them (none without it).
+        self.held = _held(source)
         #: instance_id (a KiCad symbol's key) -> the reference the previous form
         #: had it under. Empty when no previous form was given, which is what
         #: makes the check a no-op.
@@ -310,13 +358,14 @@ class _Reader:
                                           if r.get("code") != "duplicate_reference"]
         self.dies: Dict[str, DieFolder] = {}
         self.die_path: Dict[str, str] = {}    # ref: the Die field
-        self.fields: Dict[str, Tuple[str, Decimal]] = {}    # ref: (method, thickness)
+        self.fields: Dict[str, Tuple[str, Optional[Decimal]]] = {}    # ref: (method, thickness)
         self.pads: Dict[str, Tuple[str, Optional[str]]] = {}    # ref: (pin, edge)
         self.cache: Dict[Path, Union[DieFolder, UnportedPad, str]] = {}
         #: Each die terminal's part in the system, and the terminals on a
         #: refused net, which the wiring check leaves to that refusal.
         self.part: Dict[Terminal, _Part] = {}
         self.dropped: Set[Terminal] = set()
+        self.unwired: Set[str] = set()
 
     def refuse(self, code: str, message: str, **where: str) -> None:
         self.out.append(refusal(code, message, **where))
@@ -457,6 +506,11 @@ class _Reader:
         method, thickness = _field(fields, "Method"), _field(fields, "Thickness_um")
         if method is None:
             self.method_missing(ref, folder)
+        held = self.kept(ref)
+        if thickness is None and held is not None and held.thickness_open:
+            if method is not None:
+                self.fields[ref] = (method, None)
+            return
         if thickness is None:
             self.refuse("thickness_missing",
                         f"{ref} ({folder.top_cell}) has no Thickness_um; fill it with the die's "
@@ -468,6 +522,14 @@ class _Reader:
             thickness = None
         if method is not None and thickness is not None:
             self.fields[ref] = (method, Decimal(thickness))
+
+    def kept(self, ref: str) -> Optional[_Held]:
+        """The file's die ``ref`` when the sheet draws it from the same
+        folder, else None."""
+        held = self.held.get(ref)
+        if held is None or (self.folder / self.die_path[ref]).resolve() != held.folder:
+            return None
+        return held
 
     def method_missing(self, ref: str, folder: DieFolder) -> None:
         tech = folder.technology
@@ -675,6 +737,11 @@ class _Reader:
                                 "whole, every pin to the same net or every pin flagged",
                                 component=ref, port=f"{ref}.{port.name}")
                     continue
+                held = self.kept(ref)
+                if (not kinds and not any(t in flagged for t in terms) and held is not None
+                        and port.name not in held.stated):
+                    self.unwired.add(f"{ref}.{port.name}")
+                    continue        # the file leaves it unwired, and so does the sheet
                 if all(t in flagged for t in terms):
                     nums = port.pads
                     if len(set(nums)) != len(nums):
@@ -719,12 +786,13 @@ class _Reader:
             dies=dies, links=tuple(links), rails=tuple(rails), open=tuple(opened),
             pads=tuple(ExternalPad(pad, entry, self.pads[pad][1])
                        for pad, entry in sorted(pads, key=_natural_pair)),
-            nets=nets)
+            nets=nets, unwired=frozenset(self.unwired))
 
 
 def read_classic_sheet(form_path, folder, given: str, *, registry: Optional[str] = None,
                        methods: Optional[Callable[[str], Sequence[str]]] = None,
-                       previous: Optional[Union[str, Path]] = None) -> ClassicSheet:
+                       previous: Optional[Union[str, Path]] = None,
+                       source: Optional[Source] = None) -> ClassicSheet:
     """The system the classic sheet in ``form_path`` (form 1.2) draws, its die
     folders read from ``folder`` (the project file's), or
     :class:`SchematicImportRefused` with every reason it cannot be read.
@@ -733,10 +801,12 @@ def read_classic_sheet(form_path, folder, given: str, *, registry: Optional[str]
     missing, with the ids ``methods`` gives for the die's technology when it
     is given. ``previous``, when given, is the form that produced the current
     source: a symbol whose key it holds under another reference is
-    ``reference_changed``. Nothing is written."""
+    ``reference_changed``. ``source``, when given, is the project file the
+    sheet is read into: a die it draws from the same folder keeps what it
+    leaves open. Nothing is written."""
     prior = load_form(previous, CLASSIC) if previous is not None else None
     return _Reader(load_form(form_path, CLASSIC), Path(folder), given, registry,
-                   methods, prior).sheet()
+                   methods, prior, source).sheet()
 
 
 # ----------------------------------------------------------------------
@@ -813,15 +883,15 @@ def _edits(source: Source, sheet: ClassicSheet) -> Tuple[Edit, ...]:
 
 
 def _prove(text: str, path, sheet: ClassicSheet) -> None:
-    """The written file passes tier 1 read as unplaced, and its nets are the
-    sheet's."""
+    """The written file passes tier 1 read as unplaced, but for the ports it
+    leaves unwired as the sheet does, and its nets are the sheet's."""
     source, findings = check_text(text, path)
     if source is None or findings:
         raise EditRefused([EditFinding("not_expressible", f.line, None,
                                        "The file cannot hold the sheet: " + f.message)
                            for f in findings])
     try:
-        _topology, planned = planned_nets(source, unplaced=True)
+        _topology, planned = planned_nets(source, unplaced=True, unwired=sheet.unwired)
     except PlanRefused as exc:
         raise EditRefused([EditFinding("not_expressible", f.line, None,
                                        "The file cannot hold the sheet: " + f.message)
@@ -860,7 +930,7 @@ def classic_edits(data: bytes, *, path: Union[str, Path], form: Union[str, Path]
     try:
         sheet = read_classic_sheet(form, source.folder, Path(path).name,
                                    registry=source.registry, methods=methods,
-                                   previous=previous)
+                                   previous=previous, source=source)
     except SchematicImportRefused as exc:
         raise EditRefused([_finding(r, source) for r in exc.refusals]) from exc
     edits = _edits(source, sheet)
@@ -881,4 +951,5 @@ __all__ = [
     "MethodCatalog",
     "classic_edits",
     "read_classic_sheet",
+    "stated_ports",
 ]
