@@ -8,6 +8,7 @@ import difflib
 import hashlib
 import io
 import os
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -81,14 +82,16 @@ def test_a_replaced_token_keeps_the_rest_of_its_line():
 
 
 def test_an_edit_keeps_a_rail_s_volts():
-    """A 1.2 rail's volts sits between its class and its ports, and no sheet
-    edit replaces it: renaming the rail keeps it."""
+    """A 1.2 rail's volts sits between its class and its ports: renaming the
+    rail keeps it, and replacing it rewrites that number only (a classic sheet
+    sets a rail's volts)."""
     v12 = ECHO.replace(b'format_version: "1.1"', b'format_version: "1.2"').replace(
         b"{name: V12, class: power, ports", b"{name: V12, class: power, volts: 1.2, ports")
     text = patch_system(v12, [Replace("rails", "V12", "name", "VCORE")]).text
     assert b"{name: VCORE, class: power, volts: 1.2, ports: [U1.VDD]}" in text
-    with pytest.raises(ValueError, match="'volts' cannot be replaced"):
-        patch_system(v12, [Replace("rails", "V12", "volts", 1.25)])
+    text = patch_system(v12, [Replace("rails", "V12", "volts", Decimal("1.25"))]).text
+    assert text == v12.replace(b"volts: 1.2,", b"volts: 1.25,")
+    assert patch_system(v12, [Replace("rails", "V12", "volts", Decimal("1.20"))]).text == v12
 
 
 def test_an_edit_keeps_a_rail_s_routing_requirement_and_a_new_rail_writes_one():
@@ -205,7 +208,7 @@ def test_a_link_whose_net_is_the_default_is_inserted_without_it():
 
 @pytest.mark.parametrize("edits,needle", [
     ([Replace("dies", "U9", "at", (0, 0))], "dies has no item 'U9'"),
-    ([Replace("dies", "U2", "die", "inputs/dies/OTHER")], "field 'die' cannot be replaced"),
+    ([Replace("dies", "U2", "id", "U3")], "field 'id' cannot be replaced"),
     ([Replace("rails", "GND", "ports", None)], "field 'ports' is required"),
     ([Insert("dies", (("id", "U3"),))], "cannot be inserted into 'dies'"),
     ([Insert("rails", (("name", "GND"), ("class", "ground"), ("ports", ["U1.VSS"])))],

@@ -379,7 +379,7 @@ def test_placement_is_kept_on_a_re_import(tmp_path):
     placed = _place(d)
     assert "at: [1000, 1000], rotation: 180" in placed
     assert d.edits() == ()
-    d.fields("U2", method="cupillar_opt2")   # any change: the dies are written again
+    d.fields("U2", method="cupillar_opt2")   # a change on the die keeps its place
     text = d.write()
     assert "{id: U2, die: dies/ECHO, at: [1000, 1000], rotation: 180, method: cupillar_opt2" in text
     assert "      south: [U2.STATUS]\n" in text and "unplaced" not in text
