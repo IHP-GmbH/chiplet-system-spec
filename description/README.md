@@ -78,6 +78,21 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   keeps each die's placement while its folder is the same, and a bus or a
   range of links the file writes while the sheet still draws it; the same
   sheet read again writes nothing.
+  It also keeps what the file itself leaves open, for a die the file already
+  draws from the same folder: a port the file states in no block stays
+  unwired while the sheet leaves its pins bare, and an empty `Thickness_um`
+  stays open where the file gives no thickness. A stated port left bare, a
+  stated thickness blanked, or a die new on the sheet is refused as before.
+- `src/chiplet_system_description/classic_view.py` -- `classic_view(path)`:
+  the view of a project file that a classic sheet is drawn from, so the
+  untouched sheet reads back as no edit. It holds `view` (`classic/1`),
+  `body_form`, `body` (one symbol per die and per external entry, the nets
+  lane by lane with the planner's names, the rails and the open pins),
+  `bare` (the pins of ports the file leaves unaccounted) and `stamp` (the
+  file's sheet digest). A view is not a form: `body` sits under its own key
+  and the view has no `format`, so every form reader refuses it. A file
+  whose sheet would not read back is refused in its own words, among them
+  an `alone` port, a thickness of 0 and a name no sheet label can carry.
 - `src/chiplet_system_description/source/compare.py` -- `compare_nets`: two sources
   compared as the systems they elaborate to, one coded difference per connection that
   differs, ports named as the dies serve them. `scope="connections"` compares only
