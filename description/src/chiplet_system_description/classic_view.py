@@ -235,9 +235,10 @@ def _nets(name: str, source: Source, topology: Plan,
         net = external_net(pad.entry)
         if not is_sheet_name(net):
             raise ClassicViewRefused(_port_unwritable(name, source, pad.entry))
+        entry = ref_text(pad.entry)
         if net in holder:
-            raise ClassicViewRefused(_taken(name, pad.ref, net, holder[net]))
-        holder[net] = pad.ref
+            raise ClassicViewRefused(_taken(name, entry, net, holder[net]))
+        holder[net] = entry
         external.append(_net(net, _pins(folders, pad.entry) + [[pad.ref, "1"]]))
     return lanes + external + list(rails.values())
 
@@ -271,16 +272,17 @@ def _port_unwritable(name: str, source: Source, ref: PortRef) -> str:
             "[A-Za-z0-9_.+-] name.")
 
 
-def _taken(name: str, ref: str, net: str, holder: str) -> str:
-    """The refusal for external entry ``ref``'s net ``net``, which ``holder``
-    already holds: "link", "rail", or the designator of another entry."""
-    start = (f"{name}: on a classic sheet the external entry {ref} is drawn on a net named "
+def _taken(name: str, entry: str, net: str, holder: str) -> str:
+    """The refusal for external entry ``entry``'s net ``net``, which
+    ``holder`` already holds: "link", "rail", or another entry, each entry
+    as the file writes it."""
+    start = (f"{name}: on a classic sheet the external entry {entry} is drawn on a net named "
              f"{net}, and ")
     if holder == "link":
         return start + "a link's net already has that name. Give the link another net name."
     if holder == "rail":
         return start + "a rail already has that name. Rename the rail."
-    return (f"{name}: on a classic sheet the external entries {holder} and {ref} are both "
+    return (f"{name}: on a classic sheet the external entries {holder} and {entry} are both "
             f"drawn on a net named {net}. Change the id of one of the two dies.")
 
 

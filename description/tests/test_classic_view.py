@@ -150,7 +150,7 @@ def test_an_external_net_name_held_by_a_link_or_a_rail_is_refused(tmp_path, edit
     with pytest.raises(ClassicViewRefused) as refused:
         classic_view(_copy(tmp_path, *edits))
     assert str(refused.value) == (
-        "system.chiplet: on a classic sheet the external entry J1 is drawn on a net named "
+        "system.chiplet: on a classic sheet the external entry U1.CLK is drawn on a net named "
         f"U1_CLK, and {words}")
 
 
@@ -223,8 +223,8 @@ def test_two_external_entries_on_one_net_name_are_refused(tmp_path):
     write_die(tmp_path / "dies" / "WIDE_RX", "WIDE_RX", WIDE_RX + (
         ("X", "INPUT", "SIGNAL", "X", 1),))
     assert _refused(path) == (
-        "system.chiplet: on a classic sheet the external entries J1 and J2 are both drawn on a "
-        "net named U1_CLK_X. Change the id of one of the two dies.")
+        "system.chiplet: on a classic sheet the external entries U1_CLK.X and U1.CLK_X are both "
+        "drawn on a net named U1_CLK_X. Change the id of one of the two dies.")
 
 
 def test_a_link_net_a_sheet_cannot_carry_is_refused(tmp_path):
