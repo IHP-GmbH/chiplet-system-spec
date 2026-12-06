@@ -476,6 +476,47 @@ def test_a_die_drawn_from_another_folder_keeps_its_place(tmp_path):
         "die again."]
 
 
+def test_a_die_with_no_place_drawn_from_another_folder_says_nothing(tmp_path):
+    """No place to keep, so no note: only the folder line changes."""
+    d = two_die(tmp_path)
+    before = d.write()
+    shutil.copytree(tmp_path / "dies" / "ECHO", tmp_path / "dies" / "ECHO_B")
+    d.fields("U2", die="dies/ECHO_B")
+    said = []
+    d.path.write_bytes(patch_system(d.path.read_bytes(), d.edits(note=said.append)).text)
+    assert d.path.read_text(encoding="utf-8") == before.replace(
+        "{id: U2, die: dies/ECHO,", "{id: U2, die: dies/ECHO_B,")
+    assert said == []
+
+
+def test_a_die_drawn_from_another_folder_keeps_its_admission(tmp_path):
+    d = two_die(tmp_path)
+    d.write()
+    _place(d)
+    text = d.path.read_text(encoding="utf-8")
+    text = re.sub(r'format_version: "[^"]+"', 'format_version: "1.4"', text)
+    text = re.sub(r"(\{id: U2, [^}]*)\}", r"\1, admission: admission.json}", text)
+    d.path.write_text(text, encoding="utf-8")
+    (tmp_path / "admission.json").write_text(json.dumps(
+        {"reason": "r", "scope": "s", "not_verified": ["die DRC"]}), encoding="utf-8")
+    shutil.copytree(tmp_path / "dies" / "ECHO", tmp_path / "dies" / "ECHO_B")
+    d.fields("U2", die="dies/ECHO_B")
+    assert d.write() == text.replace("{id: U2, die: dies/ECHO,", "{id: U2, die: dies/ECHO_B,")
+
+
+def test_a_rail_keeps_its_edge_whatever_the_sheet_says(tmp_path):
+    d = two_die(tmp_path)
+    before = d.write()
+    assert "      west: [VDD, U1.CLK]\n" in before
+    said = []
+    d.fields("J1", edge="east")
+    assert d.edits(note=said.append) == ()
+    assert said == [
+        "the sheet gives VDD edge 'east' and the file 'west'. The file's edge is kept: a sheet "
+        "does not move a pad that already has an edge. To move VDD, move its entry from west to "
+        "east under system.external.edges in the file."]
+
+
 def test_an_entry_on_an_edge_keeps_it_while_its_die_is_unplaced(tmp_path):
     d = two_die(tmp_path)
     d.write()

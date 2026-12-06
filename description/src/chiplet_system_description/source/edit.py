@@ -528,8 +528,9 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
     other kind than ``design`` says is refused (``sheet_kind``). ``previous``
     is the form that produced the current source, passed on to a classic sheet.
     On a blank or generated sheet it is refused (``sheet_kind``). ``note``
-    is passed on to a classic sheet: it gets each line about an edit the
-    sheet asks for and the file keeps (a pad's edge).
+    is passed on to a classic sheet: it gets each line about what the file
+    keeps against the sheet (a placed die's place when its folder changes, a
+    pad's edge), as :func:`classic_edits` gives them.
     """
     text, _ = decode(data)
     from ..schematic_import import (SchematicImportRefused, load_form, read_blank_sheet,

@@ -818,24 +818,18 @@ def read_classic_sheet(form_path, folder, given: str, *, registry: Optional[str]
 # ----------------------------------------------------------------------
 # The edits
 # ----------------------------------------------------------------------
-def _wanted(source: Source, sheet: ClassicSheet, notes: List[str]) -> Tuple[Wanted, set]:
-    """What each block should hold, as the sheet draws it, and the ids of the
-    dies it keeps. The same id is the same die: a die the sheet still draws
-    under its id keeps its place, rotation and admission whatever its folder,
-    method or thickness, and a changed folder gets one line in ``notes``. A
-    rail the sheet still names keeps its routing requirement: the sheet shows
+def _wanted(source: Source, sheet: ClassicSheet) -> Wanted:
+    """What each block should hold, as the sheet draws it. The same id is the
+    same die: a die the sheet still draws under its id keeps its place,
+    rotation and admission whatever its folder, method or thickness. A rail
+    the sheet still names keeps its routing requirement: the sheet shows
     neither. A rail renamed on the sheet is another rail to the file, so its
     requirement is not carried."""
-    kept = set()
     have = {d.id: d for d in source.dies}
     turned = rotated(source)
     dies = []
     for die in sheet.dies:
         was = have.get(die.id)
-        if was is not None:
-            kept.add(die.id)
-            if was.die != die.die:
-                notes.append(_folder_kept(die.id, was.die, die.die))
         placed = was is not None and was.at is not None
         dies.append((("id", die.id), ("die", die.die),
                      ("at", was.at if placed else None),
@@ -851,15 +845,23 @@ def _wanted(source: Source, sheet: ClassicSheet, notes: List[str]) -> Tuple[Want
     pairs = {frozenset({ref_text(link.a), ref_text(link.b)}):
              (ref_text(link.a), ref_text(link.b), link.net) for link in sheet.links}
     return Wanted(rails=rails, pairs=pairs, alone=[], open=[ref_text(r) for r in sheet.open],
-                  dies=dies), kept
+                  dies=dies)
 
 
-def _rows(source: Source, sheet: ClassicSheet, kept: set, notes: List[str]) -> List[Edit]:
-    """The external rows the sheet's pads ask for, against the file's. An
-    entry the file holds on an edge keeps that edge, while the sheet still
-    draws its die (``kept``), placed or not, and a rail's always, whatever the
-    sheet's ``Edge`` says; where the sheet names another, ``notes`` gets one
-    line."""
+def _folder_notes(source: Source, sheet: ClassicSheet) -> List[str]:
+    """One note for each placed die the sheet draws under its id from a
+    folder the file writes otherwise (the ``die:`` text, as the edit writes
+    it). A die with no ``at`` has no place to keep, so it gets none."""
+    have = {d.id: d for d in source.dies}
+    return [_folder_changed(die.id, have[die.id].die, die.die) for die in sheet.dies
+            if die.id in have and have[die.id].at is not None and have[die.id].die != die.die]
+
+
+def _rows(source: Source, sheet: ClassicSheet) -> Tuple[List[Edit], List[str]]:
+    """The external rows the sheet's pads ask for, against the file's, and a
+    note for each pad whose ``Edge`` the file overrides. An entry the file has
+    on an edge keeps that edge, its die placed or not, whatever the sheet's
+    ``Edge`` says; a sheet that draws the pad draws its die."""
     external = source.external
     have = {edge.edge: [entry_text(e) for e in edge.entries]
             for edge in (external.edges if external else ())}
@@ -867,13 +869,13 @@ def _rows(source: Source, sheet: ClassicSheet, kept: set, notes: List[str]) -> L
     held_on = {entry: edge for edge, entries in have.items() for entry in entries}
     rows: Dict[str, List[str]] = {edge: [] for edge in EDGES}
     unplaced: List[str] = []
+    notes: List[str] = []
     for pad in sheet.pads:
         edge = pad.edge
-        if pad.entry in held_on and (
-                "." not in pad.entry or pad.entry.split(".", 1)[0] in kept):
+        if pad.entry in held_on:
             edge = held_on[pad.entry]
             if pad.edge is not None and pad.edge != edge:
-                notes.append(_edge_kept(pad.entry, pad.edge, edge))
+                notes.append(_edge_differs(pad.entry, pad.edge, edge))
         (rows[edge] if edge else unplaced).append(pad.entry)
     edits: List[Edit] = []
     for edge in EDGES:
@@ -883,10 +885,10 @@ def _rows(source: Source, sheet: ClassicSheet, kept: set, notes: List[str]) -> L
             edits.append(SetEntries(edge, tuple(now)))
     if unplaced != waiting:
         edits.append(SetEntries("unplaced", tuple(unplaced)))
-    return edits
+    return edits, notes
 
 
-def _folder_kept(die: str, old: str, new: str) -> str:
+def _folder_changed(die: str, old: str, new: str) -> str:
     return (f"{die} is now drawn from {new}; the file had {old}. Its at, rotation and pad "
             "edges are kept. If the new die does not fit there, chiplet-system-description "
             f"check says so. To place only {die} again, remove its at and rotation from the "
@@ -894,21 +896,23 @@ def _folder_kept(die: str, old: str, new: str) -> str:
             "places every die again.")
 
 
-def _edge_kept(entry: str, sheet_edge: str, file_edge: str) -> str:
+def _edge_differs(entry: str, sheet_edge: str, file_edge: str) -> str:
     return (f"the sheet gives {entry} edge {sheet_edge!r} and the file {file_edge!r}. The "
             "file's edge is kept: a sheet does not move a pad that already has an edge. "
             f"To move {entry}, move its entry from {file_edge} to {sheet_edge} under "
             "system.external.edges in the file.")
 
 
-def _edits(source: Source, sheet: ClassicSheet, notes: List[str]) -> Tuple[Edit, ...]:
+def _edits(source: Source, sheet: ClassicSheet) -> Tuple[Tuple[Edit, ...], List[str]]:
+    """The edits, and the notes for what the sheet asks and the file keeps."""
     if sheet.pads and source.external is None:
         raise EditRefused([EditFinding(
             "not_expressible", 0, None,
             f"The sheet draws {len(sheet.pads)} {EXT_PAD}(s) and the project file has no external "
             "block to hold them; add one with its profile (external: {profile: ...}).")])
-    wanted, kept = _wanted(source, sheet, notes)
-    return item_edits(source, wanted, _POLICY) + tuple(_rows(source, sheet, kept, notes))
+    rows, edge_notes = _rows(source, sheet)
+    return (item_edits(source, _wanted(source, sheet), _POLICY) + tuple(rows),
+            _folder_notes(source, sheet) + edge_notes)
 
 
 def _prove(text: str, path, sheet: ClassicSheet) -> None:
@@ -948,9 +952,10 @@ def classic_edits(data: bytes, *, path: Union[str, Path], form: Union[str, Path]
     ``resolver`` that is a :class:`MethodCatalog` lists the methods a die can
     take where its Method is missing; nothing else is read from it.
     ``previous`` is the form that produced the current source, as
-    :func:`read_classic_sheet` takes it. ``note`` is called with each line
-    the reader should see about an edit that is not made, once the edits
-    are proved (today: a sheet ``Edge`` that differs from the file's)."""
+    :func:`read_classic_sheet` takes it. ``note``, when given, is called with
+    each line the reader should see about what the file keeps against the
+    sheet, once the edits are proved: a placed die drawn from another folder
+    (its place is kept), and a sheet ``Edge`` that differs from the file's."""
     text, _ = decode(data)
     source, findings = check_text(text, path)
     if findings or source is None:
@@ -965,14 +970,14 @@ def classic_edits(data: bytes, *, path: Union[str, Path], form: Union[str, Path]
                                    previous=previous, source=source)
     except SchematicImportRefused as exc:
         raise EditRefused([_finding(r, source) for r in exc.refusals]) from exc
-    notes: List[str] = []
-    edits = _edits(source, sheet, notes)
+    edits, notes = _edits(source, sheet)
     written = text
     if edits:
         written, _ = decode(patch_system(data, edits, name=Path(path).name).text)
     _prove(written, path, sheet)
-    for line in notes if note else ():
-        note(line)
+    if note is not None:
+        for line in notes:
+            note(line)
     return edits
 
 
