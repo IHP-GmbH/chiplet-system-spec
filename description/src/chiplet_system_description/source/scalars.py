@@ -88,9 +88,10 @@ def quantized(value) -> Decimal:
 
 
 def same_number(a, b) -> bool:
-    """Whether ``a`` and ``b`` are the same number on the 1 nm grid, as the
-    system snaps a position or a size. Text that is no number is the same as
-    nothing; a number too long for the grid is compared exactly."""
+    """Whether ``a`` and ``b`` are the same number on the 1 nm grid, the
+    database unit the layout writes a position or a size on. Text that is no
+    number is the same as nothing; a number too long for the grid is compared
+    exactly."""
     try:
         x, y = (Decimal(v.strip()) if isinstance(v, str) else _decimal(v) for v in (a, b))
     except (InvalidOperation, TypeError, ValueError):
