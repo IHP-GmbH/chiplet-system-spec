@@ -16,9 +16,10 @@ fields (``at``, ``rotation``, the carrier size, the edge an entry sits on,
 The canonicalizers :func:`lanes`, :func:`refs` and :func:`number`, with the
 private ``_rows`` that orders the dies and rails by id or name, are the only
 place that orders or rewrites a field; :func:`sheet_items` composes them.
-Thickness and volts are exact, as the system keeps them (:mod:`.scalars`).
-A consumer that needs a lane's ends as written (the keys) calls :func:`lanes` with ``ends="ordered"``; the digest uses ``"unordered"``, as the
-lift matches a link by its two ends in either order.
+Thickness and volts are written as the system holds them (:mod:`.scalars`).
+A consumer that needs a lane's ends as written (the keys) calls :func:`lanes`
+with ``ends="ordered"``; the digest uses ``"unordered"``, as the lift matches a
+link by its two ends in either order.
 """
 from __future__ import annotations
 
@@ -43,7 +44,7 @@ _ENDS = ("unordered", "ordered")
 
 
 def number(value) -> Optional[str]:
-    """One written form of a thickness or volts, as the system keeps them
+    """One written form of a thickness or volts, as the system holds them
     (:func:`.scalars.exact`): 750 and 750.0 read alike, 750.0004 does not.
     None stays None (the field is absent)."""
     return None if value is None else exact(value)

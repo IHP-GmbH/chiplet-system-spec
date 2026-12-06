@@ -20,6 +20,7 @@ import pytest
 
 from chiplet_system_description.source import sheet_digest as module
 from chiplet_system_description.source.document import loads_source, read_source
+from chiplet_system_description.source.scalars import KEPT_AS_WRITTEN
 from chiplet_system_description.source.sheet_digest import (
     SHEET_DIGEST_VERSION, lanes, number, read_stamp, refs, sheet_digest, sheet_items)
 
@@ -220,8 +221,6 @@ INSIDE = {
     "lane added": ("    - {a: U2.d2d_s,", "    - {a: U1.d2d_t, b: U2.d2d_t, net: t}\n    - {a: U2.d2d_s,"),
     "rail class": ("{name: GND, class: ground,", "{name: GND, class: power,"),
     "rail volts": ("volts: 1.2,", "volts: 1.3,"),
-    "rail volts under a millivolt": ("volts: 1.2,", "volts: 1.2004,"),
-    "thickness under a nanometre": ("thickness: 750,", "thickness: 750.0004,"),
     "rail port": ("ports: [U1.VDD, U2.VDD]", "ports: [U1.VDD, U2.VDD, U2.VDD2]"),
     "rail name": ("{name: VDD, class: power", "{name: VCC, class: power"),
     "alone port": ("    - U2.spare0\n", "    - U2.spare0\n    - U2.spare1\n"),
@@ -237,6 +236,16 @@ def test_a_field_the_sheet_carries_moves_the_digest(case):
     if case == "rail name":
         text = _swap(text, ("west: [VDD, GND]", "west: [VCC, GND]"))
     assert _digest(text) != _digest(BASE)
+
+
+#: A change under the grid for each number the system keeps as read.
+UNDER_THE_GRID = {"thickness": ("thickness: 750,", "thickness: 750.0004,"),
+                  "volts": ("volts: 1.2,", "volts: 1.2004,")}
+
+
+@pytest.mark.parametrize("field", sorted(KEPT_AS_WRITTEN))
+def test_a_number_the_system_keeps_as_read_moves_the_digest_under_the_grid(field):
+    assert _digest(_swap(BASE, UNDER_THE_GRID[field])) != _digest(BASE)
 
 
 @pytest.mark.parametrize("case", ["lane net", "lane removed", "bus net", "open port"])

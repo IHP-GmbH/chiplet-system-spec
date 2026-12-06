@@ -106,15 +106,16 @@ def rotated(source: Source) -> FrozenSet[str]:
                      if isinstance(d, Mapping) and "rotation" in d)
 
 
-def _same(have: Any, want: Any, key: str = "") -> bool:
+def _same(have: Any, want: Any, key: str) -> bool:
+    """Whether field ``key``'s value is unchanged: a number the system keeps as
+    read by :func:`~.scalars.exact`, any other number on the grid."""
     if have is None or want is None:
         return have is None and want is None
-    if key in KEPT_AS_WRITTEN:
-        return same_exact(have, want)
     if isinstance(have, (tuple, list)):
-        return len(have) == len(want) and all(_same(h, w) for h, w in zip(have, want))
+        return len(have) == len(want) and all(_same(h, w, key) for h, w in zip(have, want))
     if isinstance(have, (int, float, Decimal)) and not isinstance(have, bool):
-        return same_number(str(have), str(want))
+        same = same_exact if key in KEPT_AS_WRITTEN else same_number
+        return same(str(have), str(want))
     return have == want
 
 

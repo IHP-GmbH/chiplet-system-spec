@@ -88,7 +88,7 @@ FIELDS = {
 class Replace:
     """Set ``field`` of ``item`` in ``block``. ``value`` is, by field: ``at`` an
     (x, y) pair of numbers, ``rotation`` one of 0, 90, 180, 270, ``thickness``
-    and ``volts`` a number (compared exactly, as the system keeps them:
+    and ``volts`` a number (compared as the system holds them:
     :mod:`.scalars`), ``ports`` the refs (rails) or port names (buses) in
     order, any other field a string, or None to drop an optional one (``at``
     included: the die is unplaced again)."""
