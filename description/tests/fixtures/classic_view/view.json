@@ -1,0 +1,251 @@
+{
+ "view": "classic/1",
+ "body_form": "1.4",
+ "body": {
+  "symbols": [
+   {
+    "ref": "U1",
+    "instance_id": "U1",
+    "part": {
+     "lib": "chiplet_dies",
+     "name": "WIDE_TX"
+    },
+    "fields": {
+     "Die": "dies/WIDE_TX",
+     "Method": "cupillar_opt1",
+     "Thickness_um": "750"
+    },
+    "pins": [
+     "PAD_CLK_0",
+     "PAD_DBG_0",
+     "PAD_DBG_1",
+     "PAD_SPARE_0",
+     "PAD_VDD_0",
+     "PAD_VIO_0",
+     "PAD_VSS_0",
+     "PAD_bus_0",
+     "PAD_bus_1",
+     "PAD_d2d_0"
+    ]
+   },
+   {
+    "ref": "U2",
+    "instance_id": "U2",
+    "part": {
+     "lib": "chiplet_dies",
+     "name": "WIDE_RX"
+    },
+    "fields": {
+     "Die": "dies/WIDE_RX",
+     "Method": "cupillar_opt1",
+     "Thickness_um": ""
+    },
+    "pins": [
+     "PAD_VDD_0",
+     "PAD_VSS_0",
+     "PAD_bus_0",
+     "PAD_bus_1",
+     "PAD_d2d_0"
+    ]
+   },
+   {
+    "ref": "J1",
+    "instance_id": "J1",
+    "part": {
+     "lib": "chiplet_system",
+     "name": "EXT_PAD"
+    },
+    "fields": {
+     "Edge": "west"
+    },
+    "pins": [
+     "1"
+    ]
+   },
+   {
+    "ref": "J2",
+    "instance_id": "J2",
+    "part": {
+     "lib": "chiplet_system",
+     "name": "EXT_PAD"
+    },
+    "fields": {
+     "Edge": "west"
+    },
+    "pins": [
+     "1"
+    ]
+   },
+   {
+    "ref": "J3",
+    "instance_id": "J3",
+    "part": {
+     "lib": "chiplet_system",
+     "name": "EXT_PAD"
+    },
+    "fields": {
+     "Edge": "east"
+    },
+    "pins": [
+     "1"
+    ]
+   },
+   {
+    "ref": "J4",
+    "instance_id": "J4",
+    "part": {
+     "lib": "chiplet_system",
+     "name": "EXT_PAD"
+    },
+    "fields": {
+     "Edge": ""
+    },
+    "pins": [
+     "1"
+    ]
+   }
+  ],
+  "nets": [
+   {
+    "name": "bus0",
+    "auto_named": false,
+    "endpoints": [
+     [
+      "U1",
+      "PAD_bus_0"
+     ],
+     [
+      "U2",
+      "PAD_bus_0"
+     ]
+    ]
+   },
+   {
+    "name": "bus1",
+    "auto_named": false,
+    "endpoints": [
+     [
+      "U1",
+      "PAD_bus_1"
+     ],
+     [
+      "U2",
+      "PAD_bus_1"
+     ]
+    ]
+   },
+   {
+    "name": "d2d",
+    "auto_named": false,
+    "endpoints": [
+     [
+      "U1",
+      "PAD_d2d_0"
+     ],
+     [
+      "U2",
+      "PAD_d2d_0"
+     ]
+    ]
+   },
+   {
+    "name": "U1_CLK",
+    "auto_named": false,
+    "endpoints": [
+     [
+      "U1",
+      "PAD_CLK_0"
+     ],
+     [
+      "J1",
+      "1"
+     ]
+    ]
+   },
+   {
+    "name": "VDD",
+    "auto_named": false,
+    "endpoints": [
+     [
+      "U1",
+      "PAD_VDD_0"
+     ],
+     [
+      "U2",
+      "PAD_VDD_0"
+     ],
+     [
+      "J2",
+      "1"
+     ]
+    ]
+   },
+   {
+    "name": "VIO",
+    "auto_named": false,
+    "endpoints": [
+     [
+      "U1",
+      "PAD_VIO_0"
+     ],
+     [
+      "J4",
+      "1"
+     ]
+    ]
+   },
+   {
+    "name": "GND",
+    "auto_named": false,
+    "endpoints": [
+     [
+      "U1",
+      "PAD_VSS_0"
+     ],
+     [
+      "U2",
+      "PAD_VSS_0"
+     ],
+     [
+      "J3",
+      "1"
+     ]
+    ]
+   }
+  ],
+  "rails": [
+   {
+    "name": "VDD",
+    "class": "power",
+    "volts": "1.2"
+   },
+   {
+    "name": "VIO",
+    "class": "power",
+    "volts": "3.3"
+   },
+   {
+    "name": "GND",
+    "class": "ground",
+    "volts": null
+   }
+  ],
+  "open": [
+   [
+    "U1",
+    "PAD_SPARE_0"
+   ]
+  ]
+ },
+ "bare": [
+  [
+   "U1",
+   "PAD_DBG_0"
+  ],
+  [
+   "U1",
+   "PAD_DBG_1"
+  ]
+ ],
+ "stamp": "sheet-digest/1:67bb850c87f2d37abbf12a2cfaa21868abaec3a3b14b747f25ed372404ff644b"
+}
