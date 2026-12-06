@@ -36,6 +36,8 @@ refused at import, so such a run still collects.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -52,8 +54,42 @@ FIXTURES_DIR = PACKAGE_ROOT / "tests" / "fixtures"
 READER_1_2 = FIXTURES_DIR / "reader_1_2"
 #: The connectivity form 1.3 reader, kept as files (see its PROVENANCE.md).
 READER_1_3 = FIXTURES_DIR / "reader_1_3"
+#: Every frozen reader, for the checks that hold for each.
+FROZEN_READERS = (READER_1_2, READER_1_3)
 #: The spec repository this package lives in.
 SPEC_ROOT = PACKAGE_ROOT.parent
+
+
+def verified_reader_src(reader: Path) -> Path:
+    """A frozen reader's ``src`` directory, once its files match its SHA256SUMS:
+    none differs, none is added, none is missing."""
+    listed = {}
+    for line in (reader / "SHA256SUMS").read_text("utf-8").splitlines():
+        digest, name = line.split("  ", 1)
+        listed[name] = digest
+    present = {p.relative_to(reader).as_posix()
+               for p in (reader / "src").rglob("*") if p.is_file()
+               and "__pycache__" not in p.parts}
+    assert present == set(listed), f"the frozen reader {reader.name} gained or lost a file"
+    for name, digest in listed.items():
+        assert hashlib.sha256((reader / name).read_bytes()).hexdigest() == digest, name
+    return reader / "src"
+
+
+def run_frozen(reader: Path, code: str, *args: str, cwd: Path) -> str:
+    """Run ``code`` with the frozen reader as the only package on the path,
+    after its files are verified; its stdout. The code's first printed JSON
+    value must start with the imported package's ``__file__``, which is checked
+    to lie inside the copy."""
+    src = verified_reader_src(reader)
+    # No bytecode, so no __pycache__ appears in the hashed tree.
+    env = dict(os.environ, PYTHONPATH=str(src), PYTHONDONTWRITEBYTECODE="1")
+    run = subprocess.run([sys.executable, "-c", code, *args], capture_output=True,
+                         text=True, env=env, cwd=cwd, timeout=120)
+    assert run.returncode == 0, run.stderr
+    imported = json.loads(run.stdout)[0]
+    assert Path(imported).is_relative_to(src), imported
+    return run.stdout
 
 
 def spec_path(rel: str) -> Path:

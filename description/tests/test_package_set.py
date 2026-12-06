@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 IHP GmbH
-"""What an install of this package ships: src alone, never a frozen reader.
+"""What an install of this package ships: src alone, never a frozen
+reader.
 
 tests/fixtures/reader_1_2 and reader_1_3 are frozen copies of this package
 under the same import name, each with its own vendored reader, which a test
@@ -13,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import PACKAGE_ROOT, READER_1_2, READER_1_3
+from tests.conftest import FROZEN_READERS, PACKAGE_ROOT
 
 # tomllib is 3.11 and later; the suite runs on 3.12, the package itself on 3.10.
 tomllib = pytest.importorskip("tomllib", reason="reading pyproject.toml needs Python 3.11")
@@ -25,7 +26,7 @@ def _setuptools() -> dict:
     return tomllib.loads((PACKAGE_ROOT / "pyproject.toml").read_text("utf-8"))["tool"]["setuptools"]
 
 
-@pytest.mark.parametrize("reader", [READER_1_2, READER_1_3], ids=["1_2", "1_3"])
+@pytest.mark.parametrize("reader", FROZEN_READERS, ids=lambda r: r.name)
 def test_the_frozen_reader_is_where_these_cases_look(reader):
     assert (reader / "src" / "chiplet_system_description" / "__init__.py").is_file()
 
@@ -40,7 +41,7 @@ def test_packages_are_found_in_src_alone():
             if (PACKAGE_ROOT / name).exists()] == []
 
 
-@pytest.mark.parametrize("reader", [READER_1_2, READER_1_3], ids=["1_2", "1_3"])
+@pytest.mark.parametrize("reader", FROZEN_READERS, ids=lambda r: r.name)
 def test_nothing_in_src_resolves_into_the_frozen_reader(reader):
     # setuptools follows a symlink when it builds, so a link under src would
     # ship whatever it points at.

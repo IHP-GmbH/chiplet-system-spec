@@ -21,9 +21,9 @@ other. It holds the top (system) sheet only::
                        fields?, units?, jumpers?, instance_id?,
                        pins: [terminal, ...]}].
                        key, value, footprint and fields are read from 1.2:
-                       required on a classic
-                       sheet, and on a blank or generated sheet all four or
-                       none. At 1.0 and 1.1, key, value and footprint are
+                       required on a classic sheet (from 1.4 an
+                       instance_id may stand for key and footprint), and on
+                       a blank or generated sheet all four or none. At 1.0 and 1.1, key, value and footprint are
                        ignored and fields is malformed. key is ``/`` plus the
                        symbol uuid (the root sheet is not part of it). value
                        and footprint are verbatim, ``~`` included. fields is
@@ -111,8 +111,10 @@ VERSION = "1.4"
 GENERATED, BLANK, CLASSIC = "generated", "blank", "classic"
 #: The lowest minor each kind is written at.
 _SINCE = {GENERATED: 0, BLANK: 1, CLASSIC: 2}
+#: The minor that reads a symbol's key, value, footprint and fields.
+_IDENTITY_SINCE = 2
 #: The minor that reads a symbol's written ``instance_id``.
-INSTANCE_ID_SINCE = 4
+_INSTANCE_ID_SINCE = 4
 #: The rail classes a classic sheet draws.
 POWER, GROUND = "power", "ground"
 #: The system library's carrier-pad symbol. The classic import and the sheet
@@ -349,10 +351,20 @@ def _check_part(row: Mapping[str, Any], drawn: bool) -> Optional[Dict[str, Any]]
     return None
 
 
-def _symbol_shape(row: Mapping[str, Any], drawn: bool, classic: bool) -> _Shape:
+def _check_instance_id(row: Mapping[str, Any], minor: int) -> Optional[Dict[str, Any]]:
+    """A written ``instance_id``, read from 1.4, is a non-empty string."""
+    if minor < _INSTANCE_ID_SINCE or "instance_id" not in row:
+        return None
+    value = row["instance_id"]
+    if isinstance(value, str) and value:
+        return None
+    return _malformed(f"symbol {row['ref']} has an instance_id that is empty or not a string")
+
+
+def _symbol_shape(row: Mapping[str, Any], drawn: bool, classic: bool, minor: int) -> _Shape:
     """The ref, identity, pins and part. The first failing check is the refusal."""
     refusal = (_check_ref(row) or _check_identity_slot(row, classic) or _check_pins(row)
-               or _check_part(row, drawn))
+               or _check_part(row, drawn) or _check_instance_id(row, minor))
     if refusal is not None:
         return _Shape(refusal)
     raw = row.get("part")
@@ -360,26 +372,22 @@ def _symbol_shape(row: Mapping[str, Any], drawn: bool, classic: bool) -> _Shape:
                   _part(raw) if raw is not None else None)
 
 
-def _identity_message(row: Mapping[str, Any], minor: int) -> Dict[str, Any]:
-    if minor >= INSTANCE_ID_SINCE:
-        return _malformed(
-            f"symbol {row!r} needs value and fields (a map of raw strings), and either "
-            "key (`/` plus the symbol uuid) with footprint, or instance_id without them")
+def _identity_message(row: Mapping[str, Any]) -> Dict[str, Any]:
     return _malformed(
         f"symbol {row!r} needs key (`/` plus the symbol uuid), value, footprint "
         "and fields (a map of raw strings)")
 
 
-def _instance_id(row: Mapping[str, Any], minor: int) -> Tuple[Optional[Dict[str, Any]],
-                                                             Optional[str]]:
-    """The written ``instance_id``, read from 1.4: absent, or a non-empty string."""
-    if minor < INSTANCE_ID_SINCE or "instance_id" not in row:
-        return None, None
-    value = row["instance_id"]
-    if isinstance(value, str) and value:
-        return None, value
+def _identity_message_1_4(row: Mapping[str, Any]) -> Dict[str, Any]:
     return _malformed(
-        f"symbol {row.get('ref')} has an instance_id that is empty or not a string"), None
+        f"symbol {row!r} needs value and fields (a map of raw strings), and either "
+        "key (`/` plus the symbol uuid) with footprint, or instance_id without them")
+
+
+def _path_ok(key_ok: bool, key: Optional[str], foot_ok: bool, footprint: Optional[str]) -> bool:
+    """``key`` is ``/`` plus a uuid and ``footprint`` a string, both present."""
+    return (key_ok and foot_ok and key is not None and footprint is not None
+            and _KEY.fullmatch(key) is not None)
 
 
 def _symbol_identity(row: Mapping[str, Any], minor: int, classic: bool, drawn: bool) -> _Identity:
@@ -387,14 +395,14 @@ def _symbol_identity(row: Mapping[str, Any], minor: int, classic: bool, drawn: b
     fields is refused, in the same sentence as a bad shape. A symbol with a
     ``key`` takes it as its ``instance_id`` unless it writes one, which from
     1.4 must equal it; a classic symbol may write an ``instance_id`` in place
-    of ``key`` and ``footprint`` from 1.4."""
-    bad_id, written = _instance_id(row, minor)
-    if bad_id is not None:
-        return _Identity(bad_id)
-    if minor < 2:
+    of ``key`` and ``footprint`` from 1.4. The written id's shape is checked
+    with the symbol's (:func:`_check_instance_id`)."""
+    reads_id = minor >= _INSTANCE_ID_SINCE
+    written = row.get("instance_id") if reads_id else None
+    if minor < _IDENTITY_SINCE:
         if "fields" in row:
             return _Identity(_needs(row, drawn=drawn, classic=False, fields=True))
-        return _Identity(None, instance_id=written)
+        return _Identity(None)
     present = [key for key in _IDENTITY if key in row]
     if not classic and not present:
         return _Identity(None, instance_id=written)
@@ -406,17 +414,19 @@ def _symbol_identity(row: Mapping[str, Any], minor: int, classic: bool, drawn: b
     value_ok, value = _string(row, "value")
     foot_ok, footprint = _string(row, "footprint")
     fields = _fields(row.get("fields")) if "fields" in row else None
-    neutral = (classic and written is not None and "key" not in row
-               and "footprint" not in row)
-    path_ok = neutral or (key_ok and foot_ok and key is not None and footprint is not None
-                          and _KEY.fullmatch(key) is not None)
-    if not path_ok or not value_ok or value is None or fields is None:
-        return _Identity(_identity_message(row, minor))
+    # From 1.4 a classic symbol either carries the path pair, well formed, or
+    # carries neither half and stands on its instance_id.
+    carries_path = "key" in row or "footprint" in row
+    bare = classic and written is not None and not carries_path
+    if ((not bare and not _path_ok(key_ok, key, foot_ok, footprint))
+            or not value_ok or value is None or fields is None):
+        return _Identity(_identity_message_1_4(row) if reads_id else _identity_message(row))
     if written is not None and key is not None and written != key:
         return _Identity(_malformed(
-            f"symbol {row.get('ref')} has instance_id {written!r} but key {key!r}; "
+            f"symbol {row['ref']} has instance_id {written!r} but key {key!r}; "
             "when both are given they must be equal"))
-    return _Identity(None, key, value, footprint, fields, written or key)
+    return _Identity(None, key, value, footprint, fields,
+                     written if written is not None else key)
 
 
 def _symbols(rows: Any, out: List[Dict[str, Any]], sheet: str,
@@ -430,7 +440,7 @@ def _symbols(rows: Any, out: List[Dict[str, Any]], sheet: str,
         if not isinstance(row, Mapping):
             out.append(_needs(row, drawn=drawn, classic=classic, fields=False))
             continue
-        parsed = _symbol_shape(row, drawn, classic)
+        parsed = _symbol_shape(row, drawn, classic, minor)
         if parsed.refusal is not None:
             out.append(parsed.refusal)
             continue
@@ -444,6 +454,8 @@ def _symbols(rows: Any, out: List[Dict[str, Any]], sheet: str,
         if ref in refs and not drawn:
             out.append(_malformed(f"symbol ref {ref} appears twice"))
             continue        # a drawn sheet's import names the symbols that share it
+        # Every key is also an instance_id; the key check runs first so that two
+        # equal keys keep the message they had before instance_id existed.
         if key is not None and key in keys:
             out.append(_malformed(f"symbol key {key} appears twice"))
             continue

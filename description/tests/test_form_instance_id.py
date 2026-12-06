@@ -10,22 +10,16 @@ identity refusals are asserted here, since the rule they state is new.
 """
 from __future__ import annotations
 
-import hashlib
 import json
-import os
-import subprocess
-import sys
 import warnings
-from pathlib import Path
 
 import pytest
 
 from chiplet_system_description._vendor import chiplet_format_io as cfio
 from chiplet_system_description.classic_import import read_classic_sheet
-from chiplet_system_description.connectivity import (
-    VERSION, SchematicImportRefused, parse_form)
+from chiplet_system_description.connectivity import SchematicImportRefused, parse_form
 
-from tests.conftest import READER_1_3
+from tests.conftest import READER_1_3, run_frozen
 from tests.test_classic_import import two_die
 from tests.test_classic_import_refusals import _rename
 
@@ -40,9 +34,8 @@ def _neutral(sym, instance_id=None):
 
 
 def _doc(d, version="1.4"):
-    doc = d.form()
-    doc["version"] = version
-    return doc
+    d.version = version
+    return d.form()
 
 
 def _messages(doc):
@@ -61,10 +54,6 @@ def _quiet(doc):
 
 
 # --- the version -------------------------------------------------------------------------------
-def test_the_reader_is_at_1_4():
-    assert VERSION == "1.4"
-
-
 def test_a_kicad_form_at_1_4_reads_with_no_warning(tmp_path):
     form = _quiet(_doc(two_die(tmp_path)))
     assert [s.instance_id for s in form.symbols] == [s.key for s in form.symbols]
@@ -80,12 +69,23 @@ def test_a_form_at_1_5_reads_with_one_warning_and_the_1_4_rules(tmp_path):
 
 
 # --- derivation --------------------------------------------------------------------------------
+@pytest.mark.parametrize("instance_id", ["not the key", 7, "", None])
 @pytest.mark.parametrize("version", ["1.2", "1.3"])
-def test_below_1_4_the_key_is_the_instance_id_and_a_written_one_is_ignored(tmp_path, version):
+def test_below_1_4_the_key_is_the_instance_id_and_a_written_one_is_ignored(
+        tmp_path, version, instance_id):
     d = two_die(tmp_path)
-    d.symbol("U1")["instance_id"] = "not the key"
+    d.symbol("U1")["instance_id"] = instance_id
     form = parse_form(_doc(d, version))
     assert all(s.instance_id == s.key for s in form.symbols)
+
+
+def test_where_the_key_is_not_read_there_is_no_instance_id(tmp_path):
+    doc = _blank(two_die(tmp_path), "1.1")     # a blank sheet needs 1.1; 1.0 and 1.1 ignore key
+    for sym in doc["symbols"]:
+        for name in ("value", "footprint", "fields"):
+            sym.pop(name)
+        sym["instance_id"] = "written"
+    assert [s.instance_id for s in parse_form(doc).symbols] == [None] * len(doc["symbols"])
 
 
 def test_an_instance_id_equal_to_its_key_parses(tmp_path):
@@ -149,17 +149,32 @@ def test_below_1_4_the_classic_rule_and_its_text_are_unchanged(tmp_path):
         "and fields (a map of raw strings)"]
 
 
-def test_a_blank_symbol_keeps_all_four_or_none(tmp_path):
-    d = two_die(tmp_path)
-    doc = _doc(d)
+def _blank(d, version="1.4"):
+    """The sheet as a blank one: no system library, rails or open pins."""
+    doc = _doc(d, version)
     doc["sheet"] = "blank"
     for key in ("system_library", "rails", "open"):
         doc.pop(key)
+    return doc
+
+
+def test_a_blank_symbol_keeps_all_four_or_none(tmp_path):
+    doc = _blank(two_die(tmp_path))
     sym = doc["symbols"][0]
     sym.pop("footprint")
     sym["instance_id"] = sym["key"]
     assert _messages(doc)[0] == (f"symbol {sym!r} carries some of key, value, footprint "
                                  "and fields; it needs all four or none")
+
+
+def test_a_blank_symbol_may_carry_an_instance_id_alone(tmp_path):
+    doc = _blank(two_die(tmp_path))
+    for sym in doc["symbols"]:
+        for name in ("key", "value", "footprint", "fields"):
+            sym.pop(name)
+        sym["instance_id"] = f"inst-{sym['ref']}"
+    assert [s.instance_id for s in parse_form(doc).symbols] == [
+        f"inst-{s['ref']}" for s in doc["symbols"]]
 
 
 # --- the instance_id itself --------------------------------------------------------------------
@@ -216,9 +231,8 @@ def _previous(d, tmp_path, version="1.4"):
 
 
 def _save(d, version="1.4"):
-    d.form_path.parent.mkdir(exist_ok=True)
-    d.form_path.write_text(json.dumps(_doc(d, version)), encoding="utf-8")
-    return d.form_path
+    d.version = version
+    return d.save()
 
 
 def _changed(d, tmp_path, prior, version="1.4"):
@@ -259,6 +273,8 @@ def test_a_rename_between_a_1_3_and_a_1_4_kicad_form_is_a_reference_change(tmp_p
 
 
 def test_a_rename_between_a_kicad_cli_and_a_native_form_is_a_reference_change(tmp_path):
+    """gds_to_kicad's native read writes the kicad-cli read's form but for the
+    front end's reader; no rule reads the front end, so a rename fires the same."""
     d = two_die(tmp_path)
     prior = _previous(d, tmp_path, "1.3")
     _rename(d, "U2", "U9")
@@ -272,19 +288,6 @@ def test_a_rename_between_a_kicad_cli_and_a_native_form_is_a_reference_change(tm
 
 
 # --- the frozen 1.3 reader ---------------------------------------------------------------------
-def _verified_reader_1_3_src():
-    """The copy's ``src`` directory, once its files match SHA256SUMS."""
-    listed = dict(reversed(line.split("  ", 1)) for line in
-                  (READER_1_3 / "SHA256SUMS").read_text("utf-8").splitlines())
-    present = {p.relative_to(READER_1_3).as_posix()
-               for p in (READER_1_3 / "src").rglob("*") if p.is_file()
-               and "__pycache__" not in p.parts}
-    assert present == set(listed), "the 1.3 reader copy gained or lost a file"
-    for name, digest in listed.items():
-        assert hashlib.sha256((READER_1_3 / name).read_bytes()).hexdigest() == digest, name
-    return READER_1_3 / "src"
-
-
 READ_1_3 = """\
 import json, sys, warnings
 from pathlib import Path
@@ -305,14 +308,9 @@ print(json.dumps(out))
 
 
 def _read_1_3(root, *forms):
-    src = _verified_reader_1_3_src()
-    # No bytecode, so no __pycache__ appears in the hashed tree.
-    env = dict(os.environ, PYTHONPATH=str(src), PYTHONDONTWRITEBYTECODE="1")
-    run = subprocess.run([sys.executable, "-c", READ_1_3, str(root), *map(str, forms)],
-                         capture_output=True, text=True, env=env, cwd=root, timeout=120)
-    assert run.returncode == 0, run.stderr
-    imported, version, *results = json.loads(run.stdout)
-    assert Path(imported).is_relative_to(src) and version == "1.3", imported
+    out = run_frozen(READER_1_3, READ_1_3, str(root), *map(str, forms), cwd=root)
+    _, version, *results = json.loads(out)
+    assert version == "1.3"
     return results
 
 
