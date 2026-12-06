@@ -192,8 +192,10 @@ same rule. Each sheet kind is written at the lowest minor its content needs: a
 generated sheet at 1.0, a blank one at 1.1, a classic one at 1.3, the minor
 that adds each classic symbol's `units` and `jumpers` (gds_to_kicad writes
 them for the board interposer-pnr draws against the sheet). The reader is at
-1.3 and reads neither key, so a classic form reads the same at 1.2 and 1.3,
-and no writer in the ecosystem draws the newer-minor warning from it.
+1.4: it reads `instance_id` and the classic symbol that carries it in place of
+`key` and `footprint`, and reads neither `units` nor `jumpers`, so a classic
+form reads the same at 1.2, 1.3 and 1.4. No writer writes 1.4 yet, and no
+writer in the ecosystem draws the newer-minor warning from it.
 
 ## Changing the major
 

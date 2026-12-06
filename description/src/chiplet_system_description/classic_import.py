@@ -55,8 +55,10 @@ What the sheet says:
   tie it to a rail). A flag on no pin of its symbol is ``unknown_terminal``,
   as a net's endpoint is.
 - Passed a previous form, the one that produced the current source, a symbol
-  whose ``key`` that form has under another reference is ``reference_changed``
-  (set the reference back). With no previous form the references are not
+  whose ``instance_id`` (its ``key`` on a KiCad form) that form has under
+  another reference is ``reference_changed`` (set the reference back). A tool
+  that names instances only by their reference reports a rename as a removal
+  and an addition. With no previous form the references are not
   compared.
 
 What it writes. The ``dies``, ``links``, ``rails`` and ``open`` blocks, the
@@ -294,9 +296,11 @@ class _Reader:
                  registry: Optional[str], methods: Optional[Callable[[str], Sequence[str]]],
                  previous: Optional[ConnectivityForm] = None):
         self.form, self.folder, self.given, self.registry = form, folder, given, registry
-        #: key -> the reference the previous form had it under. Empty when no
-        #: previous form was given, which is what makes the check a no-op.
-        self.was = {s.key: s.ref for s in previous.symbols if s.key} if previous else {}
+        #: instance_id (a KiCad symbol's key) -> the reference the previous form
+        #: had it under. Empty when no previous form was given, which is what
+        #: makes the check a no-op.
+        self.was = ({s.instance_id: s.ref for s in previous.symbols if s.instance_id}
+                    if previous else {})
         self.methods = methods
         self.offered: Dict[str, Tuple[str, ...]] = {}   # technology: its methods
         self.library = form.library.name
@@ -340,7 +344,7 @@ class _Reader:
 
     # --- the symbols ----------------------------------------------------------
     def reference(self, sym: Symbol) -> None:
-        old = self.was.get(sym.key) if sym.key is not None else None
+        old = self.was.get(sym.instance_id) if sym.instance_id is not None else None
         if old is not None and old != sym.ref:
             self.refuse("reference_changed",
                         f"{sym.ref} was {old}; set the reference back",

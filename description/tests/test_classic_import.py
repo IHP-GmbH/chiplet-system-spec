@@ -58,6 +58,7 @@ class Drawing:
             self.path.write_text(project, encoding="utf-8")
         self.symbols, self.nets, self.rails, self.open, self.refusals = [], [], [], [], []
         self.form_path = root / "sheet" / "connectivity.json"
+        self.version = "1.2"
         self._keys = 0
 
     def _key(self):
@@ -122,7 +123,7 @@ class Drawing:
         loose = [{"name": f"unconnected-({r}-Pad{p})", "auto_named": True,
                   "endpoints": [[r, p]]} for r, p in bare]
         return {
-            "format": "chiplet_system.connectivity", "version": "1.2", "sheet": "classic",
+            "format": "chiplet_system.connectivity", "version": self.version, "sheet": "classic",
             "base_sha256": None, "generator_report": None,
             "library": {"path": "classic/chiplet_dies.kicad_sym", "sha256": SHA},
             "system_library": {"path": "classic/chiplet_system.kicad_sym", "sha256": SHA},

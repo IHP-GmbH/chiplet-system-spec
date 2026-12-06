@@ -38,15 +38,19 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   verbatim (`~` stays `~`) and `fields`, every symbol field as a raw string.
   The four are read only at 1.2. A classic sheet requires them. At 1.0 and
   1.1, `key`, `value` and `footprint` are ignored and `fields` is malformed.
-  At 1.2 a blank or generated symbol carries all four or none. The import takes `Die`,
+  At 1.2 a blank or generated symbol carries all four or none. Form 1.4 adds
+  `instance_id`, and lets a classic symbol carry it in place of `key` and
+  `footprint`. The import takes `Die`,
   `Method`, `Thickness_um` and `Edge` out of `fields`. An `EXT_PAD` is
   `J1`, `J2`, ... The `chiplet_system` power symbols give the rails with
   their class and volts, and no-connect flags give the pins left open. A
   net name is the netlist's own text, escaped forms and a one-pin
   `unconnected-(...)` net included; nothing here unescapes one. The form
   checks only their shape; the import judges them. Read again against the
-  form that produced the current source, a symbol whose `key` changed
-  reference is `reference_changed`. A port whose pads share one name, left
+  form that produced the current source, a symbol whose `instance_id` (its
+  `key` on a KiCad form) changed reference is `reference_changed`; a tool that
+  names instances only by their reference reports a rename as a removal and an
+  addition. A port whose pads share one name, left
   open, is `open_shared_pads`. The contract's pads and ports are checked
   against the inventory (`pad_numbers`, the pad sets compared directly, then
   the port a pad serves). A difference is `contract_pads_differ`, and it names

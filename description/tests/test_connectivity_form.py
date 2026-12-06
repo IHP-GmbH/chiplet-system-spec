@@ -86,8 +86,8 @@ def codes(doc):
     return info.value.codes
 
 
-def test_the_reader_reads_version_1_3():
-    assert VERSION == "1.3"
+def test_the_reader_reads_version_1_4():
+    assert VERSION == "1.4"
 
 
 # --- which kind reads at which version ----------------------------------------------------
@@ -96,6 +96,7 @@ def test_the_reader_reads_version_1_3():
     (BLANK, "1.0", False), (BLANK, "1.1", True), (BLANK, "1.2", True),
     (CLASSIC, "1.0", False), (CLASSIC, "1.1", False), (CLASSIC, "1.2", True),
     (GENERATED, "1.3", True), (BLANK, "1.3", True), (CLASSIC, "1.3", True),
+    (GENERATED, "1.4", True), (BLANK, "1.4", True), (CLASSIC, "1.4", True),
 ])
 def test_each_kind_reads_from_its_version_on(kind, version, reads):
     doc = KINDS[kind](version)
@@ -111,7 +112,7 @@ def test_each_kind_reads_from_its_version_on(kind, version, reads):
 def test_a_classic_form_at_a_newer_minor_reads_with_the_policys_warning():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        assert parse_form(dict(classic(), version="1.4")).classic
+        assert parse_form(dict(classic(), version="1.5")).classic
 
 
 def test_a_classic_form_at_1_3_reads_its_units_and_jumpers_unread_and_warns_nothing():
