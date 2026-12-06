@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import math
 import json
 import re
 import shutil
@@ -213,6 +214,8 @@ INSIDE = {
     "lane removed": ("    - {a: U2.d2d_s, b: U1.d2d_s, net: d2d_s_n}\n", ""),
     "bus lane removed": ('ports: ["d2d_f[0..1]", d2d_fclk]', 'ports: ["d2d_f[0..1]"]'),
     "bus net": ("net_suffix: _n", "net_suffix: _m"),
+    "bus prefix": ("net_suffix: _n", "net_prefix: x_, net_suffix: _n"),
+    "lane added": ("    - {a: U2.d2d_s,", "    - {a: U1.d2d_t, b: U2.d2d_t, net: t}\n    - {a: U2.d2d_s,"),
     "rail class": ("{name: GND, class: ground,", "{name: GND, class: power,"),
     "rail volts": ("volts: 1.2,", "volts: 1.3,"),
     "rail port": ("ports: [U1.VDD, U2.VDD]", "ports: [U1.VDD, U2.VDD, U2.VDD2]"),
@@ -314,4 +317,34 @@ def test_refs_and_number_give_one_form():
 
 def test_a_number_too_long_for_the_grid_is_written_exactly():
     assert number(1e30) == "1" + "0" * 30
-    assert number(1e30) != number(1.0000000000000001e30 * 1.5)
+    assert number(1e30) != number(math.nextafter(1e30, math.inf))
+
+
+def test_a_callers_decimal_context_does_not_move_a_number():
+    import decimal
+    with decimal.localcontext(decimal.Context(prec=5, rounding=decimal.ROUND_UP)):
+        assert number(750.123) == "750.123" and number(750.0001) == "750"
+
+
+def test_a_string_outside_ascii_digests():
+    text = _swap(BASE, ("net: d2d_s_n}", 'net: "d2d_s_\\ud800"}'))
+    assert re.fullmatch(r"sheet-digest/1:[0-9a-f]{64}", _digest(text))
+    assert _digest(text) != _digest(BASE)
+
+
+# --- a link with no net ----------------------------------------------------------
+NETLESS = _swap(BASE, ("    - {a: U2.d2d_s, b: U1.d2d_s, net: d2d_s_n}\n",
+                       "    - {a: U2.d2d_s, b: U1.d2d_s, net: d2d_s_n}\n"
+                       "    - {a: U1.d2d_t, b: U2.d2d_t}\n"))
+
+
+def test_a_default_net_written_out_is_the_same_lane():
+    written = _swap(NETLESS, ("{a: U1.d2d_t, b: U2.d2d_t}", "{a: U1.d2d_t, b: U2.d2d_t, net: U1_d2d_t}"))
+    assert _digest(written) == _digest(NETLESS)
+
+
+def test_swapping_the_ends_of_a_netless_link_renames_its_net():
+    swapped = _swap(NETLESS, ("{a: U1.d2d_t, b: U2.d2d_t}", "{a: U2.d2d_t, b: U1.d2d_t}"))
+    assert _digest(swapped) != _digest(NETLESS)
+    assert [l for l in lanes(loads_source(swapped), ends="unordered") if "U1.d2d_t" in l] == [
+        ["U1.d2d_t", "U2.d2d_t", "U2_d2d_t"]]

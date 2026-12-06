@@ -13,9 +13,10 @@ fields (``at``, ``rotation``, the carrier size, the edge an entry sits on,
 ``technology``, ``registry``, ``flow``, a rail's ``width_um``, a die's
 ``admission`` and the like) are outside it.
 
-The canonicalizers :func:`lanes`, :func:`refs` and :func:`number` are the
-only place that orders or rewrites a field; :func:`sheet_items` composes
-them. A consumer that needs a lane's ends as written (the keys) calls
+The canonicalizers :func:`lanes`, :func:`refs` and :func:`number`, with the
+private ``_rows`` that orders the dies and rails by id or name, are the only
+place that orders or rewrites a field; :func:`sheet_items` composes them.
+Volts share the 1 nm grid, so they resolve to 1 mV. A consumer that needs a lane's ends as written (the keys) calls
 :func:`lanes` with ``ends="ordered"``; the digest uses ``"unordered"``, as the
 lift matches a link by its two ends in either order.
 """
@@ -24,8 +25,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from decimal import InvalidOperation
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from decimal import ROUND_HALF_EVEN, Context, InvalidOperation, localcontext
+from typing import Any, Dict, Iterable, List, Literal, Optional, Sequence
 
 from ..model import PortRef
 from .document import RefItem, Source, entry_text
@@ -37,8 +38,11 @@ __all__ = ["SHEET_DIGEST_VERSION", "lanes", "number", "read_stamp", "refs",
 #: The canonical form's version. Any change to the form is a new version, so
 #: a stored stamp of another version is never compared as equal or unequal.
 SHEET_DIGEST_VERSION = 1
-_STAMP = re.compile(r"sheet-digest/(\d+):([0-9a-f]{64})")
+_PREFIX = "sheet-digest/"
+_STAMP = re.compile(re.escape(_PREFIX) + r"(\d+):([0-9a-f]{64})")
 _ENDS = ("unordered", "ordered")
+#: A fixed decimal context, so a caller's precision or rounding never moves a stamp.
+_CONTEXT = Context(prec=28, rounding=ROUND_HALF_EVEN)
 
 
 def number(value) -> Optional[str]:
@@ -47,10 +51,11 @@ def number(value) -> Optional[str]:
     None stays None (the field is absent)."""
     if value is None:
         return None
-    try:
-        return _written(quantized(value))
-    except InvalidOperation:        # more digits than the grid's context holds
-        return _written(value)
+    with localcontext(_CONTEXT):
+        try:
+            return _written(quantized(value))
+        except InvalidOperation:    # more digits than the grid's context holds
+            return _written(value)
 
 
 def refs(items: Iterable[Any]) -> List[str]:
@@ -69,13 +74,15 @@ def refs(items: Iterable[Any]) -> List[str]:
     return sorted(names)
 
 
-def lanes(source: Source, *, ends: str) -> List[List[str]]:
+def lanes(source: Source, *, ends: Literal["unordered", "ordered"]) -> List[List[str]]:
     """Every die-to-die lane of ``source``, as ``[end, end, net]``, sorted.
 
     Links come one per lane (the reader expands a range line) and buses lane
-    by lane; a lane's net is the written one or the default. ``ends`` is the
-    consumer's identity rule and has no default: ``"unordered"`` sorts a
-    lane's two ends (the sheet draws a wire, not its direction);
+    by lane; a lane's net is the written one or the default, which is named
+    after end ``a`` (``<instance>_<port>``), so swapping the ends of a link
+    with no net changes its net. ``ends`` is the consumer's identity rule and
+    has no default: ``"unordered"`` sorts a lane's two ends (the sheet draws a
+    wire, not its direction);
     ``"ordered"`` keeps them as written (``a`` then ``b``; a bus's first end
     first).
     """
@@ -124,9 +131,8 @@ def sheet_digest(source: Source) -> str:
     """``sheet-digest/1:`` and the SHA-256 of :func:`sheet_items` as compact
     JSON with sorted keys. It reads nothing but the source's fields: no path,
     host or time."""
-    body = json.dumps(sheet_items(source), sort_keys=True, separators=(",", ":"),
-                      ensure_ascii=False)
-    return f"sheet-digest/{SHEET_DIGEST_VERSION}:" + hashlib.sha256(body.encode("utf-8")).hexdigest()
+    body = json.dumps(sheet_items(source), sort_keys=True, separators=(",", ":"))
+    return f"{_PREFIX}{SHEET_DIGEST_VERSION}:" + hashlib.sha256(body.encode("ascii")).hexdigest()
 
 
 def read_stamp(text: str) -> Optional[str]:
