@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 IHP GmbH
+"""The sheet digest: one value for what a source's sheet carries.
+
+A sheet carries the dies (folder, method, thickness), the die-to-die lanes
+with their nets, the rails (class, volts, ports), the ``alone`` and ``open``
+ports, and which pins leave the carrier. The digest is computed over those
+fields in one canonical form, so that the order of items in a block, the
+order of a rail's ports and the form that writes a field (a bus or its lanes
+as links, a range line or its lines, ``750`` or ``750.0``) do not move it,
+while a change to any of the fields does. Placement, context and constraint
+fields (``at``, ``rotation``, the carrier size, the edge an entry sits on,
+``technology``, ``registry``, ``flow``, a rail's ``width_um``, a die's
+``admission`` and the like) are outside it.
+
+The canonicalizers :func:`lanes`, :func:`refs` and :func:`number` are the
+only place that orders or rewrites a field; :func:`sheet_items` composes
+them. A consumer that needs a lane's ends as written (the keys) calls
+:func:`lanes` with ``ends="ordered"``; the digest uses ``"unordered"``, as the
+lift matches a link by its two ends in either order.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from typing import Any, Dict, Iterable, List, Optional, Sequence
+
+from ..model import PortRef
+from .document import RefItem, Source, entry_text
+from .scalars import number as _written, quantized
+
+__all__ = ["SHEET_DIGEST_VERSION", "lanes", "number", "read_stamp", "refs",
+           "sheet_digest", "sheet_items"]
+
+#: The canonical form's version. Any change to the form is a new version, so
+#: a stored stamp of another version is never compared as equal or unequal.
+SHEET_DIGEST_VERSION = 1
+_STAMP = re.compile(r"sheet-digest/(\d+):([0-9a-f]{64})")
+_ENDS = ("unordered", "ordered")
+
+
+def number(value) -> Optional[str]:
+    """One written form of a number on the 1 nm grid, so 750, 750.0 and
+    750.0004 read alike; exact when the value is too long for the grid.
+    None stays None (the field is absent)."""
+    if value is None:
+        return None
+    return _written(quantized(value))
+
+
+def refs(items: Iterable[Any]) -> List[str]:
+    """The ports or entries ``items`` name, as a sorted list of their text.
+
+    An item is a :class:`RefItem` (an ``alone`` or ``open`` line, its range
+    already expanded by the reader), a port reference, or an external entry
+    (a rail name). The list keeps a name written twice.
+    """
+    names: List[str] = []
+    for item in items:
+        if isinstance(item, RefItem):
+            names.extend(entry_text(ref) for ref in item.refs)
+        else:
+            names.append(entry_text(item))
+    return sorted(names)
+
+
+def lanes(source: Source, *, ends: str) -> List[List[str]]:
+    """Every die-to-die lane of ``source``, as ``[end, end, net]``, sorted.
+
+    Links come one per lane (the reader expands a range line) and buses lane
+    by lane; a lane's net is the written one or the default. ``ends`` is the
+    consumer's identity rule and has no default: ``"unordered"`` sorts a
+    lane's two ends (the sheet draws a wire, not its direction);
+    ``"ordered"`` keeps them as written (``a`` then ``b``; a bus's first end
+    first).
+    """
+    if ends not in _ENDS:
+        raise ValueError(f"ends must be one of {_ENDS}, not {ends!r}")
+    rows: List[List[str]] = []
+    for link in source.links:
+        net = link.net if link.net is not None else f"{link.a.instance}_{link.a.port}"
+        rows.append(_lane(link.a, link.b, net, ends))
+    for bus in source.buses:
+        first, second = bus.ends
+        for port in bus.ports:
+            rows.append(_lane(PortRef(instance=first, port=port),
+                              PortRef(instance=second, port=port),
+                              f"{bus.net_prefix}{port}{bus.net_suffix}", ends))
+    return sorted(rows)
+
+
+def _lane(a: PortRef, b: PortRef, net: str, ends: str) -> List[str]:
+    pair = [entry_text(a), entry_text(b)]
+    return (sorted(pair) if ends == "unordered" else pair) + [net]
+
+
+def _rows(rows: Sequence[List[Any]]) -> List[List[Any]]:
+    """A block's rows in one order: by their JSON text, which leads with the
+    item's id or name, unique in the block by the reader's rules."""
+    return sorted(rows, key=lambda row: json.dumps(row, sort_keys=True))
+
+
+def sheet_items(source: Source) -> Dict[str, List[Any]]:
+    """The canonical form (version 1) of what ``source``'s sheet carries."""
+    edges = source.external.edges if source.external is not None else ()
+    pins = source.unplaced.pins if source.unplaced is not None else ()
+    return {
+        "dies": _rows([[d.id, d.die, d.method, number(d.thickness)] for d in source.dies]),
+        "lanes": lanes(source, ends="unordered"),
+        "rails": _rows([[r.name, r.net_class, number(r.volts), refs(r.ports)]
+                        for r in source.rails]),
+        "alone": refs(source.alone),
+        "open": refs(source.open),
+        "leaves": refs([entry for edge in edges for entry in edge.entries] + list(pins)),
+    }
+
+
+def sheet_digest(source: Source) -> str:
+    """``sheet-digest/1:`` and the SHA-256 of :func:`sheet_items` as compact
+    JSON with sorted keys. It reads nothing but the source's fields: no path,
+    host or time."""
+    body = json.dumps(sheet_items(source), sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False)
+    return f"sheet-digest/{SHEET_DIGEST_VERSION}:" + hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def read_stamp(text: str) -> Optional[str]:
+    """The hex digest of a version 1 stamp, or None for any other version or
+    shape (a stamp of another version is not comparable)."""
+    match = _STAMP.fullmatch(text) if isinstance(text, str) else None
+    if match is None or match.group(1) != str(SHEET_DIGEST_VERSION):
+        return None
+    return match.group(2)
