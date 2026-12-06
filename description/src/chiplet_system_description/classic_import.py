@@ -83,10 +83,12 @@ as links. New items come in the sheet's order: dies by id, links by net name,
 rails by name (their ports by die, then as the die's inventory names them),
 open lines likewise, external entries by ``EXT_PAD`` designator, every name in
 natural order (``U2`` before ``U10``). The import never sorts what the file
-already holds. A die keeps the ``at`` and ``rotation`` the file gives it while it
-is drawn from the same folder. An entry keeps the edge row the file puts it
-on (where ``place`` or a hand edit put it) while its die keeps its place, a
-rail's always, and holds its position there; entries new to a row follow. A
+already holds. The same id is the same die: a die the sheet still draws
+under its id keeps the ``at``, ``rotation`` and ``admission`` the file gives
+it whatever its folder, and a changed folder is a note to the caller. An entry
+keeps the edge row the file puts it on (where ``place`` or a hand edit put
+it) while the sheet still draws its die, placed or not, a rail's always, and
+holds its position there; entries new to a row follow. A
 sheet does not move a pad that already has an edge: an ``Edge`` that names
 another one is a note to the caller, not an edit.
 Every other byte of the file is its own, and the stamp is the lowest minor the
@@ -151,6 +153,7 @@ from ._vendor.chiplet_format_io.pad_numbers import pad_numbers
 from ._vendor.chiplet_format_io.sheet_names import SHEET_NAME_WORDS, is_sheet_name
 from .source.plan import PlanRefused, natural, planned_nets, tie_net
 from .source.rail_requirement import RailRequirement
+from .source.unplaced import PLACE
 
 Terminal = Tuple[str, str]
 Port = Tuple[str, str]  # (instance, port name)
@@ -815,28 +818,30 @@ def read_classic_sheet(form_path, folder, given: str, *, registry: Optional[str]
 # ----------------------------------------------------------------------
 # The edits
 # ----------------------------------------------------------------------
-def _wanted(source: Source, sheet: ClassicSheet) -> Tuple[Wanted, set]:
-    """What each block should hold, as the sheet draws it, and the dies that
-    keep their placement. A die the sheet still draws from the same folder
-    keeps its admission, placed or not, and a rail the sheet still names keeps
-    its routing requirement: the sheet shows neither. A rail renamed on the
-    sheet is another rail to the file, so its requirement is not carried."""
+def _wanted(source: Source, sheet: ClassicSheet, notes: List[str]) -> Tuple[Wanted, set]:
+    """What each block should hold, as the sheet draws it, and the ids of the
+    dies it keeps. The same id is the same die: a die the sheet still draws
+    under its id keeps its place, rotation and admission whatever its folder,
+    method or thickness, and a changed folder gets one line in ``notes``. A
+    rail the sheet still names keeps its routing requirement: the sheet shows
+    neither. A rail renamed on the sheet is another rail to the file, so its
+    requirement is not carried."""
     kept = set()
     have = {d.id: d for d in source.dies}
     turned = rotated(source)
     dies = []
     for die in sheet.dies:
         was = have.get(die.id)
-        same = (was is not None
-                and (source.folder / was.die).resolve() == (source.folder / die.die).resolve())
-        held = same and was.at is not None
-        if held:
+        if was is not None:
             kept.add(die.id)
+            if was.die != die.die:
+                notes.append(_folder_kept(die.id, was.die, die.die))
+        placed = was is not None and was.at is not None
         dies.append((("id", die.id), ("die", die.die),
-                     ("at", was.at if held else None),
-                     ("rotation", was.rotation if held and die.id in turned else None),
+                     ("at", was.at if placed else None),
+                     ("rotation", was.rotation if placed and die.id in turned else None),
                      ("method", die.method), ("thickness", die.thickness),
-                     ("admission", was.admission if same else None)))
+                     ("admission", was.admission if was is not None else None)))
     stated = {rail.name: rail.requirement for rail in source.rails if rail.requirement}
     rails = {}
     for rail in sheet.rails:
@@ -851,8 +856,10 @@ def _wanted(source: Source, sheet: ClassicSheet) -> Tuple[Wanted, set]:
 
 def _rows(source: Source, sheet: ClassicSheet, kept: set, notes: List[str]) -> List[Edit]:
     """The external rows the sheet's pads ask for, against the file's. An
-    entry the file holds on an edge keeps that edge whatever the sheet's
-    ``Edge`` says; where the sheet names another, ``notes`` gets one line."""
+    entry the file holds on an edge keeps that edge, while the sheet still
+    draws its die (``kept``), placed or not, and a rail's always, whatever the
+    sheet's ``Edge`` says; where the sheet names another, ``notes`` gets one
+    line."""
     external = source.external
     have = {edge.edge: [entry_text(e) for e in edge.entries]
             for edge in (external.edges if external else ())}
@@ -879,6 +886,14 @@ def _rows(source: Source, sheet: ClassicSheet, kept: set, notes: List[str]) -> L
     return edits
 
 
+def _folder_kept(die: str, old: str, new: str) -> str:
+    return (f"{die} is now drawn from {new}; the file had {old}. Its at, rotation and pad "
+            "edges are kept. If the new die does not fit there, chiplet-system-description "
+            f"check says so. To place only {die} again, remove its at and rotation from the "
+            f"file, raise format_version if check asks, and run {PLACE}; {PLACE} --again "
+            "places every die again.")
+
+
 def _edge_kept(entry: str, sheet_edge: str, file_edge: str) -> str:
     return (f"the sheet gives {entry} edge {sheet_edge!r} and the file {file_edge!r}. The "
             "file's edge is kept: a sheet does not move a pad that already has an edge. "
@@ -892,7 +907,7 @@ def _edits(source: Source, sheet: ClassicSheet, notes: List[str]) -> Tuple[Edit,
             "not_expressible", 0, None,
             f"The sheet draws {len(sheet.pads)} {EXT_PAD}(s) and the project file has no external "
             "block to hold them; add one with its profile (external: {profile: ...}).")])
-    wanted, kept = _wanted(source, sheet)
+    wanted, kept = _wanted(source, sheet, notes)
     return item_edits(source, wanted, _POLICY) + tuple(_rows(source, sheet, kept, notes))
 
 

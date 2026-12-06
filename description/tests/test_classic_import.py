@@ -457,16 +457,37 @@ def test_placement_is_kept_on_a_re_import(tmp_path):
     assert "      south: [U2.STATUS]\n" in text and "unplaced" not in text
 
 
-def test_a_die_drawn_from_another_folder_loses_its_place(tmp_path):
+def test_a_die_drawn_from_another_folder_keeps_its_place(tmp_path):
+    """The same id is the same die: only its folder line changes."""
     d = two_die(tmp_path)
     d.write()
-    _place(d)
+    placed = _place(d)
     shutil.copytree(tmp_path / "dies" / "ECHO", tmp_path / "dies" / "ECHO_B")
     d.fields("U2", die="dies/ECHO_B")
-    text = d.write()
-    assert "{id: U2, die: dies/ECHO_B, method:" in text
-    assert "{id: U1, die: dies/DRIVER, at: [1000, 2200]" in text
-    assert "south" not in text and "\nunplaced:\n  pins: [U2.STATUS]\n" in text
+    said = []
+    d.path.write_bytes(patch_system(d.path.read_bytes(), d.edits(note=said.append)).text)
+    assert d.path.read_text(encoding="utf-8") == placed.replace(
+        "{id: U2, die: dies/ECHO,", "{id: U2, die: dies/ECHO_B,")
+    assert said == [
+        "U2 is now drawn from dies/ECHO_B; the file had dies/ECHO. Its at, rotation and pad edges "
+        "are kept. If the new die does not fit there, chiplet-system-description check says so. "
+        "To place only U2 again, remove its at and rotation from the file, raise format_version "
+        "if check asks, and run packaging-flow place; packaging-flow place --again places every "
+        "die again."]
+
+
+def test_an_entry_on_an_edge_keeps_it_while_its_die_is_unplaced(tmp_path):
+    d = two_die(tmp_path)
+    d.write()
+    d.path.write_bytes(patch_system(d.path.read_bytes(), (
+        SetEntries("unplaced", ()), SetEntries("south", ("U2.STATUS",)))).text)
+    edged = d.path.read_text(encoding="utf-8")
+    assert "at:" not in edged
+    assert d.edits() == ()
+    said = []
+    d.fields("J4", edge="north")
+    assert d.edits(note=said.append) == ()
+    assert said == [EDGE_KEPT]
 
 
 EDGE_KEPT = ("the sheet gives U2.STATUS edge 'north' and the file 'south'. The file's edge is "
