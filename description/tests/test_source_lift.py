@@ -87,6 +87,27 @@ def test_the_rails_field_decides_volts_and_the_order_of_a_changed_port_list(tmp_
         Replace("rails", "VDD", "volts", Decimal("1.5")))
 
 
+def test_volts_and_thickness_under_the_grid_are_still_an_edit(tmp_path):
+    """The system keeps a rail's volts and a die's thickness as written, so a
+    change under a millivolt or a nanometre is an edit, and another way of
+    writing the same value is not."""
+    sheet = Policy("sheet", "whole", "refuse", "ranges", {"edit": "the sheet"})
+
+    def thick(value):
+        return [DIES[0], tuple((k, value if k == "thickness" else v) for k, v in DIES[1])]
+
+    def volts(value):
+        return {"GND": Rail("ground", None, ["U1.VSS", "U2.VSS"]),
+                "VDD": Rail("power", value, ["U1.VDD", "U2.VDD"])}
+
+    assert item_edits(_source(tmp_path), _wanted(dies=thick(Decimal("725.5004")),
+                                                 rails=volts(Decimal("1.2004"))), sheet) == (
+        Replace("dies", "U2", "thickness", Decimal("725.5004")),
+        Replace("rails", "VDD", "volts", Decimal("1.2004")))
+    assert item_edits(_source(tmp_path), _wanted(dies=thick(Decimal("725.50")),
+                                                 rails=volts(Decimal("1.200"))), sheet) == ()
+
+
 def test_the_lines_field_decides_a_range_of_links_changed_apart(tmp_path):
     wanted = _wanted()
     wanted.pairs[frozenset({"U1.d2d_f1", "U2.d2d_f1"})] = ("U1.d2d_f1", "U2.d2d_f1", "fast1")
@@ -156,6 +177,8 @@ def test_a_thickness_written_another_way_is_the_same_number():
     assert patch_system(TEXT.encode(), edits).text == TEXT.encode()
     edits = [Replace("dies", "U2", "thickness", Decimal("700"))]
     assert patch_system(TEXT.encode(), edits).text == TEXT.replace("725.5", "700").encode()
+    edits = [Replace("dies", "U2", "thickness", Decimal("725.5004"))]
+    assert patch_system(TEXT.encode(), edits).text == TEXT.replace("725.5", "725.5004").encode()
 
 
 def test_placing_still_needs_a_place():
