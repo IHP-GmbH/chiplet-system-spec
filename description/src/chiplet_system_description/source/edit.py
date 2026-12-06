@@ -45,7 +45,7 @@ from __future__ import annotations
 import dataclasses
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
 from .._cfio import cfio
 from ..elaborate import elaborate
@@ -83,11 +83,13 @@ __all__ = ["Change", "Delete", "Edit", "EditFinding", "EditRefused", "Insert", "
 
 def classic_edits(data: bytes, *, path: Union[str, Path], form: Union[str, Path],
                   resolver: Optional[Any] = None,
-                  previous: Optional[Union[str, Path]] = None):
+                  previous: Optional[Union[str, Path]] = None,
+                  note: Optional[Callable[[str], None]] = None):
     """Classic-sheet edits. Imported from :mod:`chiplet_system_description.classic_import`
     on the call, so importing this module does not import that one."""
     from ..classic_import import classic_edits as _classic_edits
-    return _classic_edits(data, path=path, form=form, resolver=resolver, previous=previous)
+    return _classic_edits(data, path=path, form=form, resolver=resolver, previous=previous,
+                          note=note)
 
 BOARD_REPORT = "interposer_pnr.board_revision"
 
@@ -512,8 +514,8 @@ def _given_dies(source: Source, topology: Plan):
 
 def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
                     form: Union[str, Path], design: Optional[bytes] = None,
-                    previous: Optional[Union[str, Path]] = None
-                    ) -> Tuple[Edit, ...]:
+                    previous: Optional[Union[str, Path]] = None,
+                    note: Optional[Callable[[str], None]] = None) -> Tuple[Edit, ...]:
     """The edits that write an edited system sheet into the source ``data``.
 
     ``path`` is where ``data`` was read from. ``form`` is the connectivity
@@ -525,7 +527,9 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
     itself, elaborated as a sheet base, and takes no ``design``; a sheet of the
     other kind than ``design`` says is refused (``sheet_kind``). ``previous``
     is the form that produced the current source, passed on to a classic sheet.
-    On a blank or generated sheet it is refused (``sheet_kind``).
+    On a blank or generated sheet it is refused (``sheet_kind``). ``note``
+    is passed on to a classic sheet: it gets each line about an edit the
+    sheet asks for and the file keeps (a pad's edge).
     """
     text, _ = decode(data)
     from ..schematic_import import (SchematicImportRefused, load_form, read_blank_sheet,
@@ -542,7 +546,8 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
                 "sheet_kind", 0, None,
                 f"{Path(form).name} is a classic sheet, which is read into its project file, "
                 "not against a run's design.chiplet.")])
-        return classic_edits(data, path=path, form=form, resolver=resolver, previous=previous)
+        return classic_edits(data, path=path, form=form, resolver=resolver, previous=previous,
+                             note=note)
     if previous is not None:
         raise EditRefused([EditFinding(
             "sheet_kind", 0, None,

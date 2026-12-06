@@ -72,7 +72,9 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   against the die folders its `Die` fields name and returns the system, and
   `classic_edits` (which `schematic_edits` calls for a classic form) gives the
   patch edits that write its dies, links, rails, open lines and external
-  entries, an `EXT_PAD` with no `Edge` waiting in `unplaced.pins`. A re-import
+  entries, an `EXT_PAD` with no `Edge` waiting in `unplaced.pins`. An entry
+  the file already puts on an edge keeps it: an `Edge` that names another
+  edge is a note (the `note` argument), not an edit. A re-import
   edits only the items that changed, as a blank sheet does
   (`source/lift.py`), so every other line keeps its bytes and its comment; it
   keeps each die's placement while its folder is the same, and a bus or a

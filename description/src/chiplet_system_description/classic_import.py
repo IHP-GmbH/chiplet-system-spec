@@ -33,9 +33,10 @@ What the sheet says:
   is no ``EXT_PAD`` is ``unknown_symbol``. One folder may be placed under
   several designators.
 - An ``EXT_PAD`` symbol (one pin, designator ``J1``, ``J2``, ...) is one
-  carrier pad. Its ``Edge`` field puts its entry on that edge row of
+  carrier pad. Its ``Edge`` field puts a new entry on that edge row of
   ``external``; empty, the entry waits in ``unplaced.pins`` for placement;
-  anything but north, south, west or east is ``bad_edge``.
+  anything but north, south, west or east is ``bad_edge``. An entry the file
+  already puts on an edge keeps it (see below).
 - A rail is a net named after one of the form's ``rails``: its die ports make
   the ``rails`` line, with the rail's class and volts, and its one ``EXT_PAD``
   the external entry naming the rail.
@@ -83,9 +84,11 @@ rails by name (their ports by die, then as the die's inventory names them),
 open lines likewise, external entries by ``EXT_PAD`` designator, every name in
 natural order (``U2`` before ``U10``). The import never sorts what the file
 already holds. A die keeps the ``at`` and ``rotation`` the file gives it while it
-is drawn from the same folder. An entry with no ``Edge`` keeps the edge row
-the file puts it on (where ``place`` put it) while its die keeps its place, a
-rail's always, and holds its position there; entries new to a row follow.
+is drawn from the same folder. An entry keeps the edge row the file puts it
+on (where ``place`` or a hand edit put it) while its die keeps its place, a
+rail's always, and holds its position there; entries new to a row follow. A
+sheet does not move a pad that already has an edge: an ``Edge`` that names
+another one is a note to the caller, not an edit.
 Every other byte of the file is its own, and the stamp is the lowest minor the
 result needs. The same sheet read again writes nothing.
 
@@ -846,8 +849,10 @@ def _wanted(source: Source, sheet: ClassicSheet) -> Tuple[Wanted, set]:
                   dies=dies), kept
 
 
-def _rows(source: Source, sheet: ClassicSheet, kept: set) -> List[Edit]:
-    """The external rows the sheet's pads ask for, against the file's."""
+def _rows(source: Source, sheet: ClassicSheet, kept: set, notes: List[str]) -> List[Edit]:
+    """The external rows the sheet's pads ask for, against the file's. An
+    entry the file holds on an edge keeps that edge whatever the sheet's
+    ``Edge`` says; where the sheet names another, ``notes`` gets one line."""
     external = source.external
     have = {edge.edge: [entry_text(e) for e in edge.entries]
             for edge in (external.edges if external else ())}
@@ -857,9 +862,11 @@ def _rows(source: Source, sheet: ClassicSheet, kept: set) -> List[Edit]:
     unplaced: List[str] = []
     for pad in sheet.pads:
         edge = pad.edge
-        if edge is None and pad.entry in held_on and (
+        if pad.entry in held_on and (
                 "." not in pad.entry or pad.entry.split(".", 1)[0] in kept):
             edge = held_on[pad.entry]
+            if pad.edge is not None and pad.edge != edge:
+                notes.append(_edge_kept(pad.entry, pad.edge, edge))
         (rows[edge] if edge else unplaced).append(pad.entry)
     edits: List[Edit] = []
     for edge in EDGES:
@@ -872,14 +879,21 @@ def _rows(source: Source, sheet: ClassicSheet, kept: set) -> List[Edit]:
     return edits
 
 
-def _edits(source: Source, sheet: ClassicSheet) -> Tuple[Edit, ...]:
+def _edge_kept(entry: str, sheet_edge: str, file_edge: str) -> str:
+    return (f"the sheet gives {entry} edge {sheet_edge!r} and the file {file_edge!r}. The "
+            "file's edge is kept: a sheet does not move a pad that already has an edge. "
+            f"To move {entry}, move its entry from {file_edge} to {sheet_edge} under "
+            "system.external.edges in the file.")
+
+
+def _edits(source: Source, sheet: ClassicSheet, notes: List[str]) -> Tuple[Edit, ...]:
     if sheet.pads and source.external is None:
         raise EditRefused([EditFinding(
             "not_expressible", 0, None,
             f"The sheet draws {len(sheet.pads)} {EXT_PAD}(s) and the project file has no external "
             "block to hold them; add one with its profile (external: {profile: ...}).")])
     wanted, kept = _wanted(source, sheet)
-    return item_edits(source, wanted, _POLICY) + tuple(_rows(source, sheet, kept))
+    return item_edits(source, wanted, _POLICY) + tuple(_rows(source, sheet, kept, notes))
 
 
 def _prove(text: str, path, sheet: ClassicSheet) -> None:
@@ -910,7 +924,8 @@ def _finding(r: Mapping[str, Any], source: Source) -> EditFinding:
 
 def classic_edits(data: bytes, *, path: Union[str, Path], form: Union[str, Path],
                   resolver: Optional[Resolver] = None,
-                  previous: Optional[Union[str, Path]] = None) -> Tuple[Edit, ...]:
+                  previous: Optional[Union[str, Path]] = None,
+                  note: Optional[Callable[[str], None]] = None) -> Tuple[Edit, ...]:
     """The edits that write the classic sheet whose connectivity form is
     ``form`` into the project file ``data``, read from ``path`` (its die
     folders resolve from there), or :class:`EditRefused` with one finding per
@@ -918,7 +933,9 @@ def classic_edits(data: bytes, *, path: Union[str, Path], form: Union[str, Path]
     ``resolver`` that is a :class:`MethodCatalog` lists the methods a die can
     take where its Method is missing; nothing else is read from it.
     ``previous`` is the form that produced the current source, as
-    :func:`read_classic_sheet` takes it."""
+    :func:`read_classic_sheet` takes it. ``note`` is called with each line
+    the reader should see about an edit that is not made, once the edits
+    are proved (today: a sheet ``Edge`` that differs from the file's)."""
     text, _ = decode(data)
     source, findings = check_text(text, path)
     if findings or source is None:
@@ -933,11 +950,14 @@ def classic_edits(data: bytes, *, path: Union[str, Path], form: Union[str, Path]
                                    previous=previous, source=source)
     except SchematicImportRefused as exc:
         raise EditRefused([_finding(r, source) for r in exc.refusals]) from exc
-    edits = _edits(source, sheet)
+    notes: List[str] = []
+    edits = _edits(source, sheet, notes)
     written = text
     if edits:
         written, _ = decode(patch_system(data, edits, name=Path(path).name).text)
     _prove(written, path, sheet)
+    for line in notes if note else ():
+        note(line)
     return edits
 
 

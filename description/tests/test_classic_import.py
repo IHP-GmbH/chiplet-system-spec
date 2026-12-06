@@ -469,13 +469,33 @@ def test_a_die_drawn_from_another_folder_loses_its_place(tmp_path):
     assert "south" not in text and "\nunplaced:\n  pins: [U2.STATUS]\n" in text
 
 
-def test_an_edge_on_the_sheet_overrides_the_file(tmp_path):
+EDGE_KEPT = ("the sheet gives U2.STATUS edge 'north' and the file 'south'. The file's edge is "
+             "kept: a sheet does not move a pad that already has an edge. To move U2.STATUS, "
+             "move its entry from south to north under system.external.edges in the file.")
+
+
+def test_an_edge_on_the_sheet_keeps_the_files_edge(tmp_path):
+    d = two_die(tmp_path)
+    d.write()
+    placed = _place(d)
+    d.fields("J4", edge="north")
+    assert d.edits() == ()
+    assert d.path.read_text(encoding="utf-8") == placed
+
+
+def test_only_an_edge_that_differs_from_the_files_is_noted(tmp_path):
     d = two_die(tmp_path)
     d.write()
     _place(d)
+    said = []
+    d.edits(note=said.append)
+    assert said == []                     # no Edge on the sheet says nothing
+    d.fields("J4", edge="south")
+    d.edits(note=said.append)
+    assert said == []                     # the same edge says nothing
     d.fields("J4", edge="north")
-    text = d.write()
-    assert "      north: [U2.STATUS]\n" in text and "south" not in text
+    d.edits(note=said.append)
+    assert said == [EDGE_KEPT]
 
 
 # --- example 8 -----------------------------------------------------------------------------
