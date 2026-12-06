@@ -40,7 +40,7 @@ from .document import (
 )
 from .plan import Plan, collapse, plan
 from .rows import flow_list
-from .scalars import number, scalar
+from .scalars import exact, number, scalar
 from .versions import choose_stamp
 
 
@@ -88,7 +88,7 @@ def die_line(die: DieItem) -> str:
                    f"rotation: {die.rotation}"]
     fields.append(f"method: {scalar(die.method)}")
     if die.thickness is not None:
-        fields.append(f"thickness: {number(die.thickness)}")
+        fields.append(f"thickness: {exact(die.thickness)}")
     if die.admission is not None:
         fields.append(f"admission: {scalar(die.admission)}")
     return "    - {" + ", ".join(fields) + "}"

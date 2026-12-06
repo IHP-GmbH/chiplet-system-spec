@@ -15,7 +15,8 @@ from chiplet_system_description.model import PortRef
 from chiplet_system_description.source import SourceError, check_text, read_source
 from chiplet_system_description.source.document import Carrier, DieItem, External, EdgeItem
 from chiplet_system_description.source.elaborate import elaborate_source
-from chiplet_system_description.source.scalars import bare, number, quantized, quote, scalar
+from chiplet_system_description.source.scalars import (KEPT_AS_WRITTEN, bare, exact, number,
+                                                       quantized, quote, same_exact, scalar)
 from chiplet_system_description.source.writer import SourceWriteError, dumps_source, write_revision
 
 from tests.source_dies import SOURCE, write_source
@@ -38,6 +39,34 @@ def test_a_number_is_its_shortest_decimal(value, text):
 def test_a_number_that_is_not_one_is_refused(bad):
     with pytest.raises((TypeError, ValueError)):
         number(bad)
+
+
+def test_a_callers_decimal_context_does_not_change_a_number():
+    import decimal
+    with decimal.localcontext(decimal.Context(prec=3, rounding=decimal.ROUND_UP)):
+        assert number(725.5004) == "725.5004" and number(Decimal("1" * 40)) == "1" * 40
+
+
+@pytest.mark.parametrize("value,text", [
+    (1.2, "1.2"), ("1.20", "1.2"), (Decimal("1.200"), "1.2"), (" 1.2004 ", "1.2004"),
+    (750, "750"), ("750.0", "750"), ("1E+3", "1000"), (-0.0, "0"),
+    ("1.20000000000000001", "1.2"),     # the float the reader keeps
+])
+def test_a_number_the_system_keeps_as_read_is_written_as_it_holds_it(value, text):
+    assert exact(value) == text
+
+
+@pytest.mark.parametrize("bad", [True, "x", "", "nan", "inf", "1e999", float("nan")])
+def test_a_number_the_system_keeps_as_read_that_is_not_one_is_refused(bad):
+    with pytest.raises((TypeError, ValueError)):
+        exact(bad)
+    assert not same_exact(bad, bad)
+
+
+def test_volts_and_thickness_compare_as_the_system_holds_them():
+    assert KEPT_AS_WRITTEN == {"thickness", "volts"}
+    assert same_exact("1.2", 1.20) and same_exact(750, "750.0")
+    assert not same_exact("1.2", "1.2004") and not same_exact(750, 750.0004)
 
 
 def test_placements_compare_on_the_nanometre_grid():

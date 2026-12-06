@@ -25,7 +25,7 @@ from typing import Any, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Se
 
 from .document import BusItem, LinkItem, Source, ref_text
 from .patch import Delete, Edit, EditFinding, EditRefused, Insert, Replace, item_names, ref_list
-from .scalars import same_number
+from .scalars import KEPT_AS_WRITTEN, same_exact, same_number
 from .writer import _bus_affixes
 
 Item = Tuple[Tuple[str, Any], ...]
@@ -106,13 +106,16 @@ def rotated(source: Source) -> FrozenSet[str]:
                      if isinstance(d, Mapping) and "rotation" in d)
 
 
-def _same(have: Any, want: Any) -> bool:
+def _same(have: Any, want: Any, key: str) -> bool:
+    """Whether field ``key``'s value is unchanged: a number the system keeps as
+    read by :func:`~.scalars.exact`, any other number on the grid."""
     if have is None or want is None:
         return have is None and want is None
     if isinstance(have, (tuple, list)):
-        return len(have) == len(want) and all(_same(h, w) for h, w in zip(have, want))
+        return len(have) == len(want) and all(_same(h, w, key) for h, w in zip(have, want))
     if isinstance(have, (int, float, Decimal)) and not isinstance(have, bool):
-        return same_number(str(have), str(want))
+        same = same_exact if key in KEPT_AS_WRITTEN else same_number
+        return same(str(have), str(want))
     return have == want
 
 
@@ -142,7 +145,7 @@ class _Edits:
                     "method": die.method, "thickness": die.thickness,
                     "admission": die.admission}
             for key, value in have.items():
-                if not _same(value, fields.get(key)):
+                if not _same(value, fields.get(key), key):
                     self.edits.append(Replace("dies", die.id, key, fields.get(key)))
         self.edits.extend(Insert("dies", item) for item in self.wanted.dies
                           if dict(item)["id"] in want)
@@ -163,7 +166,7 @@ class _Edits:
                 self.edits.append(Replace("rails", rail.name, "name", name))
             if whole and want.net_class != rail.net_class:
                 self.edits.append(Replace("rails", rail.name, "class", want.net_class))
-            if whole and not _same(rail.volts, want.volts):
+            if whole and not _same(rail.volts, want.volts, "volts"):
                 self.edits.append(Replace("rails", rail.name, "volts", want.volts))
             have = [ref_text(r) for r in rail.ports]
             if set(have) != set(want.ports):
