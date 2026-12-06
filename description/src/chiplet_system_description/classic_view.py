@@ -20,17 +20,17 @@ same file read back from the untouched drawing gives no edit. The layout,
   text), ``Method`` and ``Thickness_um`` (as the system holds it,
   :func:`.source.scalars.exact`, or ``""`` where the file leaves it open), and
   ``pins`` every terminal of its folder. Then one ``EXT_PAD`` per external
-  entry, ``J1``, ``J2``, ... in the order north, south, west, east,
-  ``unplaced.pins``, each row as the file writes it, its ``Edge`` the row
+  entry, ``J1``, ``J2``, ... in the edge order (north, south, west, east),
+  then ``unplaced.pins``, each row as the file writes it, its ``Edge`` the row
   (``""`` when unplaced).
 - A lane's net is named as the planner names it, so a bus or a range comes out
   lane by lane; a rail's net is the rail's name, with its ``EXT_PAD`` when it
-  leaves the carrier; an external port's net is ``<instance>_<port>``, with
-  its ``EXT_PAD``. ``rails`` carry ``volts`` as the system holds them, null
-  for a rail that states none.
+  leaves the carrier; an external port's net is
+  :func:`.source.plan.external_net`, with its ``EXT_PAD``. ``rails`` carry
+  ``volts`` as the system holds them, null for a rail that states none.
 - ``open`` is every pin of each port the file states open; ``bare`` every pin
-  of each port the file states in no block
-  (:func:`.classic_import.stated_ports`), left unwired on the sheet.
+  of each port the file states in no block (the planner's unaccounted ports),
+  left unwired on the sheet.
 - ``stamp`` is the file's :func:`.source.sheet_digest.sheet_digest`, from the
   same read.
 
@@ -43,15 +43,14 @@ whose net name a link or a rail already holds.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Tuple, Union
+from typing import Any, Dict, List, Mapping, NamedTuple, Sequence, Union
 
-from .classic_import import stated_ports
 from .connectivity import EXT_PAD
 from .errors import SystemSpecError
 from .model import PortRef
-from .source.document import SourceError, check_text
+from .source.document import EDGES, Source, SourceError, check_text, ref_text
 from .source.inventory import DieFolder
-from .source.plan import PlanRefused, link_net, plan
+from .source.plan import Plan, PlanRefused, external_net, link_net, plan
 from .source.scalars import exact
 from .source.sheet_digest import sheet_digest
 
@@ -62,24 +61,20 @@ VIEW = "classic/1"
 BODY_FORM = "1.4"
 DIE_LIBRARY = "chiplet_dies"
 SYSTEM_LIBRARY = "chiplet_system"
-_ROWS = ("north", "south", "west", "east")
+
+Pin = List[str]
 
 
 class ClassicViewRefused(SystemSpecError):
     """A project file a classic sheet cannot draw."""
 
 
-def _pins(folder: DieFolder, ref: PortRef) -> List[List[str]]:
-    return [[ref.instance, pad] for pad in dict.fromkeys(folder.port(ref.port).pads)]
+class _Pad(NamedTuple):
+    """One external entry as the view draws it."""
 
-
-def _pads(source) -> List[Tuple[str, Union[PortRef, str], str]]:
-    """Each external entry as (designator, entry, Edge), in the view's order."""
-    rows = {edge.edge: edge.entries for edge in (source.external.edges
-                                                 if source.external else ())}
-    entries = [(entry, row) for row in _ROWS for entry in rows.get(row, ())]
-    entries += [(entry, "") for entry in (source.unplaced.pins if source.unplaced else ())]
-    return [(f"J{i}", entry, edge) for i, (entry, edge) in enumerate(entries, 1)]
+    ref: str                        # J1, J2, ...
+    entry: Union[PortRef, str]      # a die port, or a rail's name
+    edge: str                       # the row, "" when unplaced
 
 
 def classic_view(source_path: Union[str, Path]) -> Dict[str, Any]:
@@ -90,29 +85,66 @@ def classic_view(source_path: Union[str, Path]) -> Dict[str, Any]:
     source, findings = check_text(path.read_text(encoding="utf-8"), path)
     if source is None or findings:
         raise SourceError(path, findings)
-    name = path.name
-    alone = [r for item in source.alone for r in item.refs]
-    if alone:
-        refs = ", ".join(f"{r.instance}.{r.port}" for r in alone)
-        raise ClassicViewRefused(
-            f"{name}: the alone block lists 1 port: {refs}. A classic sheet cannot draw an "
-            "alone port, so a sheet drawn from this file would lose it. Move it to open or to "
-            "an external entry, or draw this file on a blank sheet, which keeps it."
-            if len(alone) == 1 else
-            f"{name}: the alone block lists {len(alone)} ports: {refs}. A classic sheet cannot "
-            "draw an alone port, so a sheet drawn from this file would lose them. Move each one "
-            "to open or to an external entry, or draw this file on a blank sheet, which keeps "
-            "them.")
+    _refuse_alone(path.name, source)
     topology = plan(source, unplaced=True)
     folders = topology.folders
-    stated = stated_ports(source)
-    left = [PortRef(die.id, port.name) for die in source.dies if die.id in folders
-            for port in folders[die.id].ports if (die.id, port.name) not in stated]
-    refusals = topology.refusals_leaving({f"{r.instance}.{r.port}" for r in left})
+    left = _unaccounted(source, topology)
+    refusals = topology.refusals_leaving({ref_text(r) for r in left})
     if refusals:
         raise PlanRefused(source.path, refusals)
+    pads = _pads(source)
+    return {"view": VIEW, "body_form": BODY_FORM,
+            "body": {"symbols": _die_symbols(source, folders) + _pad_symbols(pads),
+                     "nets": _nets(path.name, source, topology, pads),
+                     "rails": [{"name": rail.name, "class": rail.net_class,
+                                "volts": None if rail.volts is None else exact(rail.volts)}
+                               for rail in source.rails],
+                     "open": [pin for item in source.open for ref in item.refs
+                              for pin in _pins(folders, ref)]},
+            "bare": [pin for ref in left for pin in _pins(folders, ref)],
+            "stamp": sheet_digest(source)}
 
-    symbols: List[Dict[str, Any]] = []
+
+def _refuse_alone(name: str, source: Source) -> None:
+    alone = [r for item in source.alone for r in item.refs]
+    if not alone:
+        return
+    refs = ", ".join(ref_text(r) for r in alone)
+    raise ClassicViewRefused(
+        f"{name}: the alone block lists 1 port: {refs}. A classic sheet cannot draw an "
+        "alone port, so a sheet drawn from this file would lose it. Move it to open or to "
+        "an external entry, or draw this file on a blank sheet, which keeps it."
+        if len(alone) == 1 else
+        f"{name}: the alone block lists {len(alone)} ports: {refs}. A classic sheet cannot "
+        "draw an alone port, so a sheet drawn from this file would lose them. Move each one "
+        "to open or to an external entry, or draw this file on a blank sheet, which keeps "
+        "them.")
+
+
+def _unaccounted(source: Source, topology: Plan) -> List[PortRef]:
+    """Each die port no block of the file names, dies in file order, ports in
+    inventory order."""
+    return [PortRef(die.id, port.name) for die in source.dies
+            for port in topology.folders[die.id].ports
+            if (die.id, port.name) not in topology.accounted]
+
+
+def _pins(folders: Mapping[str, DieFolder], ref: PortRef) -> List[Pin]:
+    """Every pin of ``ref``, in pad order, each once."""
+    pads = folders[ref.instance].port(ref.port).pads
+    return [[ref.instance, pad] for pad in dict.fromkeys(pads)]
+
+
+def _pads(source: Source) -> List[_Pad]:
+    rows = {edge.edge: edge.entries for edge in (source.external.edges
+                                                 if source.external else ())}
+    entries = [(entry, row) for row in EDGES for entry in rows.get(row, ())]
+    entries += [(entry, "") for entry in (source.unplaced.pins if source.unplaced else ())]
+    return [_Pad(f"J{i}", entry, edge) for i, (entry, edge) in enumerate(entries, 1)]
+
+
+def _die_symbols(source: Source, folders: Mapping[str, DieFolder]) -> List[Dict[str, Any]]:
+    symbols = []
     for die in source.dies:
         folder = folders[die.id]
         thickness = "" if die.thickness is None else exact(die.thickness)
@@ -121,48 +153,55 @@ def classic_view(source_path: Union[str, Path]) -> Dict[str, Any]:
             "part": {"lib": DIE_LIBRARY, "name": folder.top_cell},
             "fields": {"Die": die.die, "Method": die.method, "Thickness_um": thickness},
             "pins": sorted({pin.name for pin in folder.pins})})
+    return symbols
 
-    nets: List[Dict[str, Any]] = []
+
+def _pad_symbols(pads: Sequence[_Pad]) -> List[Dict[str, Any]]:
+    return [{"ref": pad.ref, "instance_id": pad.ref,
+             "part": {"lib": SYSTEM_LIBRARY, "name": EXT_PAD},
+             "fields": {"Edge": pad.edge}, "pins": ["1"]} for pad in pads]
+
+
+def _nets(name: str, source: Source, topology: Plan,
+          pads: Sequence[_Pad]) -> List[Dict[str, Any]]:
+    """The lanes, then the external die ports, then the rails."""
+    folders = topology.folders
+    lanes = []
     for link in topology.links:
-        lanes = len(link.a_pads)
+        count = len(link.a_pads)
         for i, (a, b) in enumerate(zip(link.a_pads, link.b_pads)):
-            nets.append({"name": link_net(link.net, lanes, i), "auto_named": False,
-                         "endpoints": [[link.a.instance, a], [link.b.instance, b]]})
-    rail_nets = {}
-    for rail in source.rails:
-        rail_nets[rail.name] = {"name": rail.name, "auto_named": False, "endpoints": [
-            pin for ref in rail.ports for pin in _pins(folders[ref.instance], ref)]}
-    taken = {net["name"]: "link" for net in nets}
-    taken.update(dict.fromkeys(rail_nets, "rail"))
-    for ref, entry, edge in _pads(source):
-        symbols.append({"ref": ref, "instance_id": ref,
-                        "part": {"lib": SYSTEM_LIBRARY, "name": EXT_PAD},
-                        "fields": {"Edge": edge}, "pins": ["1"]})
-        if isinstance(entry, str):
-            rail_nets[entry]["endpoints"].append([ref, "1"])
+            lanes.append(_net(link_net(link.net, count, i),
+                              [[link.a.instance, a], [link.b.instance, b]]))
+    rails = {rail.name: _net(rail.name, [pin for ref in rail.ports
+                                         for pin in _pins(folders, ref)])
+             for rail in source.rails}
+    holder = {net["name"]: "link" for net in lanes}
+    holder.update(dict.fromkeys(rails, "rail"))
+    external = []
+    for pad in pads:
+        if isinstance(pad.entry, str):
+            rails[pad.entry]["endpoints"].append([pad.ref, "1"])
             continue
-        net = f"{entry.instance}_{entry.port}"
-        if net in taken:
-            what = taken[net]
-            raise ClassicViewRefused(
-                f"{name}: on a classic sheet the external entry {ref} is drawn on a net named "
-                f"{net}, and " + ("a link's net already has that name. Give the link another "
-                                  "net name." if what == "link" else
-                                  "a rail already has that name. Rename the rail."))
-        taken[net] = "external"
-        nets.append({"name": net, "auto_named": False,
-                     "endpoints": _pins(folders[entry.instance], entry) + [[ref, "1"]]})
-    nets.extend(rail_nets.values())
+        net = external_net(pad.entry)
+        if net in holder:
+            raise ClassicViewRefused(_taken(name, pad.ref, net, holder[net]))
+        holder[net] = "external"
+        external.append(_net(net, _pins(folders, pad.entry) + [[pad.ref, "1"]]))
+    return lanes + external + list(rails.values())
 
-    rails = [{"name": rail.name, "class": rail.net_class,
-              "volts": None if rail.volts is None else exact(rail.volts)}
-             for rail in source.rails]
-    opened = [pin for item in source.open for ref in item.refs
-              for pin in _pins(folders[ref.instance], ref)]
-    bare = [pin for ref in left for pin in _pins(folders[ref.instance], ref)]
-    return {"view": VIEW, "body_form": BODY_FORM,
-            "body": {"symbols": symbols, "nets": nets, "rails": rails, "open": opened},
-            "bare": bare, "stamp": sheet_digest(source)}
+
+def _net(name: str, endpoints: List[Pin]) -> Dict[str, Any]:
+    return {"name": name, "auto_named": False, "endpoints": endpoints}
+
+
+def _taken(name: str, ref: str, net: str, holder: str) -> str:
+    start = (f"{name}: on a classic sheet the external entry {ref} is drawn on a net named "
+             f"{net}, and ")
+    if holder == "link":
+        return start + "a link's net already has that name. Give the link another net name."
+    if holder == "rail":
+        return start + "a rail already has that name. Rename the rail."
+    raise AssertionError(f"no approved text for a net held by {holder!r}")
 
 
 __all__ = ["BODY_FORM", "VIEW", "ClassicViewRefused", "classic_view"]

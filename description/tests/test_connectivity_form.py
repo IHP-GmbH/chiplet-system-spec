@@ -19,6 +19,7 @@ import pytest
 from chiplet_system_description.connectivity import (
     BLANK, CLASSIC, GENERATED, GROUND, POWER, VERSION, Rail, SchematicImportRefused,
     load_form, parse_form)
+from chiplet_system_description.classic_view import BODY_FORM, VIEW
 from tests.conftest import FIXTURES_DIR
 
 KICAD_FORMS = sorted((FIXTURES_DIR / "kicad_form").glob("*/kicad/*/connectivity.json"))
@@ -416,7 +417,7 @@ def test_a_partial_identity_at_1_2_is_malformed(kind, drop):
 def _classic_view(form):
     """A classic view of ``form``'s body, laid out as ``classic/1``: the
     input of a drawing, never a form."""
-    return {"view": "classic/1", "body_form": "1.4",
+    return {"view": VIEW, "body_form": BODY_FORM,
             "body": {key: form[key] for key in ("symbols", "nets", "rails", "open")},
             "bare": [], "stamp": "sheet-digest/1:" + "0" * 64}
 

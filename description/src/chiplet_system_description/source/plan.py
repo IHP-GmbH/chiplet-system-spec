@@ -213,6 +213,12 @@ def tie_net(instance: str, pad: str) -> str:
     return f"{instance}_{pad}"
 
 
+def external_net(ref: PortRef) -> str:
+    """The net a classic sheet draws an external die port on, every pad of
+    the port and its ``EXT_PAD`` together, named after the port."""
+    return f"{ref.instance}_{ref.port}"
+
+
 @dataclass(frozen=True)
 class PlannedNet(_Leaves):
     """One net :func:`plan` names. Endpoints are die pins only.

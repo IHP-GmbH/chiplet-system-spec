@@ -56,7 +56,7 @@ What the sheet says:
   as a net's endpoint is.
 - Read into its project file, a die the file already draws from the same
   folder keeps what the file leaves open. A port the file states in no block
-  (:func:`stated_ports`), every pin of which the sheet leaves bare, is still
+  (:func:`_stated_ports`), every pin of which the sheet leaves bare, is still
   unwired: no edit. An empty ``Thickness_um`` on such a die, where the file
   leaves the thickness open, stays open. A stated port left bare, a stated
   thickness blanked, and a die new on the sheet are refused as above.
@@ -236,7 +236,7 @@ def _natural_pair(item: Tuple[str, Any]):
     return natural(item[0])
 
 
-def stated_ports(source: Source) -> FrozenSet[Port]:
+def _stated_ports(source: Source) -> FrozenSet[Port]:
     """Every die port the file states in a block: a link, a bus, a rail,
     ``open``, ``alone``, an external edge or ``unplaced.pins``. A port in
     none of them is one the file leaves unwired."""
@@ -266,7 +266,7 @@ class _Held:
 def _held(source: Optional[Source]) -> Dict[str, _Held]:
     if source is None:
         return {}
-    stated = stated_ports(source)
+    stated = _stated_ports(source)
     return {d.id: _Held((source.folder / d.die).resolve(), d.thickness is None,
                         frozenset(port for inst, port in stated if inst == d.id))
             for d in source.dies}
@@ -951,5 +951,4 @@ __all__ = [
     "MethodCatalog",
     "classic_edits",
     "read_classic_sheet",
-    "stated_ports",
 ]
