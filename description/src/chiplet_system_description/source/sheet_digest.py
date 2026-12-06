@@ -16,8 +16,8 @@ fields (``at``, ``rotation``, the carrier size, the edge an entry sits on,
 The canonicalizers :func:`lanes`, :func:`refs` and :func:`number`, with the
 private ``_rows`` that orders the dies and rails by id or name, are the only
 place that orders or rewrites a field; :func:`sheet_items` composes them.
-Volts share the 1 nm grid, so they resolve to 1 mV. A consumer that needs a lane's ends as written (the keys) calls
-:func:`lanes` with ``ends="ordered"``; the digest uses ``"unordered"``, as the
+Thickness and volts are exact, as the system keeps them (:mod:`.scalars`).
+A consumer that needs a lane's ends as written (the keys) calls :func:`lanes` with ``ends="ordered"``; the digest uses ``"unordered"``, as the
 lift matches a link by its two ends in either order.
 """
 from __future__ import annotations
@@ -25,12 +25,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from decimal import ROUND_HALF_EVEN, Context, InvalidOperation, localcontext
 from typing import Any, Dict, Iterable, List, Literal, Optional, Sequence
 
 from ..model import PortRef
 from .document import RefItem, Source, entry_text
-from .scalars import number as _written, quantized
+from .scalars import exact
 
 __all__ = ["SHEET_DIGEST_VERSION", "lanes", "number", "read_stamp", "refs",
            "sheet_digest", "sheet_items"]
@@ -41,21 +40,13 @@ SHEET_DIGEST_VERSION = 1
 _PREFIX = "sheet-digest/"
 _STAMP = re.compile(re.escape(_PREFIX) + r"(\d+):([0-9a-f]{64})")
 _ENDS = ("unordered", "ordered")
-#: A fixed decimal context, so a caller's precision or rounding never moves a stamp.
-_CONTEXT = Context(prec=28, rounding=ROUND_HALF_EVEN)
 
 
 def number(value) -> Optional[str]:
-    """One written form of a number on the 1 nm grid, so 750, 750.0 and
-    750.0004 read alike; exact when the value is too long for the grid.
+    """One written form of a thickness or volts, as the system keeps them
+    (:func:`.scalars.exact`): 750 and 750.0 read alike, 750.0004 does not.
     None stays None (the field is absent)."""
-    if value is None:
-        return None
-    with localcontext(_CONTEXT):
-        try:
-            return _written(quantized(value))
-        except InvalidOperation:    # more digits than the grid's context holds
-            return _written(value)
+    return None if value is None else exact(value)
 
 
 def refs(items: Iterable[Any]) -> List[str]:

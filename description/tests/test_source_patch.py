@@ -92,6 +92,8 @@ def test_an_edit_keeps_a_rail_s_volts():
     text = patch_system(v12, [Replace("rails", "V12", "volts", Decimal("1.25"))]).text
     assert text == v12.replace(b"volts: 1.2,", b"volts: 1.25,")
     assert patch_system(v12, [Replace("rails", "V12", "volts", Decimal("1.20"))]).text == v12
+    text = patch_system(v12, [Replace("rails", "V12", "volts", Decimal("1.2004"))]).text
+    assert text == v12.replace(b"volts: 1.2,", b"volts: 1.2004,")
 
 
 def test_an_edit_keeps_a_rail_s_routing_requirement_and_a_new_rail_writes_one():

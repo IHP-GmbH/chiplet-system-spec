@@ -220,6 +220,8 @@ INSIDE = {
     "lane added": ("    - {a: U2.d2d_s,", "    - {a: U1.d2d_t, b: U2.d2d_t, net: t}\n    - {a: U2.d2d_s,"),
     "rail class": ("{name: GND, class: ground,", "{name: GND, class: power,"),
     "rail volts": ("volts: 1.2,", "volts: 1.3,"),
+    "rail volts under a millivolt": ("volts: 1.2,", "volts: 1.2004,"),
+    "thickness under a nanometre": ("thickness: 750,", "thickness: 750.0004,"),
     "rail port": ("ports: [U1.VDD, U2.VDD]", "ports: [U1.VDD, U2.VDD, U2.VDD2]"),
     "rail name": ("{name: VDD, class: power", "{name: VCC, class: power"),
     "alone port": ("    - U2.spare0\n", "    - U2.spare0\n    - U2.spare1\n"),
@@ -312,12 +314,13 @@ def test_sheet_items_canonicalizes_only_through_the_modules_canonicalizers():
 def test_refs_and_number_give_one_form():
     assert refs(loads_source(BASE).alone) == refs(loads_source(REFS_AS_LINES).alone) == [
         "U1.spare0", "U1.spare1", "U2.spare0"]
-    assert number(750) == number(750.0) == number(750.0004) == "750"
+    assert number(750) == number(750.0) == "750"
+    assert number(750.0004) == "750.0004" and number(1.2004) == "1.2004"
     assert number(725.5) == "725.5" and number(1.2) == "1.2"
     assert number(None) is None
 
 
-def test_a_number_too_long_for_the_grid_is_written_exactly():
+def test_a_large_number_is_written_exactly():
     assert number(1e30) == "1" + "0" * 30
     assert number(1e30) != number(math.nextafter(1e30, math.inf))
 
@@ -325,7 +328,8 @@ def test_a_number_too_long_for_the_grid_is_written_exactly():
 def test_a_callers_decimal_context_does_not_move_a_number():
     import decimal
     with decimal.localcontext(decimal.Context(prec=5, rounding=decimal.ROUND_UP)):
-        assert number(750.123) == "750.123" and number(750.0001) == "750"
+        assert number(750.123) == "750.123" and number(750.0001) == "750.0001"
+        assert number(123456.789) == "123456.789"
 
 
 def test_a_string_outside_ascii_digests():
