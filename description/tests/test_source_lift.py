@@ -14,7 +14,7 @@ from chiplet_system_description.source.document import check_text
 from chiplet_system_description.source.lift import Policy, Rail, Wanted, item_edits
 from chiplet_system_description.source.patch import (Delete, EditRefused, Insert, Replace,
                                                      patch_system)
-from chiplet_system_description.source.scalars import same_number
+from chiplet_system_description.source.scalars import exact, same_exact
 
 TEXT = '''\
 format_version: "1.3"
@@ -151,12 +151,14 @@ def test_a_sheet_policy_without_the_dies_is_a_caller_defect(tmp_path):
         item_edits(_source(tmp_path), _wanted(dies=None), sheet)
 
 
-def test_a_number_too_long_for_the_grid_is_compared_and_written_exactly(tmp_path):
-    huge = "1" + "0" * 30
-    assert same_number(huge, huge) and not same_number(huge, huge + "1")
-    assert not same_number("750", "seven")
-    text = patch_system(TEXT.encode(), [Replace("dies", "U1", "thickness", Decimal(huge))]).text
-    assert text == TEXT.replace("thickness: 750}", f"thickness: {huge}}}").encode()
+def test_a_thickness_past_a_float_s_digits_is_the_float_the_system_holds(tmp_path):
+    """The system keeps the float the reader gives, so a thickness with more
+    digits than a float holds is compared and written as that float."""
+    held, written = "1" + "0" * 30, "1" + "0" * 29 + "1"    # 10**30 + 1 reads as 1e30
+    assert exact(written) == held and same_exact(written, held)
+    assert not same_exact(held, held + "0") and not same_exact("750", "seven")
+    text = patch_system(TEXT.encode(), [Replace("dies", "U1", "thickness", Decimal(written))]).text
+    assert text == TEXT.replace("thickness: 750}", f"thickness: {held}}}").encode()
 
 
 def test_an_unplaced_die_takes_a_new_folder_and_method_in_place():
