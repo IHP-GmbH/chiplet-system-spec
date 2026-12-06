@@ -7,7 +7,7 @@ today; Xschem and Qucs-S later) and read only here, so neither side imports the
 other. It holds the top (system) sheet only::
 
     format             "chiplet_system.connectivity"
-    version            "1.3", under the family version policy ("1.0" reads as
+    version            "1.4", under the family version policy ("1.0" reads as
                        a generated sheet; "blank" needs 1.1, "classic" 1.2)
     sheet              "generated" (the default), "blank" or "classic"
     base_sha256        the base .chiplet digest, as read from the edited sheet
@@ -18,7 +18,8 @@ other. It holds the top (system) sheet only::
                        the rails and the external pads (classic only)
     front_end          {tool, tool_version, reader, inputs: [{path, sha256}]}
     symbols            [{ref, identity, part?, key?, value?, footprint?,
-                       fields?, units?, jumpers?, pins: [terminal, ...]}].
+                       fields?, units?, jumpers?, instance_id?,
+                       pins: [terminal, ...]}].
                        key, value, footprint and fields are read from 1.2:
                        required on a classic
                        sheet, and on a blank or generated sheet all four or
@@ -43,6 +44,16 @@ Version 1.3 adds two keys to each classic symbol, ``units`` (one
 writes for the board interposer-pnr draws against the sheet. This module reads
 neither: the import takes no unit, so a 1.3 form reads as a 1.2 one, and a
 classic sheet stays readable from 1.2.
+
+Version 1.4 adds ``instance_id`` to a symbol: an opaque string, unique within
+the form, the most stable id the producing tool keeps for the instance, else
+its name. Readers compare it and never parse it. A symbol with a ``key`` takes
+``key`` as its ``instance_id`` when it carries none, at any minor, so forms of
+different minors compare; when it carries both they are equal. From 1.4 a
+classic symbol may leave out ``key`` and ``footprint``, together, when it
+carries an ``instance_id``; ``value`` and ``fields`` stay required, since the
+import reads ``Die``, ``Method``, ``Thickness_um`` and ``Edge`` from them.
+``key`` stays ``/`` plus a KiCad uuid.
 
 A generated sheet is one a generator drew from a base: each symbol carries its
 component id as ``identity``, and the base digest and the report say what was
@@ -95,11 +106,13 @@ from .errors import SystemSpecError
 #: A format identifier: it keeps the package's old name, and renaming it is a
 #: format change.
 FORMAT = "chiplet_system.connectivity"
-VERSION = "1.3"
+VERSION = "1.4"
 #: The kinds of sheet a form describes.
 GENERATED, BLANK, CLASSIC = "generated", "blank", "classic"
 #: The lowest minor each kind is written at.
 _SINCE = {GENERATED: 0, BLANK: 1, CLASSIC: 2}
+#: The minor that reads a symbol's written ``instance_id``.
+INSTANCE_ID_SINCE = 4
 #: The rail classes a classic sheet draws.
 POWER, GROUND = "power", "ground"
 #: The system library's carrier-pad symbol. The classic import and the sheet
@@ -167,13 +180,17 @@ class Symbol:
     identity: Optional[str]
     pins: Tuple[str, ...]
     part: Optional[Part] = None
-    #: Read only at form 1.2. Required together on a classic sheet. On a
-    #: blank or generated sheet, all four or none. ``fields`` is every
+    #: Read from form 1.2. Required together on a classic sheet, except that
+    #: from 1.4 key and footprint may both be absent beside an instance_id.
+    #: On a blank or generated sheet, all four or none. ``fields`` is every
     #: symbol field, raw pairs, so a symbol stays hashable.
     key: Optional[str] = None
     value: Optional[str] = None
     footprint: Optional[str] = None
     fields: Optional[Tuple[Tuple[str, str], ...]] = None
+    #: The producing tool's id for the instance, compared and never parsed.
+    #: Written from form 1.4; a symbol with a ``key`` takes it at any minor.
+    instance_id: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -283,6 +300,7 @@ class _Identity(NamedTuple):
     value: Optional[str] = None
     footprint: Optional[str] = None
     fields: Optional[Tuple[Tuple[str, str], ...]] = None
+    instance_id: Optional[str] = None
 
 
 def _needs(row: Any, *, drawn: bool, classic: bool, fields: bool) -> Dict[str, Any]:
@@ -342,22 +360,44 @@ def _symbol_shape(row: Mapping[str, Any], drawn: bool, classic: bool) -> _Shape:
                   _part(raw) if raw is not None else None)
 
 
-def _identity_message(row: Mapping[str, Any]) -> Dict[str, Any]:
+def _identity_message(row: Mapping[str, Any], minor: int) -> Dict[str, Any]:
+    if minor >= INSTANCE_ID_SINCE:
+        return _malformed(
+            f"symbol {row!r} needs value and fields (a map of raw strings), and either "
+            "key (`/` plus the symbol uuid) with footprint, or instance_id without them")
     return _malformed(
         f"symbol {row!r} needs key (`/` plus the symbol uuid), value, footprint "
         "and fields (a map of raw strings)")
 
 
+def _instance_id(row: Mapping[str, Any], minor: int) -> Tuple[Optional[Dict[str, Any]],
+                                                             Optional[str]]:
+    """The written ``instance_id``, read from 1.4: absent, or a non-empty string."""
+    if minor < INSTANCE_ID_SINCE or "instance_id" not in row:
+        return None, None
+    value = row["instance_id"]
+    if isinstance(value, str) and value:
+        return None, value
+    return _malformed(
+        f"symbol {row.get('ref')} has an instance_id that is empty or not a string"), None
+
+
 def _symbol_identity(row: Mapping[str, Any], minor: int, classic: bool, drawn: bool) -> _Identity:
-    """The four identity values. Below 1.2 the three path keys are ignored and
-    fields is refused, in the same sentence as a bad shape."""
+    """The identity values. Below 1.2 the three path keys are ignored and
+    fields is refused, in the same sentence as a bad shape. A symbol with a
+    ``key`` takes it as its ``instance_id`` unless it writes one, which from
+    1.4 must equal it; a classic symbol may write an ``instance_id`` in place
+    of ``key`` and ``footprint`` from 1.4."""
+    bad_id, written = _instance_id(row, minor)
+    if bad_id is not None:
+        return _Identity(bad_id)
     if minor < 2:
         if "fields" in row:
             return _Identity(_needs(row, drawn=drawn, classic=False, fields=True))
-        return _Identity(None)
+        return _Identity(None, instance_id=written)
     present = [key for key in _IDENTITY if key in row]
     if not classic and not present:
-        return _Identity(None)
+        return _Identity(None, instance_id=written)
     if not classic and len(present) != len(_IDENTITY):
         return _Identity(_malformed(
             f"symbol {row!r} carries some of key, value, footprint and fields; "
@@ -366,10 +406,17 @@ def _symbol_identity(row: Mapping[str, Any], minor: int, classic: bool, drawn: b
     value_ok, value = _string(row, "value")
     foot_ok, footprint = _string(row, "footprint")
     fields = _fields(row.get("fields")) if "fields" in row else None
-    if (not key_ok or not value_ok or not foot_ok or key is None or value is None
-            or footprint is None or fields is None or _KEY.fullmatch(key) is None):
-        return _Identity(_identity_message(row))
-    return _Identity(None, key, value, footprint, fields)
+    neutral = (classic and written is not None and "key" not in row
+               and "footprint" not in row)
+    path_ok = neutral or (key_ok and foot_ok and key is not None and footprint is not None
+                          and _KEY.fullmatch(key) is not None)
+    if not path_ok or not value_ok or value is None or fields is None:
+        return _Identity(_identity_message(row, minor))
+    if written is not None and key is not None and written != key:
+        return _Identity(_malformed(
+            f"symbol {row.get('ref')} has instance_id {written!r} but key {key!r}; "
+            "when both are given they must be equal"))
+    return _Identity(None, key, value, footprint, fields, written or key)
 
 
 def _symbols(rows: Any, out: List[Dict[str, Any]], sheet: str,
@@ -378,7 +425,7 @@ def _symbols(rows: Any, out: List[Dict[str, Any]], sheet: str,
         out.append(_malformed("symbols must be a list"))
         return ()
     drawn, classic = sheet != GENERATED, sheet == CLASSIC
-    symbols, refs, keys = [], set(), set()
+    symbols, refs, keys, ids = [], set(), set(), set()
     for row in rows:
         if not isinstance(row, Mapping):
             out.append(_needs(row, drawn=drawn, classic=classic, fields=False))
@@ -393,11 +440,16 @@ def _symbols(rows: Any, out: List[Dict[str, Any]], sheet: str,
             out.append(ident.refusal)
             continue
         key, value, footprint, fields = ident.key, ident.value, ident.footprint, ident.fields
+        instance_id = ident.instance_id
         if ref in refs and not drawn:
             out.append(_malformed(f"symbol ref {ref} appears twice"))
             continue        # a drawn sheet's import names the symbols that share it
         if key is not None and key in keys:
             out.append(_malformed(f"symbol key {key} appears twice"))
+            continue
+        if instance_id is not None and instance_id in ids:
+            out.append(_malformed(f"symbol instance_id {instance_id} appears twice "
+                                  "(a symbol's key counts as its instance_id)"))
             continue
         if len(set(pins)) != len(pins):
             out.append(_malformed(f"symbol {ref} lists a pin twice"))
@@ -405,7 +457,10 @@ def _symbols(rows: Any, out: List[Dict[str, Any]], sheet: str,
         refs.add(ref)
         if key is not None:
             keys.add(key)
-        symbols.append(Symbol(ref, identity, pins, part, key, value, footprint, fields))
+        if instance_id is not None:
+            ids.add(instance_id)
+        symbols.append(Symbol(ref, identity, pins, part, key, value, footprint, fields,
+                              instance_id))
     return tuple(symbols)
 
 

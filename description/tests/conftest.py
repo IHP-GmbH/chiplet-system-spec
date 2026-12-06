@@ -50,6 +50,8 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES_DIR = PACKAGE_ROOT / "tests" / "fixtures"
 #: The format 1.2 reader, kept as files (see its PROVENANCE.md).
 READER_1_2 = FIXTURES_DIR / "reader_1_2"
+#: The connectivity form 1.3 reader, kept as files (see its PROVENANCE.md).
+READER_1_3 = FIXTURES_DIR / "reader_1_3"
 #: The spec repository this package lives in.
 SPEC_ROOT = PACKAGE_ROOT.parent
 
