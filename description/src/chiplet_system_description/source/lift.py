@@ -73,9 +73,10 @@ class Rail(NamedTuple):
     extra: Item = ()
 
     def item(self, name: str) -> Item:
-        """The rail as :class:`~.patch.Insert` writes it."""
-        return (("name", name), ("class", self.net_class), ("volts", self.volts),
-                *self.extra, ("ports", list(self.ports)))
+        """The rail as :class:`~.patch.Insert` writes it; volts only when stated."""
+        volts = () if self.volts is None else (("volts", self.volts),)
+        return (("name", name), ("class", self.net_class), *volts, *self.extra,
+                ("ports", list(self.ports)))
 
 
 @dataclass

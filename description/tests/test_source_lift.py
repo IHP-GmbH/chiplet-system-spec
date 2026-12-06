@@ -114,6 +114,16 @@ def test_a_policy_value_outside_its_field_is_a_caller_defect():
 
 
 # --- the fields the patch writer sets in place for a classic sheet ---------------------------
+def test_a_new_rail_is_written_with_the_fields_it_states():
+    ports = ["U1.VSS", "U2.VSS"]
+    # a blank sheet states no volts: its insert is the one it wrote before the lift moved
+    assert Rail("ground", None, ports).item("GND") == (
+        ("name", "GND"), ("class", "ground"), ("ports", ports))
+    assert Rail("power", Decimal("1.2"), ports, (("width_um", 20),)).item("VDD") == (
+        ("name", "VDD"), ("class", "power"), ("volts", Decimal("1.2")), ("width_um", 20),
+        ("ports", ports))
+
+
 def test_a_sheet_policy_without_the_dies_is_a_caller_defect(tmp_path):
     sheet = dataclasses.replace(BASE, dies="sheet")
     with pytest.raises(ValueError, match="Wanted.dies must be given"):
