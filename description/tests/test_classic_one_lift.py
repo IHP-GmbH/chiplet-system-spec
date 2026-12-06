@@ -6,12 +6,14 @@ item's bytes as they are. ``test_classic_import.py`` holds what the import
 writes; these tests hold how much of the file it touches."""
 from __future__ import annotations
 
+import shutil
+
 from chiplet_system_description.source.document import check_text
 from chiplet_system_description.source.patch import Insert, Replace
 from chiplet_system_description.source.plan import planned_nets
 
 from tests.source_dies import write_die
-from tests.test_classic_import import _place, two_die
+from tests.test_classic_import import LANES, _place, two_die
 
 KEEP = "  # kept by hand"
 #: A die with one supply pin each, so adding it wires nothing but the rails.
@@ -113,3 +115,58 @@ def test_the_order_of_items_inside_a_block_is_not_data(tmp_path):
     d.path.write_text(turned, encoding="utf-8")
     assert _nets(d.path) == nets
     assert d.edits() == ()
+
+
+def test_a_volts_change_is_one_edit_and_the_other_rail_keeps_its_bytes(tmp_path):
+    d = two_die(tmp_path)
+    d.write()
+    marked = _marked(d, "{name: GND, class: ground")
+    for rail in d.rails:
+        if rail["name"] == "VDD":
+            rail["volts"] = "1.5"
+    edits = d.edits()
+    assert len(edits) == 1 and isinstance(edits[0], Replace) and edits[0].block == "rails"
+    assert d.write() == marked.replace("volts: 1.2,", "volts: 1.5,")
+
+
+def test_a_method_change_on_a_die_that_is_not_the_last_is_one_edit(tmp_path):
+    d = two_die(tmp_path)
+    d.write()
+    _place(d)
+    marked = _marked(d, "{id: U2, die: dies/ECHO")
+    d.fields("U1", method="cupillar_opt2")
+    edits = d.edits()
+    assert len(edits) == 1 and isinstance(edits[0], Replace) and edits[0].block == "dies"
+    old = "{id: U1, die: dies/DRIVER, at: [1000, 2200], method: cupillar_opt1,"
+    assert d.write() == marked.replace(old, old.replace("opt1", "opt2"))
+
+
+RANGE = '    - {a: "U1.d2d_f[0..2]", b: "U2.d2d_f[0..2]", net: "d2d_f[0..2]_n"}\n'
+
+
+def test_a_range_link_line_read_again_unchanged_writes_nothing(tmp_path):
+    d = two_die(tmp_path)
+    text = d.write()
+    lines = [f"    - {{a: U1.d2d_f{n}, b: U2.d2d_f{n}, net: d2d_f{n}_n}}\n" for n in range(3)]
+    text = text.replace("".join(lines), RANGE)
+    assert RANGE in text
+    d.path.write_text(text, encoding="utf-8")
+    assert len(_nets(d.path)) == 9
+    assert d.edits() == ()
+    assert d.path.read_text(encoding="utf-8") == text
+
+
+def test_a_die_gone_from_the_sheet_and_from_disk_takes_its_links(tmp_path):
+    d = two_die(tmp_path)
+    d.write()
+    d.symbols = [s for s in d.symbols if s["ref"] not in ("U2", "J4")]
+    for net in d.nets:
+        net["endpoints"] = [e for e in net["endpoints"] if e[0] != "U2"]
+    d.nets = [n for n in d.nets if len(n["endpoints"]) > 1 or n["name"] in ("VDD", "GND")]
+    d.unwire("Net-(J4-Pad1)")
+    d.open = [f"U1.PAD_{lane}_0" for lane in LANES]
+    shutil.rmtree(tmp_path / "dies" / "ECHO")
+    text = d.write()
+    assert "U2" not in text and "  links:" not in text
+    source, findings = check_text(text, d.path)
+    assert not findings
