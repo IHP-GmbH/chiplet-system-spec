@@ -61,6 +61,7 @@ VERSIONED_SIDECARS = {
     "interconnect_methods.schema.json": "schema_version",
     "technology_package.schema.json": "schema_version",
     "routed_geometry.schema.json": "version",
+    "die_abstract.schema.json": "version",
 }
 
 
