@@ -50,7 +50,7 @@ from ..elaborate import elaborate
 from ..errors import SystemSpecError
 from ..model import System
 from ..revision import BoardRevisionError, revise_system
-from .document import BusItem, Source, check_text, ref_text
+from .document import Source, check_text, ref_text
 from .elaborate import Resolver, build
 from .patch import (
     Change,
@@ -67,9 +67,9 @@ from .patch import (
     item_names,
     not_a_source,
     patch_system,
-    ref_list,
 )
 from .lanes import read_lanes
+from .lift import Policy, Rail, Wanted, item_edits
 from .plan import Plan, plan, tie_net
 from .scalars import quantized
 from .writer import SourceWriteError, _bus_affixes
@@ -317,17 +317,26 @@ def _connectivity(rows) -> set:
     return {(r["name"], r.get("class", "signal"), _terms(r)) for r in rows}
 
 
+#: How a generated or blank sheet, and a pin table, edit the file: the dies and a
+#: rail's class and volts stand as written, a bus or range of links the edit
+#: changes apart is refused, and new ``alone`` and ``open`` ports collapse into
+#: ranges.
+_SHEET_POLICY = Policy(dies="file", rails="ports", lines="refuse", refs="ranges",
+                       phrases=_SHEET_PHRASES)
+_TABLE_POLICY = dataclasses.replace(_SHEET_POLICY, phrases=_TABLE_PHRASES)
+
+
 class _Lift:
-    """The items a sheet's nets ask for, against the items the file has.
-    ``phrases`` names the edit in the messages."""
+    """The items a sheet's nets ask for, written into the items the file has
+    (:func:`.lift.item_edits`). A blank sheet (or a pin table) also refuses a
+    port it leaves bare. ``policy`` names the edit in the messages."""
 
     def __init__(self, source: Source, topology: Plan, sheet, *, blank: bool = False,
-                 phrases: Mapping[str, str] = _SHEET_PHRASES):
+                 policy: Policy = _SHEET_POLICY):
         self.source, self.topology, self.sheet, self.blank = source, topology, sheet, blank
-        self.phrases = phrases
-        self.names = item_names(source.text)
+        self.policy = policy
+        self.phrases = policy.phrases
         self.findings: List[EditFinding] = []
-        self.edits: List[Edit] = []
         self.order = {d.id: n for n, d in enumerate(source.dies)}
         self.ports: Dict[Port, Any] = {}
         self.port_of: Dict[Tuple[str, str], Port] = {}
@@ -412,106 +421,6 @@ class _Lift:
                             "is wired whole.")
         return rails, pairs, alone, open_
 
-    # --- the edits --------------------------------------------------------------
-    def rails(self, wanted: Dict[str, Tuple[str, List[Port]]]) -> None:
-        for rail in self.source.rails:
-            if rail.name in self.sheet.held:
-                continue
-            name = self.sheet.renamed.get(rail.name, rail.name)
-            if name not in wanted:
-                self.edits.append(Delete("rails", rail.name))
-                continue
-            _, ports = wanted.pop(name)
-            if name != rail.name:
-                self.edits.append(Replace("rails", rail.name, "name", name))
-            have = [(r.instance, r.port) for r in rail.ports]
-            if set(have) != set(ports):
-                keep = [p for p in have if p in ports] + [p for p in ports if p not in have]
-                self.edits.append(Replace("rails", rail.name, "ports",
-                                          [self.text(p) for p in keep]))
-        for name, (net_class, ports) in wanted.items():
-            self.edits.append(Insert("rails", (("name", name), ("class", net_class),
-                                               ("ports", [self.text(p) for p in ports]))))
-
-    def pairs(self, wanted: Dict[frozenset, str]) -> None:
-        by_line: Dict[int, List[Any]] = {}
-        for planned in self.topology.links:
-            by_line.setdefault(planned.line, []).append(planned)
-        lines = {b.line: b for b in self.source.buses}
-        lines.update({l.line: l for l in self.source.links})
-        for line, planned in by_line.items():
-            item = lines[line]
-            keys = [frozenset(((p.a.instance, p.a.port), (p.b.instance, p.b.port)))
-                    for p in planned]
-            bases = [p.net for p in planned]
-            if isinstance(item, BusItem):
-                kept = [(item_port, wanted.pop(k)) for item_port, k in zip(
-                    (p.a.port for p in planned), keys) if k in wanted]
-                self._bus(item, planned, kept)
-                continue
-            if len(planned) > 1:
-                if any(wanted.get(k) != b for k, b in zip(keys, bases)):
-                    self.refuse("not_expressible", None,
-                                f"Line {line} writes a range of links, and "
-                                f"{self.phrases['edit']} changes one of them; write its links one "
-                                "per line first.", line)
-                for k in keys:
-                    wanted.pop(k, None)
-                continue
-            name = self.names[("links", line)]
-            if keys[0] not in wanted:
-                self.edits.append(Delete("links", name))
-                continue
-            net = wanted.pop(keys[0])
-            if net != bases[0]:
-                default = f"{item.a.instance}_{item.a.port}"
-                self.edits.append(Replace("links", name, "net", None if net == default else net))
-        for key, net in sorted(wanted.items(), key=lambda kv: sorted(map(self.rank.get, kv[0]))):
-            a, b = sorted(key, key=lambda p: (self.ports[p].direction != "OUTPUT",
-                                              self.rank[p]))
-            self.edits.append(Insert("links", (("a", self.text(a)), ("b", self.text(b)),
-                                               ("net", net))))
-
-    def _bus(self, bus: BusItem, planned, kept: List[Tuple[str, str]]) -> None:
-        name = self.names[("buses", bus.line)]
-        if not kept:
-            self.edits.append(Delete("buses", name))
-            return
-        ports = [p for p, _ in kept]
-        if ports != [p.a.port for p in planned]:
-            # the bus's port names are the a end's and the b end's alike
-            self.edits.append(Replace("buses", name, "ports", ports))
-        affixes = _bus_affixes(ports, [net for _, net in kept])
-        if affixes is None:
-            moved = next(p for p, net in kept
-                         if net != f"{bus.net_prefix}{p}{bus.net_suffix}")
-            lane = f"{bus.ends[0]}.{moved}"
-            self.refuse("rename_no_field", (bus.ends[0], moved),
-                        f"Lane {lane} was renamed alone; the bus {bus.ends[0]}-{bus.ends[1]} "
-                        "names all its lanes with one prefix and suffix. Rename every lane, or "
-                        "none.", bus.line)
-            return
-        for key, value, was in zip(("net_prefix", "net_suffix"), affixes,
-                                   (bus.net_prefix, bus.net_suffix)):
-            if (value or "") != was:
-                self.edits.append(Replace("buses", name, key, value or None))
-
-    def refs(self, block: str, items, wanted: set) -> None:
-        put: List[Port] = []
-        for item in items:
-            ports = [(r.instance, r.port) for r in item.refs]
-            if all(p in wanted for p in ports):
-                wanted -= set(ports)
-                continue
-            self.edits.append(Delete(block, self.names[(block, item.line)]))
-            for p in ports:
-                if p in wanted:
-                    put.append(p)
-                    wanted.discard(p)
-        put.extend(wanted)
-        for ref in ref_list([self.text(p) for p in sorted(put, key=self.rank.get)]):
-            self.edits.append(Insert(block, ref))
-
     def run(self) -> Tuple[Edit, ...]:
         rails, pairs, alone, open_ = self.wanted()
         if self.blank:
@@ -522,13 +431,20 @@ class _Lift:
                             _line(self.topology, self.source, port))
         if self.findings:
             raise EditRefused(self.findings)
-        self.rails(rails)
-        self.pairs(pairs)
-        self.refs("alone", self.source.alone, alone)
-        self.refs("open", self.source.open, open_)
-        if self.findings:
-            raise EditRefused(self.findings)
-        return tuple(self.edits)
+        ranked = lambda ports: [self.text(p) for p in sorted(ports, key=self.rank.get)]  # noqa: E731
+        links = {}
+        for key, net in sorted(pairs.items(), key=lambda kv: sorted(map(self.rank.get, kv[0]))):
+            a, b = sorted(key, key=lambda p: (self.ports[p].direction != "OUTPUT",
+                                              self.rank[p]))
+            links[frozenset({self.text(a), self.text(b)})] = (self.text(a), self.text(b), net)
+        wanted = Wanted(
+            rails={name: Rail(net_class, None, [self.text(p) for p in ports],
+                              (("name", name), ("class", net_class),
+                               ("ports", [self.text(p) for p in ports])))
+                   for name, (net_class, ports) in rails.items()},
+            pairs=links, alone=ranked(alone), open=ranked(open_),
+            held=frozenset(self.sheet.held), renamed=self.sheet.renamed)
+        return item_edits(self.source, wanted, self.policy)
 
 
 def _line(topology: Plan, source: Source, port: Optional[Port] = None,
@@ -685,7 +601,7 @@ def table_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver, tabl
     except SchematicImportRefused as exc:
         raise EditRefused([_from_import(r, topology, source, _TABLE_WORDS)
                            for r in exc.refusals]) from exc
-    edits = _Lift(source, topology, sheet, blank=True, phrases=_TABLE_PHRASES).run()
+    edits = _Lift(source, topology, sheet, blank=True, policy=_TABLE_POLICY).run()
     if edits:
         _prove_sheet(patch_system(data, edits).text, path, resolver, old_design, sheet.nets,
                      _TABLE_PHRASES)

@@ -77,19 +77,22 @@ from .versions import choose_stamp
 BLOCKS = ("dies", "buses", "links", "rails", "alone", "open")
 #: The fields a Replace may set, per block.
 FIELDS = {
-    "dies": ("at", "rotation"),
+    "dies": ("die", "at", "rotation", "method", "thickness", "admission"),
     "buses": ("ports", "net_prefix", "net_suffix"),
     "links": ("net",),
-    "rails": ("name", "ports"),
+    "rails": ("name", "class", "volts", "ports"),
 }
+#: The fields whose value is a number, compared as one.
+_NUMBERS = ("thickness", "volts")
 
 
 @dataclass(frozen=True)
 class Replace:
     """Set ``field`` of ``item`` in ``block``. ``value`` is, by field: ``at`` an
-    (x, y) pair of numbers, ``rotation`` one of 0, 90, 180, 270, ``ports`` the
-    refs (rails) or port names (buses) in order, any other field a string, or
-    None to drop an optional one."""
+    (x, y) pair of numbers, ``rotation`` one of 0, 90, 180, 270, ``thickness``
+    and ``volts`` a number, ``ports`` the refs (rails) or port names (buses) in
+    order, any other field a string, or None to drop an optional one (``at``
+    included: the die is unplaced again)."""
 
     block: str
     item: str
@@ -440,9 +443,10 @@ class _Patcher(_ExternalRows):
         self.touched.add((edit.block, edit.item))
         line = item.start_mark.line + 1
         node = _get(item, edit.field)
-        if edit.block == "dies" and _get(item, "at") is None:
+        placing = edit.field in ("at", "rotation") and edit.value is not None
+        if edit.block == "dies" and placing and _get(item, "at") is None:
             raise ValueError(f"dies: {edit.item} has no at; place it")
-        if edit.field == "at":
+        if edit.field == "at" and edit.value is not None:
             moved = False
             for i, value in enumerate(edit.value):
                 if _decimal(node.value[i]) != quantized(value):
@@ -452,7 +456,7 @@ class _Patcher(_ExternalRows):
                 self.change(edit.block, edit.item, "at", self.written(node),
                             _value_text("dies", "at", edit.value), line)
             return
-        if edit.field == "rotation":
+        if edit.field == "rotation" and edit.value is not None:
             turned = _rotation(edit.value)
             if node is not None and int(node.value) != turned:
                 self.token(node, str(turned))
@@ -462,8 +466,7 @@ class _Patcher(_ExternalRows):
                 self.spans.put(at.end_mark.index, at.end_mark.index, f", rotation: {turned}")
                 self.change("dies", edit.item, "rotation", None, str(turned), line)
             return
-        if edit.value is None and (edit.field in ITEM_KEYS[edit.block][:1]
-                                   or edit.field == "ports"):
+        if edit.value is None and edit.field in REQUIRED_KEYS[edit.block]:
             raise ValueError(f"{edit.block}: field {edit.field!r} is required")
         new = None if edit.value is None else _value_text(edit.block, edit.field, edit.value)
         old = None if node is None else self.written(node)
@@ -473,7 +476,9 @@ class _Patcher(_ExternalRows):
                       else collapse(list(edit.value)))
             if self._expanded(current, edit.block) == self._expanded(wanted, edit.block):
                 return
-        elif node is not None and edit.value is not None and node.value == edit.value:
+        elif node is not None and edit.value is not None and (
+                _decimal(node) == quantized(Decimal(str(edit.value)))
+                if edit.field in _NUMBERS else node.value == edit.value):
             return
         if node is None and edit.value is None:
             return
@@ -575,7 +580,10 @@ class _Patcher(_ExternalRows):
         self.inserts.setdefault(edit.block, []).append((name, item_line(edit.block, edit.item)))
 
     def place_inserts(self) -> None:
-        for block, lines in self.inserts.items():
+        # two new blocks may land after one line: they go in the order the
+        # format writes blocks, whatever the order the edits came in
+        for block in sorted(self.inserts, key=SYSTEM_KEYS.index):
+            lines = self.inserts[block]
             seq = self.doc.keys[block][1] if block in self.doc.keys else None
             if seq is not None and seq.value:
                 last = seq.value[-1]

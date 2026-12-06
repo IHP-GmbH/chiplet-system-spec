@@ -120,20 +120,16 @@ from .source.document import (EDGES, INSTANCE_ID, Source, check_relative_path, c
 from .source.inventory import (
     CONTRACT, DieFolder, InventoryError, InventoryPort, UnportedPad, read_die_folder)
 from .source.patch import (
-    Composed,
-    Delete,
     Edit,
     EditFinding,
     EditRefused,
-    Insert,
     SetEntries,
     decode,
-    identity,
-    item_line,
     not_a_source,
     patch_system,
 )
 from .source.lanes import read_lanes
+from .source.lift import Policy, Rail, Wanted, item_edits
 from ._vendor.chiplet_format_io.die_contract import (
     BoundContract, DieContractError, check_terminals, inventory_identities)
 from ._vendor.chiplet_format_io.pad_numbers import pad_numbers
@@ -145,10 +141,14 @@ Terminal = Tuple[str, str]
 Port = Tuple[str, str]  # (instance, port name)
 #: A thickness as written: a plain decimal of um, checked above 0 apart.
 _THICKNESS = re.compile(r"[0-9]+(?:\.[0-9]+)?")
-#: The blocks of items a classic sheet writes whole, in file order; ``alone``
-#: is the sheet's to empty. ``buses`` is kept or emptied bus by bus
-#: (:func:`_kept_buses`).
-_BLOCKS = ("dies", "links", "rails", "alone", "open")
+#: How a classic sheet edits its project file (:func:`.source.lift.item_edits`):
+#: the dies and every field of a rail follow the sheet; a bus or a range of
+#: links the sheet no longer draws lane for lane under its net names goes, and
+#: the lanes it still draws become links; an open port is a line of its own.
+#: A classic sheet has no ``alone`` ports, so the block empties, and renames no
+#: rail: a rail under a new name is another rail.
+_POLICY = Policy(dies="sheet", rails="whole", lines="rewrite", refs="each",
+                 phrases={"edit": "the sheet"})
 
 
 @runtime_checkable
@@ -734,33 +734,18 @@ def read_classic_sheet(form_path, folder, given: str, *, registry: Optional[str]
 # ----------------------------------------------------------------------
 # The edits
 # ----------------------------------------------------------------------
-def _kept_buses(source: Source, sheet: ClassicSheet) -> Tuple[set, set]:
-    """The lines of the file's buses the sheet still draws lane for lane under
-    their net names, and the port pairs those lanes are."""
-    drawn = {frozenset({ref_text(link.a), ref_text(link.b)}): link.net for link in sheet.links}
-    lines, pairs = set(), set()
-    for bus in source.buses:
-        lanes = {frozenset({f"{bus.ends[0]}.{p}", f"{bus.ends[1]}.{p}"}):
-                 f"{bus.net_prefix}{p}{bus.net_suffix}" for p in bus.ports}
-        if all(drawn.get(k) == net for k, net in lanes.items()) and not set(lanes) & pairs:
-            lines.add(bus.line)
-            pairs.update(lanes)
-    return lines, pairs
-
-
-def _wanted(source: Source, sheet: ClassicSheet, bused: set) -> Tuple[Dict[str, list], set]:
-    """The items each block should hold, as :class:`~.source.patch.Insert`
-    takes them, and the dies that keep their placement. The links in
-    ``bused`` are a kept bus's lanes. A die the sheet still draws from the same
-    folder keeps its admission, placed or not, and a rail the sheet still names
-    keeps its routing requirement: the sheet shows neither. A rail renamed on the
+def _wanted(source: Source, sheet: ClassicSheet) -> Tuple[Wanted, set]:
+    """What each block should hold, as the sheet draws it, and the dies that
+    keep their placement. A die the sheet still draws from the same folder
+    keeps its admission, placed or not, and a rail the sheet still names keeps
+    its routing requirement: the sheet shows neither. A rail renamed on the
     sheet is another rail to the file, so its requirement is not carried."""
     kept = set()
-    items: Dict[str, list] = {block: [] for block in _BLOCKS}
     have = {d.id: d for d in source.dies}
     # a rotation the file leaves out stays out
     turned = {d.get("id") for d in (source.data.get("system") or {}).get("dies") or ()
               if isinstance(d, Mapping) and "rotation" in d}
+    dies = []
     for die in sheet.dies:
         was = have.get(die.id)
         same = (was is not None
@@ -768,20 +753,22 @@ def _wanted(source: Source, sheet: ClassicSheet, bused: set) -> Tuple[Dict[str, 
         held = same and was.at is not None
         if held:
             kept.add(die.id)
-        items["dies"].append((("id", die.id), ("die", die.die),
-                              ("at", was.at if held else None),
-                              ("rotation", was.rotation if held and die.id in turned else None),
-                              ("method", die.method), ("thickness", die.thickness),
-                              ("admission", was.admission if same else None)))
-    items["links"] = [(("a", ref_text(link.a)), ("b", ref_text(link.b)), ("net", link.net))
-                      for link in sheet.links
-                      if frozenset({ref_text(link.a), ref_text(link.b)}) not in bused]
+        dies.append((("id", die.id), ("die", die.die),
+                     ("at", was.at if held else None),
+                     ("rotation", was.rotation if held and die.id in turned else None),
+                     ("method", die.method), ("thickness", die.thickness),
+                     ("admission", was.admission if same else None)))
     stated = {rail.name: rail.requirement for rail in source.rails if rail.requirement}
-    items["rails"] = [(("name", rail.name), ("class", rail.net_class), ("volts", rail.volts),
-                       *stated.get(rail.name, RailRequirement())._asdict().items(),
-                       ("ports", [ref_text(r) for r in rail.ports])) for rail in sheet.rails]
-    items["open"] = [ref_text(r) for r in sheet.open]
-    return items, kept
+    rails = {}
+    for rail in sheet.rails:
+        ports = [ref_text(r) for r in rail.ports]
+        rails[rail.name] = Rail(rail.net_class, rail.volts, ports, (
+            ("name", rail.name), ("class", rail.net_class), ("volts", rail.volts),
+            *stated.get(rail.name, RailRequirement())._asdict().items(), ("ports", ports)))
+    pairs = {frozenset({ref_text(link.a), ref_text(link.b)}):
+             (ref_text(link.a), ref_text(link.b), link.net) for link in sheet.links}
+    return Wanted(rails=rails, pairs=pairs, alone=[], open=[ref_text(r) for r in sheet.open],
+                  dies=dies), kept
 
 
 def _rows(source: Source, sheet: ClassicSheet, kept: set) -> List[Edit]:
@@ -816,22 +803,8 @@ def _edits(source: Source, sheet: ClassicSheet) -> Tuple[Edit, ...]:
             "not_expressible", 0, None,
             f"The sheet draws {len(sheet.pads)} {EXT_PAD}(s) and the project file has no external "
             "block to hold them; add one with its profile (external: {profile: ...}).")])
-    doc = Composed(source.text)
-    buses, bused = _kept_buses(source, sheet)
-    items, kept = _wanted(source, sheet, bused)
-    edits: List[Edit] = []
-    for block in _BLOCKS:
-        nodes = doc.keys[block][1].value if block in doc.keys else []
-        if block == "links":    # buses come between dies and links in the file
-            edits.extend(Delete("buses", identity("buses", n))
-                         for n in (doc.keys["buses"][1].value if "buses" in doc.keys else ())
-                         if n.start_mark.line + 1 not in buses)
-        written = [source.text[n.start_mark.index:n.end_mark.index] for n in nodes]
-        if written == [item_line(block, item) for item in items[block]]:
-            continue
-        edits.extend(Delete(block, identity(block, n)) for n in nodes)
-        edits.extend(Insert(block, item) for item in items[block])
-    return tuple(edits) + tuple(_rows(source, sheet, kept))
+    wanted, kept = _wanted(source, sheet)
+    return item_edits(source, wanted, _POLICY) + tuple(_rows(source, sheet, kept))
 
 
 def _prove(text: str, path, sheet: ClassicSheet) -> None:
