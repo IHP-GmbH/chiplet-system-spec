@@ -62,7 +62,7 @@ What the sheet says:
 What it writes. The ``dies``, ``links``, ``rails`` and ``open`` blocks, the
 external edge rows and ``unplaced.pins`` follow the sheet; ``alone``, which a
 classic sheet does not draw, goes. The file is edited item by item, as a blank
-sheet edits it (:mod:`.source.lift`): an item the sheet draws as the file has
+sheet edits it (:mod:`.source.lift`), and never sorts what the file holds: an item the sheet draws as the file has
 it keeps its bytes and its comment, a changed item is edited in place (a die's
 folder, method or thickness, a rail's class, volts or ports, a link's net), an
 item the sheet no longer draws is deleted, and a new item goes after the last
@@ -133,7 +133,7 @@ from .source.patch import (
     patch_system,
 )
 from .source.lanes import read_lanes
-from .source.lift import Policy, Rail, Wanted, item_edits
+from .source.lift import Policy, Rail, Wanted, item_edits, rotated
 from ._vendor.chiplet_format_io.die_contract import (
     BoundContract, DieContractError, check_terminals, inventory_identities)
 from ._vendor.chiplet_format_io.pad_numbers import pad_numbers
@@ -746,9 +746,7 @@ def _wanted(source: Source, sheet: ClassicSheet) -> Tuple[Wanted, set]:
     sheet is another rail to the file, so its requirement is not carried."""
     kept = set()
     have = {d.id: d for d in source.dies}
-    # a rotation the file leaves out stays out
-    turned = {d.get("id") for d in (source.data.get("system") or {}).get("dies") or ()
-              if isinstance(d, Mapping) and "rotation" in d}
+    turned = rotated(source)
     dies = []
     for die in sheet.dies:
         was = have.get(die.id)
@@ -766,9 +764,8 @@ def _wanted(source: Source, sheet: ClassicSheet) -> Tuple[Wanted, set]:
     rails = {}
     for rail in sheet.rails:
         ports = [ref_text(r) for r in rail.ports]
-        rails[rail.name] = Rail(rail.net_class, rail.volts, ports, (
-            ("name", rail.name), ("class", rail.net_class), ("volts", rail.volts),
-            *stated.get(rail.name, RailRequirement())._asdict().items(), ("ports", ports)))
+        rails[rail.name] = Rail(rail.net_class, rail.volts, ports,
+                                tuple(stated.get(rail.name, RailRequirement())._asdict().items()))
     pairs = {frozenset({ref_text(link.a), ref_text(link.b)}):
              (ref_text(link.a), ref_text(link.b), link.net) for link in sheet.links}
     return Wanted(rails=rails, pairs=pairs, alone=[], open=[ref_text(r) for r in sheet.open],

@@ -14,6 +14,7 @@ from chiplet_system_description.source.document import check_text
 from chiplet_system_description.source.lift import Policy, Rail, Wanted, item_edits
 from chiplet_system_description.source.patch import (Delete, EditRefused, Insert, Replace,
                                                      patch_system)
+from chiplet_system_description.source.scalars import same_number
 
 TEXT = '''\
 format_version: "1.3"
@@ -48,18 +49,13 @@ def _source(tmp_path):
     return source
 
 
-def _rail(name, net_class, volts, ports):
-    return Rail(net_class, volts, ports, (("name", name), ("class", net_class),
-                                          ("volts", volts), ("ports", ports)))
-
-
 def _wanted(**changes):
     pairs = {frozenset({f"U1.d2d_f{n}", f"U2.d2d_f{n}"}):
              (f"U1.d2d_f{n}", f"U2.d2d_f{n}", f"d2d_f{n}_n") for n in range(2)}
     pairs[frozenset({"U2.d2d_r0", "U1.d2d_r0"})] = ("U2.d2d_r0", "U1.d2d_r0", "d2d_r0_n")
     fields = dict(
-        rails={"GND": _rail("GND", "ground", None, ["U1.VSS", "U2.VSS"]),
-               "VDD": _rail("VDD", "power", Decimal("1.2"), ["U1.VDD", "U2.VDD"])},
+        rails={"GND": Rail("ground", None, ["U1.VSS", "U2.VSS"]),
+               "VDD": Rail("power", Decimal("1.2"), ["U1.VDD", "U2.VDD"])},
         pairs=pairs, alone=[], open=[], dies=[tuple(d) for d in DIES])
     fields.update(changes)
     return Wanted(**fields)
@@ -81,8 +77,8 @@ def test_the_dies_field_decides_whether_the_dies_follow(tmp_path):
 
 def test_the_rails_field_decides_volts_and_the_order_of_a_changed_port_list(tmp_path):
     wanted = _wanted(rails={
-        "GND": _rail("GND", "ground", None, ["U2.VSS", "U1.VSS", "U1.VDD2"]),
-        "VDD": _rail("VDD", "power", Decimal("1.5"), ["U1.VDD", "U2.VDD"])})
+        "GND": Rail("ground", None, ["U2.VSS", "U1.VSS", "U1.VDD2"]),
+        "VDD": Rail("power", Decimal("1.5"), ["U1.VDD", "U2.VDD"])})
     assert item_edits(_source(tmp_path), wanted, BASE) == (
         Replace("rails", "GND", "ports", ["U1.VSS", "U2.VSS", "U1.VDD2"]),)
     whole = dataclasses.replace(BASE, rails="whole")
@@ -118,6 +114,20 @@ def test_a_policy_value_outside_its_field_is_a_caller_defect():
 
 
 # --- the fields the patch writer sets in place for a classic sheet ---------------------------
+def test_a_sheet_policy_without_the_dies_is_a_caller_defect(tmp_path):
+    sheet = dataclasses.replace(BASE, dies="sheet")
+    with pytest.raises(ValueError, match="Wanted.dies must be given"):
+        item_edits(_source(tmp_path), _wanted(dies=None), sheet)
+
+
+def test_a_number_too_long_for_the_grid_is_compared_and_written_exactly(tmp_path):
+    huge = "1" + "0" * 30
+    assert same_number(huge, huge) and not same_number(huge, huge + "1")
+    assert not same_number("750", "seven")
+    text = patch_system(TEXT.encode(), [Replace("dies", "U1", "thickness", Decimal(huge))]).text
+    assert text == TEXT.replace("thickness: 750}", f"thickness: {huge}}}").encode()
+
+
 def test_an_unplaced_die_takes_a_new_folder_and_method_in_place():
     text = patch_system(TEXT.encode(), [Replace("dies", "U2", "die", "dies/ECHO_B"),
                                         Replace("dies", "U2", "method", "cupillar_opt2")]).text

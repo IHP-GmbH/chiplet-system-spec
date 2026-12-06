@@ -440,9 +440,7 @@ class _Lift:
                                               self.rank[p]))
             links[frozenset({self.text(a), self.text(b)})] = (self.text(a), self.text(b), net)
         wanted = Wanted(
-            rails={name: Rail(net_class, None, [self.text(p) for p in ports],
-                              (("name", name), ("class", net_class),
-                               ("ports", [self.text(p) for p in ports])))
+            rails={name: Rail(net_class, None, [self.text(p) for p in ports])
                    for name, (net_class, ports) in rails.items()},
             pairs=links, alone=ranked(alone), open=ranked(open_),
             held=frozenset(self.sheet.held), renamed=self.sheet.renamed)

@@ -69,7 +69,7 @@ from .document import (
 from .plan import collapse
 from .rail_requirement import RAIL_REQUIREMENT_KEYS
 from .rows import _ExternalRows, flow_list, inserted_at_end, last_row
-from .scalars import number, quantized, quote, scalar
+from .scalars import number, quantized, quote, same_number, scalar
 from .unplaced import content_minor
 from .versions import choose_stamp
 
@@ -90,7 +90,8 @@ _NUMBERS = ("thickness", "volts")
 class Replace:
     """Set ``field`` of ``item`` in ``block``. ``value`` is, by field: ``at`` an
     (x, y) pair of numbers, ``rotation`` one of 0, 90, 180, 270, ``thickness``
-    and ``volts`` a number, ``ports`` the refs (rails) or port names (buses) in
+    and ``volts`` a number (compared on the 1 nm grid, so volts in
+    millivolts: a smaller change is no change), ``ports`` the refs (rails) or port names (buses) in
     order, any other field a string, or None to drop an optional one (``at``
     included: the die is unplaced again)."""
 
@@ -477,7 +478,7 @@ class _Patcher(_ExternalRows):
             if self._expanded(current, edit.block) == self._expanded(wanted, edit.block):
                 return
         elif node is not None and edit.value is not None and (
-                _decimal(node) == quantized(Decimal(str(edit.value)))
+                same_number(node.value, str(edit.value))
                 if edit.field in _NUMBERS else node.value == edit.value):
             return
         if node is None and edit.value is None:

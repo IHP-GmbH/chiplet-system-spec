@@ -25,7 +25,7 @@ from typing import Any, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Se
 
 from .document import BusItem, LinkItem, Source, ref_text
 from .patch import Delete, Edit, EditFinding, EditRefused, Insert, Replace, item_names, ref_list
-from .scalars import quantized
+from .scalars import same_number
 from .writer import _bus_affixes
 
 Item = Tuple[Tuple[str, Any], ...]
@@ -63,13 +63,19 @@ class Policy:
 
 
 class Rail(NamedTuple):
-    """A rail the drawing wants: its class, volts and port refs, and the item
-    :class:`~.patch.Insert` writes when the file has no rail of that name."""
+    """A rail the drawing wants: its class, volts and port refs, and the other
+    fields a new rail of that name is written with (a routing requirement the
+    file states for it)."""
 
     net_class: str
     volts: Optional[Decimal]
     ports: List[str]
-    item: Item
+    extra: Item = ()
+
+    def item(self, name: str) -> Item:
+        """The rail as :class:`~.patch.Insert` writes it."""
+        return (("name", name), ("class", self.net_class), ("volts", self.volts),
+                *self.extra, ("ports", list(self.ports)))
 
 
 @dataclass
@@ -83,12 +89,20 @@ class Wanted:
     alone: List[str]
     open: List[str]
     #: The dies, as :class:`~.patch.Insert` takes them; read only when the
-    #: policy's ``dies`` is ``sheet``.
+    #: policy's ``dies`` is ``sheet``, and required then.
     dies: Optional[List[Item]] = None
     #: Rails the edit does not touch (bound outside the dies).
     held: FrozenSet[str] = frozenset()
     #: Rails the drawing renamed, old name to new; a renamed rail keeps its line.
     renamed: Mapping[str, str] = field(default_factory=dict)
+
+
+def rotated(source: Source) -> FrozenSet[str]:
+    """The dies whose rotation the file writes. The reader gives every die a
+    rotation, 0 when none is written, and a rotation the file leaves out
+    stays out."""
+    return frozenset(d.get("id") for d in (source.data.get("system") or {}).get("dies") or ()
+                     if isinstance(d, Mapping) and "rotation" in d)
 
 
 def _same(have: Any, want: Any) -> bool:
@@ -97,7 +111,7 @@ def _same(have: Any, want: Any) -> bool:
     if isinstance(have, (tuple, list)):
         return len(have) == len(want) and all(_same(h, w) for h, w in zip(have, want))
     if isinstance(have, (int, float, Decimal)) and not isinstance(have, bool):
-        return quantized(Decimal(str(have))) == quantized(Decimal(str(want)))
+        return same_number(str(have), str(want))
     return have == want
 
 
@@ -116,9 +130,7 @@ class _Edits:
         if self.policy.dies == "file":
             return
         want = {dict(item)["id"]: dict(item) for item in self.wanted.dies}
-        # a rotation the file leaves out is no rotation written
-        turned = {d.get("id") for d in (self.source.data.get("system") or {}).get("dies") or ()
-                  if isinstance(d, Mapping) and "rotation" in d}
+        turned = rotated(self.source)
         for die in self.source.dies:
             fields = want.pop(die.id, None)
             if fields is None:
@@ -157,7 +169,7 @@ class _Edits:
                 keep = want.ports if whole else (
                     [p for p in have if p in want.ports] + [p for p in want.ports if p not in have])
                 self.edits.append(Replace("rails", rail.name, "ports", list(keep)))
-        self.edits.extend(Insert("rails", want.item) for want in wanted.values())
+        self.edits.extend(Insert("rails", want.item(name)) for name, want in wanted.items())
 
     # --- links and buses ----------------------------------------------------
     def pairs(self) -> None:
@@ -267,4 +279,6 @@ def item_edits(source: Source, wanted: Wanted, policy: Policy) -> Tuple[Edit, ..
     """The edits that make ``source``'s items what ``wanted`` asks, as
     ``policy`` edits them, or :class:`EditRefused` with every reason a line
     cannot be edited so."""
+    if policy.dies == "sheet" and wanted.dies is None:
+        raise ValueError("Policy.dies is 'sheet', so Wanted.dies must be given")
     return _Edits(source, wanted, policy).run()

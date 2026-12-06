@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 #: The carrier's database unit, um: placements are compared at this grain.
@@ -73,3 +73,17 @@ def number(value) -> str:
 def quantized(value) -> Decimal:
     """``value`` on the 1 nm grid."""
     return _decimal(value).quantize(DBU_UM)
+
+
+def same_number(a, b) -> bool:
+    """Whether ``a`` and ``b`` are the same number on the 1 nm grid (volts
+    included, so in millivolts). Text that is no number is the same as
+    nothing; a number too long for the grid is compared exactly."""
+    try:
+        x, y = (Decimal(v.strip()) if isinstance(v, str) else _decimal(v) for v in (a, b))
+    except (InvalidOperation, TypeError, ValueError):
+        return False
+    try:
+        return x.quantize(DBU_UM) == y.quantize(DBU_UM)
+    except InvalidOperation:
+        return x == y
