@@ -260,11 +260,10 @@ def _stated_ports(source: Source) -> FrozenSet[Port]:
 
 @dataclass(frozen=True)
 class _Held:
-    """What the project file leaves open on a die it already draws: the
-    folder it draws it from, whether its thickness is open, and the ports it
-    states."""
+    """What the project file leaves open on a die it already draws under an
+    id, whatever folder the sheet now draws it from: whether its thickness is
+    open, and the ports it states."""
 
-    folder: Path
     thickness_open: bool
     stated: FrozenSet[str]
 
@@ -273,7 +272,7 @@ def _held(source: Optional[Source]) -> Dict[str, _Held]:
     if source is None:
         return {}
     stated = _stated_ports(source)
-    return {d.id: _Held((source.folder / d.die).resolve(), d.thickness is None,
+    return {d.id: _Held(d.thickness is None,
                         frozenset(port for inst, port in stated if inst == d.id))
             for d in source.dies}
 
@@ -512,7 +511,7 @@ class _Reader:
         method, thickness = _field(fields, "Method"), _field(fields, "Thickness_um")
         if method is None:
             self.method_missing(ref, folder)
-        held = self.kept(ref)
+        held = self.held.get(ref)
         if thickness is None and held is not None and held.thickness_open:
             if method is not None:
                 self.fields[ref] = (method, None)
@@ -528,14 +527,6 @@ class _Reader:
             thickness = None
         if method is not None and thickness is not None:
             self.fields[ref] = (method, Decimal(thickness))
-
-    def kept(self, ref: str) -> Optional[_Held]:
-        """The file's die ``ref`` when the sheet draws it from the same
-        folder, else None."""
-        held = self.held.get(ref)
-        if held is None or (self.folder / self.die_path[ref]).resolve() != held.folder:
-            return None
-        return held
 
     def method_missing(self, ref: str, folder: DieFolder) -> None:
         tech = folder.technology
@@ -743,7 +734,7 @@ class _Reader:
                                 "whole, every pin to the same net or every pin flagged",
                                 component=ref, port=f"{ref}.{port.name}")
                     continue
-                held = self.kept(ref)
+                held = self.held.get(ref)
                 if (not kinds and not any(t in flagged for t in terms) and held is not None
                         and port.name not in held.stated):
                     self.unwired.add(f"{ref}.{port.name}")
@@ -808,8 +799,8 @@ def read_classic_sheet(form_path, folder, given: str, *, registry: Optional[str]
     is given. ``previous``, when given, is the form that produced the current
     source: a symbol whose key it holds under another reference is
     ``reference_changed``. ``source``, when given, is the project file the
-    sheet is read into: a die it draws from the same folder keeps what it
-    leaves open. Nothing is written."""
+    sheet is read into: a die it draws under the same id keeps what it
+    leaves open, whatever folder it is drawn from. Nothing is written."""
     prior = load_form(previous, CLASSIC) if previous is not None else None
     return _Reader(load_form(form_path, CLASSIC), Path(folder), given, registry,
                    methods, prior, source).sheet()

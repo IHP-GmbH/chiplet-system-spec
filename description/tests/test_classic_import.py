@@ -321,14 +321,36 @@ def test_a_die_new_on_the_sheet_is_wired_whole(tmp_path):
     assert d.codes() == ["pin_not_wired"]
 
 
-def test_a_die_drawn_from_another_folder_is_wired_whole(tmp_path):
+def test_a_die_drawn_from_another_folder_keeps_what_the_file_leaves_unwired(tmp_path):
+    """The same id is the same die: only its folder line changes."""
     write_die(tmp_path / "dies" / "ECHO_B", "ECHO", ECHO)
     d = two_die(tmp_path)
     d.write()
     _file_without(d, LINK_F0)
+    before = d.path.read_text(encoding="utf-8")
     d.unwire("d2d_f0_n")
     d.fields("U2", die="dies/ECHO_B")
-    assert d.codes() == ["pin_not_wired"]
+    assert d.write() == before.replace("{id: U2, die: dies/ECHO,", "{id: U2, die: dies/ECHO_B,")
+
+
+def test_a_port_only_the_new_die_has_left_bare_is_named_by_the_plan(tmp_path):
+    """A port the file cannot have stated is read as left unwired; the plan
+    names it as not accounted for, with its line to paste."""
+    write_die(tmp_path / "dies" / "ECHO_B", "ECHO",
+              tuple(ECHO) + (("SPARE", "OUTPUT", "SIGNAL", "SPARE", 1),))
+    d = two_die(tmp_path)
+    before = d.write()
+    d.fields("U2", die="dies/ECHO_B")
+    d.symbol("U2")["pins"] = sorted(p.name for p in read_die_folder(tmp_path / "dies/ECHO_B").pins)
+    assert "PAD_SPARE_0" in d.symbol("U2")["pins"]
+    assert d.write() == before.replace("{id: U2, die: dies/ECHO,", "{id: U2, die: dies/ECHO_B,")
+    source, findings = check_text(d.path.read_text(encoding="utf-8"), d.path)
+    assert not findings
+    topology = plan(source, unplaced=True)
+    assert [f.message for f in topology.findings
+            if "not accounted for" in f.message] == [
+        "1 die port(s) are not accounted for: U2.SPARE"]
+    assert [(s.block, s.line) for s in topology.suggestions] == [("alone", "    - U2.SPARE")]
 
 
 def test_a_thickness_the_file_leaves_open_stays_open(tmp_path):
@@ -348,13 +370,14 @@ def test_a_stated_thickness_blanked_is_refused(tmp_path):
     assert d.codes() == ["thickness_missing"]
 
 
-def test_an_open_thickness_on_a_die_from_another_folder_is_refused(tmp_path):
+def test_an_open_thickness_on_a_die_from_another_folder_stays_open(tmp_path):
     write_die(tmp_path / "dies" / "ECHO_B", "ECHO", ECHO)
     d = two_die(tmp_path)
     d.write()
     _file_without(d, ", thickness: 725.5")
+    before = d.path.read_text(encoding="utf-8")
     d.fields("U2", die="dies/ECHO_B", thickness=None)
-    assert d.codes() == ["thickness_missing"]
+    assert d.write() == before.replace("{id: U2, die: dies/ECHO,", "{id: U2, die: dies/ECHO_B,")
 
 
 def test_read_classic_sheet_returns_the_system(tmp_path):

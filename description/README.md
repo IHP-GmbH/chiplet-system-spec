@@ -81,10 +81,12 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   range of links the file writes while the sheet still draws it; the same
   sheet read again writes nothing.
   It also keeps what the file itself leaves open, for a die the file already
-  draws from the same folder: a port the file states in no block stays
-  unwired while the sheet leaves its pins bare, and an empty `Thickness_um`
-  stays open where the file gives no thickness. A stated port left bare, a
-  stated thickness blanked, or a die new on the sheet is refused as before.
+  draws under the same id, whatever its folder: a port the file states in no
+  block stays unwired while the sheet leaves its pins bare, and an empty
+  `Thickness_um` stays open where the file gives no thickness. A port only a
+  new folder's die has, left bare, is read the same way, and `check` names it
+  as not accounted for. A stated port left bare, a stated thickness blanked,
+  or a die new on the sheet is refused as before.
 - `src/chiplet_system_description/classic_view.py` -- `classic_view(path)`:
   the view of a project file that a classic sheet is drawn from, so the
   untouched sheet reads back as no edit. It holds `view` (`classic/1`),
