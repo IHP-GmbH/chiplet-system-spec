@@ -18,7 +18,8 @@ import pytest
 
 from chiplet_system_description.connectivity import (
     BLANK, CLASSIC, GENERATED, GROUND, POWER, VERSION, Rail, SchematicImportRefused,
-    parse_form)
+    load_form, parse_form)
+from chiplet_system_description.classic_view import BODY_FORM, VIEW
 from tests.conftest import FIXTURES_DIR
 
 KICAD_FORMS = sorted((FIXTURES_DIR / "kicad_form").glob("*/kicad/*/connectivity.json"))
@@ -411,3 +412,29 @@ def test_a_partial_identity_at_1_2_is_malformed(kind, drop):
                              fields={"Die": "driver"})
     del doc["symbols"][0][drop]
     assert codes(doc) == ["malformed_form"]
+
+
+def _classic_view(form):
+    """A classic view of ``form``'s body, laid out as ``classic/1``: the
+    input of a drawing, never a form."""
+    return {"view": VIEW, "body_form": BODY_FORM,
+            "body": {key: form[key] for key in ("symbols", "nets", "rails", "open")},
+            "bare": [], "stamp": "sheet-digest/1:" + "0" * 64}
+
+
+def test_a_classic_view_is_not_read_as_a_form(tmp_path):
+    """The accepted classic form reads; a view of its body, and the same form
+    under another ``format`` value, are refused at the format check. A reader
+    that refused everything fails the first leg, and one that checked only
+    that ``format`` is present fails the last."""
+    form = classic()
+    paths = {}
+    for name, doc in (("form", form), ("view", _classic_view(form)),
+                      ("other", {**form, "format": "chiplet_system.classic_view"})):
+        paths[name] = tmp_path / f"{name}.json"
+        paths[name].write_text(json.dumps(doc), encoding="utf-8")
+    assert load_form(paths["form"], CLASSIC).classic
+    for name in ("view", "other"):
+        with pytest.raises(SchematicImportRefused) as refused:
+            load_form(paths[name], CLASSIC)
+        assert [r["code"] for r in refused.value.refusals] == ["malformed_form"]

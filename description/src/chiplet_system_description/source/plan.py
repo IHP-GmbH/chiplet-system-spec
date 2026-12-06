@@ -47,7 +47,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, FrozenSet, Iterator, List, Literal, Mapping, Optional, Sequence, Tuple, Union
+from typing import (AbstractSet, Dict, FrozenSet, Iterator, List, Literal, Mapping, Optional,
+                    Sequence, Tuple, Union)
 
 from ..model import PortRef
 from .document import (
@@ -173,6 +174,9 @@ class Plan:
     #: The findings that only say ports a bus between two dies would take are
     #: unaccounted (part of ``findings``): what a blank sheet draws.
     drawable: Tuple[Finding, ...] = ()
+    #: Each finding that says die ports are unaccounted, with those ports
+    #: (``U1.CLK``).
+    unaccounted: Tuple[Tuple[Finding, FrozenSet[str]], ...] = ()
 
     @property
     def refusals(self) -> Tuple[Finding, ...]:
@@ -185,6 +189,13 @@ class Plan:
         is what wires them. A rail port or a port with no partner is still the
         file's to state."""
         return tuple(f for f in self.refusals if f not in self.drawable)
+
+    def refusals_leaving(self, unwired: AbstractSet[str]) -> Tuple[Finding, ...]:
+        """The refusals of a file that leaves the die ports ``unwired``
+        (``U1.CLK``) unaccounted on purpose: a finding that only says some of
+        them are unaccounted is not one."""
+        excused = [f for f, refs in self.unaccounted if refs <= unwired]
+        return tuple(f for f in self.refusals if f not in excused)
 
     @property
     def notes(self) -> Tuple[Finding, ...]:
@@ -200,6 +211,12 @@ def tie_net(instance: str, pad: str) -> str:
     """The net of one pad of a port on its own (``alone``, or an external
     entry), named after the pad."""
     return f"{instance}_{pad}"
+
+
+def external_net(ref: PortRef) -> str:
+    """The net a classic sheet draws an external die port on, every pad of
+    the port and its ``EXT_PAD`` together, named after the port."""
+    return f"{ref.instance}_{ref.port}"
 
 
 @dataclass(frozen=True)
@@ -222,16 +239,20 @@ class PlanRefused(SourceError):
     """:func:`plan` refused the source, so no net list is returned."""
 
 
-def planned_nets(source: Source, *, unplaced: bool = False, sheet_base: bool = False
+def planned_nets(source: Source, *, unplaced: bool = False, sheet_base: bool = False,
+                 unwired: AbstractSet[str] = frozenset()
                  ) -> Tuple[Plan, Tuple[PlannedNet, ...]]:
     """The nets :func:`plan` names, or :class:`PlanRefused` when it refuses.
 
     ``sheet_base`` keeps the refusals a blank sheet may leave undrawn out of
-    the check (:attr:`Plan.sheet_base_refusals`). Nothing of the connectivity
-    form is read here.
+    the check (:attr:`Plan.sheet_base_refusals`), and ``unwired`` the ports
+    the file leaves unaccounted on purpose (:meth:`Plan.refusals_leaving`).
+    Nothing of the connectivity form is read here.
     """
     topology = plan(source, unplaced=unplaced)
     refusals = topology.sheet_base_refusals if sheet_base else topology.refusals
+    if unwired:
+        refusals = tuple(f for f in refusals if f in topology.refusals_leaving(unwired))
     if refusals:
         raise PlanRefused(source.path, refusals)
     nets: List[PlannedNet] = []
@@ -306,6 +327,7 @@ class _Planner:
         self.findings: List[Finding] = []
         self.accounted: Dict[Tuple[str, str], int] = {}
         self.drawable: List[Finding] = []
+        self.unaccounted_ports: List[Tuple[Finding, FrozenSet[str]]] = []
         # The first walk to name a port sets its line in accounted.
         self.departed = self._departures()
 
@@ -795,13 +817,16 @@ class _Planner:
             found = self.finding(s.replace_line or self.block_line(s.block),
                                  f"{len(owned)} die port(s) are not accounted for: "
                                  f"{', '.join(owned)}{why}")
+            self.unaccounted_ports.append((found, frozenset(owned)))
             if s.block == "buses":
                 self.drawable.append(found)
         rest = [ref for ref in refs if ref not in reported]
         if rest:
-            self.finding(self.block_line("rails"),
-                         f"{len(rest)} die port(s) are not accounted for: {', '.join(rest)}; "
-                         "no line is suggested, so add each to the rail it joins")
+            found = self.finding(
+                self.block_line("rails"),
+                f"{len(rest)} die port(s) are not accounted for: {', '.join(rest)}; "
+                "no line is suggested, so add each to the rail it joins")
+            self.unaccounted_ports.append((found, frozenset(rest)))
 
     def block_line(self, block: str) -> int:
         """The line of ``block``'s key, or of ``dies`` when the file has no such
@@ -882,4 +907,5 @@ def plan(source: Source, *, unplaced: bool = False) -> Plan:
                 supplies=tuple(supplies), edges=tuple(edges),
                 findings=tuple(sorted(planner.findings, key=lambda f: f.line)),
                 suggestions=tuple(suggestions), accounted=dict(planner.accounted),
-                drawable=tuple(planner.drawable))
+                drawable=tuple(planner.drawable),
+                unaccounted=tuple(planner.unaccounted_ports))

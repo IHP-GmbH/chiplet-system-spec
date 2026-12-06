@@ -16,7 +16,8 @@ from chiplet_system_description.source import SourceError, check_text, read_sour
 from chiplet_system_description.source.document import Carrier, DieItem, External, EdgeItem
 from chiplet_system_description.source.elaborate import elaborate_source
 from chiplet_system_description.source.scalars import (KEPT_AS_WRITTEN, bare, exact, number,
-                                                       quantized, quote, same_exact, scalar)
+                                                       quantized, quote, same_exact,
+                                                       same_number, scalar)
 from chiplet_system_description.source.writer import SourceWriteError, dumps_source, write_revision
 
 from tests.source_dies import SOURCE, write_source
@@ -70,6 +71,8 @@ def test_volts_and_thickness_compare_as_the_system_holds_them():
 
 
 def test_placements_compare_on_the_nanometre_grid():
+    huge = "1" + "0" * 30                    # too long for the grid: compared exactly
+    assert same_number(huge, huge) and not same_number(huge, huge + "1")
     assert quantized(1000.0000000001) == quantized(1000) == Decimal("1000.000")
     assert quantized(0.0004) != quantized(0.0006)
 

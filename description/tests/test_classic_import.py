@@ -286,6 +286,77 @@ def test_a_bus_with_a_lane_renamed_goes_and_its_lanes_are_links(tmp_path):
     assert len(_tier1(d.path)[1].links) == 5
 
 
+# --- what the file leaves open ------------------------------------------------------------
+LINK_F0 = "    - {a: U1.d2d_f0, b: U2.d2d_f0, net: d2d_f0_n}\n"
+
+
+def _file_without(d, text):
+    written = d.path.read_text(encoding="utf-8")
+    assert written.count(text) == 1
+    d.path.write_text(written.replace(text, ""), encoding="utf-8")
+
+
+def test_a_port_the_file_leaves_unwired_stays_unwired(tmp_path):
+    """A port the file states in no block, left bare on the sheet, is no
+    edit."""
+    d = two_die(tmp_path)
+    d.write()
+    _file_without(d, LINK_F0)
+    d.unwire("d2d_f0_n")
+    assert d.edits() == ()
+
+
+def test_a_port_the_file_states_left_bare_is_refused(tmp_path):
+    """Unwiring is not how a stated link is removed; deleting its label is."""
+    d = two_die(tmp_path)
+    d.write()
+    d.unwire("d2d_f0_n")
+    assert d.codes() == ["pin_not_wired"]
+
+
+def test_a_die_new_on_the_sheet_is_wired_whole(tmp_path):
+    d = two_die(tmp_path)
+    d.write()
+    d.die("U3", "dies/ECHO")
+    assert d.codes() == ["pin_not_wired"]
+
+
+def test_a_die_drawn_from_another_folder_is_wired_whole(tmp_path):
+    write_die(tmp_path / "dies" / "ECHO_B", "ECHO", ECHO)
+    d = two_die(tmp_path)
+    d.write()
+    _file_without(d, LINK_F0)
+    d.unwire("d2d_f0_n")
+    d.fields("U2", die="dies/ECHO_B")
+    assert d.codes() == ["pin_not_wired"]
+
+
+def test_a_thickness_the_file_leaves_open_stays_open(tmp_path):
+    """An empty Thickness_um where the file leaves the die's thickness
+    open is no edit."""
+    d = two_die(tmp_path)
+    d.write()
+    _file_without(d, ", thickness: 725.5")
+    d.fields("U2", thickness=None)
+    assert d.edits() == ()
+
+
+def test_a_stated_thickness_blanked_is_refused(tmp_path):
+    d = two_die(tmp_path)
+    d.write()
+    d.fields("U2", thickness=None)
+    assert d.codes() == ["thickness_missing"]
+
+
+def test_an_open_thickness_on_a_die_from_another_folder_is_refused(tmp_path):
+    write_die(tmp_path / "dies" / "ECHO_B", "ECHO", ECHO)
+    d = two_die(tmp_path)
+    d.write()
+    _file_without(d, ", thickness: 725.5")
+    d.fields("U2", die="dies/ECHO_B", thickness=None)
+    assert d.codes() == ["thickness_missing"]
+
+
 def test_read_classic_sheet_returns_the_system(tmp_path):
     d = two_die(tmp_path)
     sheet = read_classic_sheet(d.save(), tmp_path, "system.chiplet")
