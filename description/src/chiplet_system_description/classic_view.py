@@ -123,12 +123,11 @@ def _refuse_alone(name: str, source: Source) -> None:
     raise ClassicViewRefused(
         f"{name}: the alone block lists 1 port: {refs}. A classic sheet cannot draw an "
         "alone port, so a sheet drawn from this file would lose it. Move it to open or to "
-        "an external entry, or draw this file on a blank sheet, which keeps it."
+        "an external entry first."
         if len(alone) == 1 else
         f"{name}: the alone block lists {len(alone)} ports: {refs}. A classic sheet cannot "
         "draw an alone port, so a sheet drawn from this file would lose them. Move each one "
-        "to open or to an external entry, or draw this file on a blank sheet, which keeps "
-        "them.")
+        "to open or to an external entry first.")
 
 
 def _refuse_unreadable(name: str, source: Source, folders: Mapping[str, DieFolder]) -> None:

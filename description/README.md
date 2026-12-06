@@ -72,17 +72,21 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   against the die folders its `Die` fields name and returns the system, and
   `classic_edits` (which `schematic_edits` calls for a classic form) gives the
   patch edits that write its dies, links, rails, open lines and external
-  entries, an `EXT_PAD` with no `Edge` waiting in `unplaced.pins`. A re-import
+  entries, an `EXT_PAD` with no `Edge` waiting in `unplaced.pins`. An entry
+  the file already puts on an edge keeps it: an `Edge` that names another
+  edge is a note (the `note` argument), not an edit. A re-import
   edits only the items that changed, as a blank sheet does
   (`source/lift.py`), so every other line keeps its bytes and its comment; it
-  keeps each die's placement while its folder is the same, and a bus or a
+  keeps each die's placement under its id (a new folder is a note), and a bus or a
   range of links the file writes while the sheet still draws it; the same
   sheet read again writes nothing.
   It also keeps what the file itself leaves open, for a die the file already
-  draws from the same folder: a port the file states in no block stays
-  unwired while the sheet leaves its pins bare, and an empty `Thickness_um`
-  stays open where the file gives no thickness. A stated port left bare, a
-  stated thickness blanked, or a die new on the sheet is refused as before.
+  draws under the same id, whatever its folder: a port the file states in no
+  block stays unwired while the sheet leaves its pins bare, and an empty
+  `Thickness_um` stays open where the file gives no thickness. A port only a
+  new folder's die has, left bare, is read the same way, and `check` names it
+  as not accounted for. A stated port left bare, a stated thickness blanked,
+  or a die new on the sheet is refused as before.
 - `src/chiplet_system_description/classic_view.py` -- `classic_view(path)`:
   the view of a project file that a classic sheet is drawn from, so the
   untouched sheet reads back as no edit. It holds `view` (`classic/1`),

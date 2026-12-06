@@ -127,12 +127,10 @@ def test_volts_and_thickness_are_written_as_the_system_holds_them(tmp_path):
 @pytest.mark.parametrize("edits, words", [
     ([("  open:\n", "  alone:\n    - U1.DBG\n  open:\n")],
      "1 port: U1.DBG. A classic sheet cannot draw an alone port, so a sheet drawn from this "
-     "file would lose it. Move it to open or to an external entry, or draw this file on a "
-     "blank sheet, which keeps it."),
+     "file would lose it. Move it to open or to an external entry first."),
     ([("  open:\n    - U1.SPARE\n", "  alone:\n    - U1.DBG\n    - U1.SPARE\n")],
      "2 ports: U1.DBG, U1.SPARE. A classic sheet cannot draw an alone port, so a sheet drawn "
-     "from this file would lose them. Move each one to open or to an external entry, or draw "
-     "this file on a blank sheet, which keeps them."),
+     "from this file would lose them. Move each one to open or to an external entry first."),
 ])
 def test_an_alone_port_is_refused(tmp_path, edits, words):
     with pytest.raises(ClassicViewRefused) as refused:
