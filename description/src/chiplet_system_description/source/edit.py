@@ -22,8 +22,10 @@ A flow verb reads the file once and passes its bytes here with what was edited:
   what wires the dies, so a port it leaves bare is a connection not drawn yet.
 - :func:`classic_edits` (:mod:`chiplet_system_description.classic_import`,
   exported here) takes the form of a classic sheet (form 1.2), drawn from
-  blank with no file behind it, and writes the whole system it draws into its
-  project file; :func:`schematic_edits` hands a classic form there.
+  blank with no file behind it, and writes the system it draws into its
+  project file, item by item as the other sheets are
+  (:mod:`~chiplet_system_description.source.lift`); :func:`schematic_edits`
+  hands a classic form there.
 - :func:`table_edits` takes a pin table, a CSV table of die pins and their
   nets, against the file itself: a blank sheet's second front end, with the
   same held nets and the same lift, and no form read.

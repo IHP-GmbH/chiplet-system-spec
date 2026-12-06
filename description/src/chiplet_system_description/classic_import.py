@@ -60,17 +60,21 @@ What the sheet says:
   compared.
 
 What it writes. The ``dies``, ``links``, ``rails`` and ``open`` blocks, the
-external edge rows and ``unplaced.pins`` are the sheet's; ``alone``, which a
-classic sheet does not draw, goes. A die-to-die link is a links line, or a
-buses line where the file already writes one, as B16's lift keeps it: a bus
-stays while the sheet draws every lane of it under the bus's net names, and
-its lanes are not written again as links; any other bus goes, its lanes
-written as links. A block the file already
-has as the sheet wants it is not touched, and any other is written whole, in
-one order: dies by id, links by net name, rails by name (their ports by die,
-then as the die's inventory names them), open lines likewise, external
-entries by ``EXT_PAD`` designator, every name in natural order (``U2`` before
-``U10``). A die keeps the ``at`` and ``rotation`` the file gives it while it
+external edge rows and ``unplaced.pins`` follow the sheet; ``alone``, which a
+classic sheet does not draw, goes. The file is edited item by item, as a blank
+sheet edits it (:mod:`.source.lift`): an item the sheet draws as the file has
+it keeps its bytes and its comment, a changed item is edited in place (a die's
+folder, method or thickness, a rail's class, volts or ports, a link's net), an
+item the sheet no longer draws is deleted, and a new item goes after the last
+item of its block. A rail under a new name is another rail. A die-to-die link
+is a links line, or a buses line or a range of links where the file already
+writes one: such a line stays while the sheet draws every lane of it under its
+net names; otherwise it goes and the lanes the sheet still draws are written
+as links. New items come in the sheet's order, and the import never sorts what
+the file already holds: dies by id, links by net name, rails by name (their
+ports by die, then as the die's inventory names them), open lines likewise,
+external entries by ``EXT_PAD`` designator, every name in natural order (``U2``
+before ``U10``). A die keeps the ``at`` and ``rotation`` the file gives it while it
 is drawn from the same folder. An entry with no ``Edge`` keeps the edge row
 the file puts it on (where ``place`` put it) while its die keeps its place, a
 rail's always, and holds its position there; entries new to a row follow.
