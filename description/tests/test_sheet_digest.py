@@ -196,10 +196,12 @@ def test_a_field_the_sheet_does_not_carry_leaves_the_digest(case):
     assert _digest(_outside(case)) == _digest(BASE)
 
 
-@pytest.mark.parametrize("case", sorted(OUTSIDE))
+#: Cases outside the system block, which the file-order plant does not digest either.
+OUTSIDE_THE_SYSTEM_BLOCK = {"flow", "assembly name", "metadata", "interposer"}
+
+
+@pytest.mark.parametrize("case", sorted(set(OUTSIDE) - OUTSIDE_THE_SYSTEM_BLOCK))
 def test_each_outside_case_is_red_under_a_file_order_digest(case):
-    if case in ("flow", "assembly name", "metadata", "interposer"):
-        pytest.skip("outside the system block the plant digests")
     assert _file_order_plant(_outside(case)) != _file_order_plant(BASE)
 
 
