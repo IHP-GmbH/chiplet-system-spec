@@ -132,6 +132,15 @@ ENDS_SWAPPED = _swap(BASE, ("{a: U2.d2d_s, b: U1.d2d_s, net: d2d_s_n}",
                             "{a: U1.d2d_s, b: U2.d2d_s, net: d2d_s_n}"))
 THICKNESS_AS_FLOAT = _swap(BASE, ("thickness: 750,", "thickness: 750.0,"))
 VOLTS_LONGER = _swap(BASE, ("volts: 1.2,", "volts: 1.20,"))
+OPEN_RANGE = _swap(BASE, ("    - U2.TEST\n", '    - "U2.TEST[0..1]"\n'))
+OPEN_LINES = _swap(BASE, ("    - U2.TEST\n", "    - U2.TEST0\n    - U2.TEST1\n"))
+
+
+def test_an_open_range_and_its_lines_are_one_form():
+    assert _digest(OPEN_RANGE) == _digest(OPEN_LINES) != _digest(BASE)
+    assert _file_order_plant(OPEN_RANGE) != _file_order_plant(OPEN_LINES)
+
+
 FORMS = {"bus as links": BUS_AS_LINKS, "range as lines": RANGE_AS_LINES,
          "refs as lines": REFS_AS_LINES, "ends swapped": ENDS_SWAPPED,
          "750.0": THICKNESS_AS_FLOAT, "1.20": VOLTS_LONGER}
@@ -161,6 +170,10 @@ OUTSIDE = {
     "profile": ("profile: intm4tm2_wire_bond_v0", "profile: intm4tm2_wire_bond_v1"),
     "fill keepout": ("halo_um: {M4: 20}", "halo_um: {M4: 30}"),
     "flow": ("tech: ihp_sg13g2_intm4tm2_rdl2", "tech: ihp_sg13g2_intm4tm2_rdl3"),
+    "metadata": ('finalizer: "packaging-flow run"', 'finalizer: "packaging-flow run again"'),
+    "interposer": ("interposer: {adapter: intm4tm2}", "interposer: {adapter: intm4tm2_b}"),
+    "rail amps and current density": ("volts: 1.2,",
+                                      "volts: 1.2, amps: 0.5, current_density_ma_per_um: 2,"),
     "assembly name": ("name: digest,", "name: digest2,"),
     "entry to another edge": ("north: [U1.CLK, U1.STATUS]\n      west: [VDD, GND]",
                               "north: [U1.CLK]\n      west: [VDD, GND, U1.STATUS]"),
@@ -184,7 +197,7 @@ def test_a_field_the_sheet_does_not_carry_leaves_the_digest(case):
 
 @pytest.mark.parametrize("case", sorted(OUTSIDE))
 def test_each_outside_case_is_red_under_a_file_order_digest(case):
-    if case in ("flow", "assembly name"):
+    if case in ("flow", "assembly name", "metadata", "interposer"):
         pytest.skip("outside the system block the plant digests")
     assert _file_order_plant(_outside(case)) != _file_order_plant(BASE)
 
@@ -296,3 +309,9 @@ def test_refs_and_number_give_one_form():
         "U1.spare0", "U1.spare1", "U2.spare0"]
     assert number(750) == number(750.0) == number(750.0004) == "750"
     assert number(725.5) == "725.5" and number(1.2) == "1.2"
+    assert number(None) is None
+
+
+def test_a_number_too_long_for_the_grid_is_written_exactly():
+    assert number(1e30) == "1" + "0" * 30
+    assert number(1e30) != number(1.0000000000000001e30 * 1.5)

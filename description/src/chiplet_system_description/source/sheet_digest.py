@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from decimal import InvalidOperation
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from ..model import PortRef
@@ -46,7 +47,10 @@ def number(value) -> Optional[str]:
     None stays None (the field is absent)."""
     if value is None:
         return None
-    return _written(quantized(value))
+    try:
+        return _written(quantized(value))
+    except InvalidOperation:        # more digits than the grid's context holds
+        return _written(value)
 
 
 def refs(items: Iterable[Any]) -> List[str]:
@@ -96,9 +100,9 @@ def _lane(a: PortRef, b: PortRef, net: str, ends: str) -> List[str]:
 
 
 def _rows(rows: Sequence[List[Any]]) -> List[List[Any]]:
-    """A block's rows in one order: by their JSON text, which leads with the
-    item's id or name, unique in the block by the reader's rules."""
-    return sorted(rows, key=lambda row: json.dumps(row, sort_keys=True))
+    """A block's rows by their first field, a die's id or a rail's name,
+    which the reader keeps unique in the block."""
+    return sorted(rows, key=lambda row: row[0])
 
 
 def sheet_items(source: Source) -> Dict[str, List[Any]]:
