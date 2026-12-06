@@ -73,9 +73,11 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   `classic_edits` (which `schematic_edits` calls for a classic form) gives the
   patch edits that write its dies, links, rails, open lines and external
   entries, an `EXT_PAD` with no `Edge` waiting in `unplaced.pins`. A re-import
-  keeps each die's placement while its folder is the same, and a bus the file
-  writes while the sheet still draws it; the same sheet read again writes
-  nothing.
+  edits only the items that changed, as a blank sheet does
+  (`source/lift.py`), so every other line keeps its bytes and its comment; it
+  keeps each die's placement while its folder is the same, and a bus or a
+  range of links the file writes while the sheet still draws it; the same
+  sheet read again writes nothing.
 - `src/chiplet_system_description/source/compare.py` -- `compare_nets`: two sources
   compared as the systems they elaborate to, one coded difference per connection that
   differs, ports named as the dies serve them. `scope="connections"` compares only
