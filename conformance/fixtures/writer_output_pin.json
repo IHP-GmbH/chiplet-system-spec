@@ -1,13 +1,14 @@
 {
   "_comment": "The digest of what the reference writer emits over a fixed corpus, beside the reader release that emitted it. conformance/test_writer_output_pin.py says what it is for and what it does not cover. Regenerate it ONLY together with a release move: that the two cannot drift apart is the entire point.",
-  "reader_release": "1.22.0",
-  "writer_output_sha256": "098734c6d0676ae64bd9f7faf028bf11758084f61201eb188f653bbe231ff7c8",
+  "reader_release": "1.30.0",
+  "writer_output_sha256": "905e8e4bae14ca13785598eb8575cf1f06b0845e22814fd543e3a836f0923104",
   "corpus": [
     "v0_9_lower_major.chiplet",
     "v1_0_additive_unknown_key.chiplet",
     "v1_0_all_blocks.chiplet",
     "v1_0_assembly_two_die.chiplet",
     "v1_0_baseline.chiplet",
+    "v1_0_face_down_orientation.chiplet",
     "v1_0_flow_not_delimitable.chiplet",
     "v1_0_interface_inconsistent_binding.chiplet",
     "v1_0_interface_pad_mismatch.chiplet",
