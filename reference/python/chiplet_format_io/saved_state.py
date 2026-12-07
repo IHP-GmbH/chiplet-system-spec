@@ -64,31 +64,53 @@ def _first_float(value, at=""):
     return None
 
 
+def _unnamed(data):
+    """The first digest a row or reference names that ``objects`` does not list."""
+    objects = data["objects"]
+    for row in data["rows"]:
+        named = [row["record_sha256"]] + [entry["sha256"] for entry in row["inputs"] + row["outputs"]]
+        named += [row["key"]] if "key" in row else []
+        for digest in named:
+            if digest not in objects:
+                return f"step {row['id']} names {digest}"
+    for reference in data["references"]:
+        if "listing" in reference and reference["listing"] not in objects:
+            return f"the reference {reference['named_by']} names the listing {reference['listing']}"
+    return None
+
+
 def validate(data, *, name="saved state", on_warn=None):
     """Check a parsed index; return it.
 
-    Applies the version policy, then refuses a floating-point number anywhere,
-    then validates against the schema. Raises ContractVersionError for an
-    unsupported or malformed version and SavedStateError for anything else.
-    Structural validation requires the package's strict (jsonschema) extra.
+    Applies the version policy, refuses a floating-point number anywhere,
+    validates against the schema, and refuses a digest that a step or a
+    reference names and ``objects`` does not list (held or named as not held).
+    Raises ContractVersionError for an unsupported or malformed version and
+    SavedStateError for anything else. Structural validation requires the
+    package's strict (jsonschema) extra.
     """
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         raise SavedStateError(f"{name}: expected a {SCHEMA} document")
     check_contract_version(data.get("version"), SUPPORTED_VERSION, name=SCHEMA,
                            on_warn=on_warn)
-    where = _first_float(data)
+    try:
+        where = _first_float(data)
+    except RecursionError:
+        raise SavedStateError(f"{name}: nested too deeply to read") from None
     if where is not None:
         raise SavedStateError(f"{name}: {where}: a saved state holds no floating-point number")
     try:
         from jsonschema import Draft202012Validator
     except ImportError as exc:
         raise SavedStateError("reading a saved state requires jsonschema") from exc
-    errors = sorted(Draft202012Validator(saved_state_schema()).iter_errors(data),
-                    key=lambda error: list(map(str, error.absolute_path)))
+    errors = list(Draft202012Validator(saved_state_schema()).iter_errors(data))
     if errors:
         first = errors[0]
         pointer = "/".join(map(str, first.absolute_path))
         raise SavedStateError(f"{name}: /{pointer}: {first.message}")
+    missing = _unnamed(data)
+    if missing is not None:
+        raise SavedStateError(f"{name}: {missing}, which objects does not list")
     return data
 
 
@@ -104,12 +126,9 @@ def load_saved_state(path, *, on_warn=None):
     try:
         raw = path.read_bytes()
         data = json.loads(raw.decode("ascii"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise SavedStateError(f"{path}: {exc}") from exc
-    try:
-        canonical = canonical_json(data)
-    except ValueError as exc:
-        raise SavedStateError(f"{path}: {exc}") from exc
-    if canonical != raw:
+    validate(data, name=str(path), on_warn=on_warn)
+    if canonical_json(data) != raw:
         raise SavedStateError(f"{path}: the bytes are not the canonical JSON of their own content")
-    return validate(data, name=str(path), on_warn=on_warn)
+    return data
