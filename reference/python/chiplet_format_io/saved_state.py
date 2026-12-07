@@ -103,7 +103,8 @@ def validate(data, *, name="saved state", on_warn=None):
         from jsonschema import Draft202012Validator
     except ImportError as exc:
         raise SavedStateError("reading a saved state requires jsonschema") from exc
-    errors = list(Draft202012Validator(saved_state_schema()).iter_errors(data))
+    errors = sorted(Draft202012Validator(saved_state_schema()).iter_errors(data),
+                    key=lambda error: list(map(str, error.absolute_path)))
     if errors:
         first = errors[0]
         pointer = "/".join(map(str, first.absolute_path))

@@ -203,3 +203,13 @@ def test_another_document_is_refused():
 def test_the_schema_ships_in_the_package():
     setup = (ROOT / "reference" / "python" / "setup.py").read_text(encoding="utf-8")
     assert '"saved_state.schema.json"' in setup
+
+
+def test_of_several_faults_the_first_by_place_is_named(tmp_path):
+    # The schema lists written_at before origin, so an unsorted reader names
+    # written_at; the reader names the fault at the first place in path order.
+    doc = _fixture("minimal")
+    doc["written_at"] = "not a time"
+    doc["origin"]["manifest_sha256"] = "A" * 64
+    with pytest.raises(saved_state.SavedStateError, match="/origin/manifest_sha256"):
+        saved_state.load_saved_state(_write(tmp_path, doc))
