@@ -62,6 +62,7 @@ VERSIONED_SIDECARS = {
     "technology_package.schema.json": "schema_version",
     "routed_geometry.schema.json": "version",
     "die_abstract.schema.json": "version",
+    "saved_state.schema.json": "version",
 }
 
 
