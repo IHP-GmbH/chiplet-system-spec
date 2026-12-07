@@ -120,7 +120,7 @@ A mechanical, **lossy-by-declaration** export is feasible. Field by field:
 | `position` (the **anchor** reference point) | instance placement | 3Dblox places by corner: convert the anchor point to the corner via the outline before emitting |
 | `orientation: face_up` (default) | `R0` | |
 | `orientation: flip_chip` | `MZ` (flipped mounting) | see section 6.3 |
-| `orientation: face_down` | (none) | deliberately unmapped; an exporter must pin and verify its own convention (section 6.3) |
+| `orientation: face_down` | (none) | not a value of the format (coordinate frame contract 2.4); flip-chip mounting is written `flip_chip`, so there is nothing to map |
 | `rotation.z` | `R0` / `R90` / `R180` / `R270` | **only multiples of 90 degrees**; any other angle MUST fail the export loudly, never round silently |
 | `connection` stack `total_height()` | connection thickness | exact value; see section 6.1 for the explicit-z and unresolvable-connection caveats |
 | die / interposer bounding boxes | front-side 4-corner bond regions | polygonal boundary detail collapses to the bbox |
@@ -195,11 +195,10 @@ realize the flip as a layout mirror when emitting 2D views (spec,
 corner anchor. An exporter must map the **intent** (`flip_chip` -> `MZ`) and
 then **verify that pad/bump coordinates land at identical absolute
 positions** under the target tool's orientation-plus-anchor composition; do
-not assume the mirror axes agree. `face_down` records a distinct mounting
-intent whose geometric realization the format deliberately leaves to the
-writer (spec, `orientation` section); it is left unmapped here for the same
-reason: an exporter that needs it must pin an explicit composition and
-verify pad positions.
+not assume the mirror axes agree. `face_down` is not canonical: the format
+defines only `face_up` and `flip_chip` (coordinate frame contract 2.4), so it
+has no mapping here, and an exporter refuses it as it refuses any other
+unknown value.
 
 ### 6.4 Physical thickness has one source
 

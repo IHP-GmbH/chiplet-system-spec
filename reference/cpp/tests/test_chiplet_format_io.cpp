@@ -366,6 +366,54 @@ void test_unknown_vocabulary_is_carried_across_the_cross_product() {
 // the Python constant) is checked by conformance/test_interface_types.py on the
 // text; what a text comparison cannot show is that the reader actually accepts
 // each member, which is this. solder_bump is the member added at 1.1.
+// components[].orientation is closed to the two values of coordinate frame
+// contract 2.4. face_down is carried as written and reported exactly once on
+// on_warn, under either setting of validate; the two values and an absent one
+// raise nothing. The Python half is conformance/test_orientation_vocabulary.py,
+// over the same fixture and the same words.
+void test_face_down_orientation_is_carried_with_one_note() {
+    const std::string note =
+        "component U1: orientation 'face_down' is neither face_up nor flip_chip, "
+        "the two values the format defines (coordinate frame contract 2.4). The "
+        "value is kept as written. Write face_up or flip_chip; face_down is "
+        "written flip_chip.";
+    check(cfio::kKnownOrientations.size() == 2 &&
+              cfio::is_known_orientation("face_up") &&
+              cfio::is_known_orientation("flip_chip") &&
+              !cfio::is_known_orientation("face_down"),
+          "the exported orientation set is face_up and flip_chip");
+    for (bool validate : {true, false}) {
+        std::vector<std::string> sink;
+        cfio::LoadOptions opts;
+        opts.validate = validate;
+        opts.on_warn = [&sink](const std::string& m) { sink.push_back(m); };
+        cfio::ChipletDocument doc;
+        check_no_throw([&] {
+            doc = cfio::load(kFixturesDir + "/v1_0_face_down_orientation.chiplet",
+                             opts);
+        }, "face_down is not refused (validate " +
+               std::string(validate ? "on" : "off") + ")");
+        check(sink.size() == 1 && sink[0] == note,
+              "face_down gives exactly one note, in the approved words (validate " +
+                  std::string(validate ? "on" : "off") + ")");
+        check(doc.components.size() == 3 &&
+                  doc.components[0].orientation == "face_down",
+              "and the value is carried as written");
+    }
+    for (const std::string& value :
+         {std::string("face_up"), std::string("flip_chip"), std::string()}) {
+        std::string text =
+            "format_version: \"1.0\"\nassembly:\n  name: a\ncomponents:\n"
+            "- id: D\n  type: die\n";
+        if (!value.empty()) text += "  orientation: " + value + "\n";
+        std::vector<std::string> sink;
+        cfio::LoadOptions opts;
+        opts.on_warn = [&sink](const std::string& m) { sink.push_back(m); };
+        cfio::loads(text, opts);
+        check(sink.empty(), "orientation '" + value + "' raises no note");
+    }
+}
+
 void test_every_known_interface_type_is_accepted() {
     for (const std::string& type : {std::string("micro_bump"),
                                     std::string("copper_pillar"),
@@ -1769,6 +1817,7 @@ int main() {
     test_unknown_interface_type_is_carried_not_refused();
     test_unknown_vocabulary_is_carried_across_the_cross_product();
     test_every_known_interface_type_is_accepted();
+    test_face_down_orientation_is_carried_with_one_note();
     test_pad_usage_rule_refuses_a_mismatched_pad();
     test_flow_block_is_the_exact_source_slice();
     test_flow_block_is_re_emitted_byte_for_byte();

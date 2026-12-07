@@ -207,8 +207,8 @@
         },
         "orientation": {
           "type": "string",
-          "enum": ["face_up", "flip_chip", "face_down"],
-          "description": "Mounting orientation of a die. A CLOSED vocabulary: the spec fixes three values and tells writers to stay within them. The reference reader does not reject other strings (it keeps orientation as a raw string and lets the consumer decide), so a file with an unlisted value loads but is not schema-valid; that asymmetry is intentional and is why writers are the ones held to the vocabulary."
+          "enum": ["face_up", "flip_chip"],
+          "description": "Mounting orientation of a die. A CLOSED vocabulary of two values, face_up (the default) and flip_chip (coordinate frame contract 2.4); face_down is not one of them and is written flip_chip. The reference readers do not reject other strings (they keep orientation as a raw string, warn on the warn channel and let the consumer decide), so a file with an unlisted value loads but is not schema-valid; that asymmetry is intentional and is why writers are the ones held to the vocabulary."
         },
         "connection": {"type": "string", "description": "Interconnect method id this die mounts on (e.g. cupillar_opt1), referencing the interconnect method registry. Drives per-die z-mounting. An empty string means no method (fall back to the interposer mount reference)."},
         "dimensions": {

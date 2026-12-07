@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 IHP GmbH
+#
+# A die whose orientation is `face_down`, which is not a value of the format:
+# the coordinate frame contract (2.4) defines only face_up and flip_chip, and
+# flip-chip mounting is written flip_chip. The schema refuses this file (the
+# enum is closed for writers). Both reference readers load it, carry the string
+# as written and report it once on the warn channel, as they do for every closed
+# vocabulary; a consumer that places dies refuses the die. That divergence is
+# pinned in conformance/test_chiplet_schema.py. U2 and U3 carry the two values
+# and must raise no note, so the one note is U1's.
+format_version: "1.0"
+
+assembly:
+  name: "A die written face_down, carried with a warning"
+
+components:
+  - id: U1
+    type: die
+    anchor: bbox_center
+    orientation: face_down
+
+  - id: U2
+    type: die
+    anchor: bbox_center
+    orientation: flip_chip
+
+  - id: U3
+    type: die
+    anchor: bbox_center
+    orientation: face_up

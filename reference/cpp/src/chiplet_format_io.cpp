@@ -371,7 +371,11 @@ Technology parse_technology(const std::string& id, const YAML::Node& node) {
     return tech;
 }
 
-Component parse_component(const YAML::Node& node) {
+// `warn` is the parse-time vocabulary sink, as for parse_interface below: an
+// orientation outside kKnownOrientations is reported under either setting of
+// LoadOptions::validate and carried as written.
+Component parse_component(const YAML::Node& node,
+                          const std::function<void(const std::string&)>& warn) {
     if (!node.IsMap()) {
         throw ChipletFormatError("component entry must be a mapping");
     }
@@ -411,6 +415,13 @@ Component parse_component(const YAML::Node& node) {
     if (node["position"]) c.position = parse_position(node["position"]);
     if (node["rotation"]) c.rotation = parse_rotation(node["rotation"]);
     c.orientation = as_or<std::string>(node, "orientation", "");
+    if (warn && !c.orientation.empty() && !is_known_orientation(c.orientation)) {
+        warn("component " + c.id + ": orientation '" + c.orientation +
+             "' is neither face_up nor flip_chip, the two values the format "
+             "defines (coordinate frame contract 2.4). The value is kept as "
+             "written. Write face_up or flip_chip; face_down is written "
+             "flip_chip.");
+    }
 
     if (node["anchor"] && !node["anchor"].IsNull()) {
         c.anchor = node["anchor"].as<std::string>();
@@ -879,6 +890,13 @@ std::string content_format_floor(const ChipletDocument& doc) {
 bool is_known_interface_type(const std::string& t) {
     for (const char* k : kKnownInterfaceTypes) {
         if (t == k) return true;
+    }
+    return false;
+}
+
+bool is_known_orientation(const std::string& o) {
+    for (const char* k : kKnownOrientations) {
+        if (o == k) return true;
     }
     return false;
 }
@@ -1368,7 +1386,8 @@ ChipletDocument loads(const std::string& text, const LoadOptions& opts) {
             throw ChipletFormatError("'components' must be a sequence");
         }
         for (const auto& compNode : root["components"]) {
-            doc.components.push_back(parse_component(compNode));
+            // warn_sink, for the reason given at parse_interface below.
+            doc.components.push_back(parse_component(compNode, warn_sink));
         }
     }
 
