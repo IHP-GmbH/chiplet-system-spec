@@ -162,9 +162,9 @@ KNOWN_INTERFACE_TYPES = ("micro_bump", "copper_pillar", "tsv", "wire_bond",
 #: flip-chip mounting is written ``flip_chip``. This reader carries any other
 #: string as written and reports it on ``on_warn`` at parse; a consumer that
 #: cannot place a die with an unknown orientation refuses it, and this tuple is
-#: exported so it can. One list, three places (here,
-#: ``schemas/chiplet.schema.json`` and the C++ ``kKnownOrientations``);
-#: conformance/test_orientation_vocabulary.py reads all three.
+#: exported so it can. Its three machine-readable copies (here,
+#: ``schemas/chiplet.schema.json`` and the C++ ``kKnownOrientations``) are
+#: compared by conformance/test_orientation_vocabulary.py.
 KNOWN_ORIENTATIONS = ("face_up", "flip_chip")
 
 #: Per closed vocabulary, the members added after 1.0 and the format minor that
@@ -1099,8 +1099,11 @@ def _note_unknown_vocabulary(
         for comp in comps:
             if not isinstance(comp, dict):
                 continue
+            # Any present value outside the set, a non-string included: the
+            # schema refuses one, and read as absent it would place the die
+            # face_up with no word.
             orientation = comp.get("orientation")
-            if isinstance(orientation, str) and orientation and \
+            if orientation is not None and orientation != "" and \
                     orientation not in KNOWN_ORIENTATIONS:
                 on_warn(
                     f"component {comp.get('id')}: orientation {orientation!r} "

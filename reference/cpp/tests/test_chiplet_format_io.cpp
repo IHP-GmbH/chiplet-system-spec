@@ -361,11 +361,6 @@ void test_unknown_vocabulary_is_carried_across_the_cross_product() {
           "and the membership test with it");
 }
 
-// One document per member of the closed vocabulary of validation rule 4. That
-// the four copies of the LIST agree (this reader, the schema, the spec prose,
-// the Python constant) is checked by conformance/test_interface_types.py on the
-// text; what a text comparison cannot show is that the reader actually accepts
-// each member, which is this. solder_bump is the member added at 1.1.
 // components[].orientation is closed to the two values of coordinate frame
 // contract 2.4. face_down is carried as written and reported exactly once on
 // on_warn, under either setting of validate; the two values and an absent one
@@ -412,8 +407,27 @@ void test_face_down_orientation_is_carried_with_one_note() {
         cfio::loads(text, opts);
         check(sink.empty(), "orientation '" + value + "' raises no note");
     }
+    // A value that is not a scalar cannot be carried in the string field, and
+    // reading it as absent would place the die face_up with no word: it is
+    // reported, with the node as written in flow style.
+    {
+        std::vector<std::string> sink;
+        cfio::LoadOptions opts;
+        opts.validate = false;
+        opts.on_warn = [&sink](const std::string& m) { sink.push_back(m); };
+        cfio::loads("format_version: \"1.0\"\nassembly:\n  name: a\ncomponents:\n"
+                    "- id: D\n  type: die\n  orientation: [a]\n", opts);
+        check(sink.size() == 1 &&
+                  sink[0].rfind("component D: orientation [a] is neither", 0) == 0,
+              "a non-scalar orientation gives exactly one note");
+    }
 }
 
+// One document per member of the closed vocabulary of validation rule 4. That
+// the four copies of the LIST agree (this reader, the schema, the spec prose,
+// the Python constant) is checked by conformance/test_interface_types.py on the
+// text; what a text comparison cannot show is that the reader actually accepts
+// each member, which is this. solder_bump is the member added at 1.1.
 void test_every_known_interface_type_is_accepted() {
     for (const std::string& type : {std::string("micro_bump"),
                                     std::string("copper_pillar"),

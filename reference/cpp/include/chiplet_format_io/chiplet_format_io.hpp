@@ -131,9 +131,9 @@ inline constexpr std::array<const char*, 5> kKnownInterfaceTypes = {
 // mounting is written "flip_chip". This library carries any other string as
 // written and reports it through LoadOptions::on_warn at parse; a consumer that
 // cannot place a die with an unknown orientation refuses it, and this array is
-// exported so it can. One list, three places (this array,
-// schemas/chiplet.schema.json and the Python KNOWN_ORIENTATIONS);
-// conformance/test_orientation_vocabulary.py reads all three.
+// exported so it can. Its three machine-readable copies (this array,
+// schemas/chiplet.schema.json and the Python KNOWN_ORIENTATIONS) are compared
+// by conformance/test_orientation_vocabulary.py.
 inline constexpr std::array<const char*, 2> kKnownOrientations = {
     {"face_up", "flip_chip"}};
 

@@ -415,9 +415,22 @@ Component parse_component(const YAML::Node& node,
     if (node["position"]) c.position = parse_position(node["position"]);
     if (node["rotation"]) c.rotation = parse_rotation(node["rotation"]);
     c.orientation = as_or<std::string>(node, "orientation", "");
-    if (warn && !c.orientation.empty() && !is_known_orientation(c.orientation)) {
-        warn("component " + c.id + ": orientation '" + c.orientation +
-             "' is neither face_up nor flip_chip, the two values the format "
+    // A sequence or map cannot be carried in the string, and as_or reads it as
+    // absent, which downstream is face_up: report it rather than let a die be
+    // placed un-mirrored with no word. It is shown as written, in flow style.
+    std::string shown;
+    const YAML::Node raw_orientation = node["orientation"];
+    if (raw_orientation && !raw_orientation.IsNull() &&
+        !raw_orientation.IsScalar()) {
+        YAML::Emitter flow;
+        flow << YAML::Flow << raw_orientation;
+        shown = flow.c_str();
+    } else if (!c.orientation.empty() && !is_known_orientation(c.orientation)) {
+        shown = "'" + c.orientation + "'";
+    }
+    if (warn && !shown.empty()) {
+        warn("component " + c.id + ": orientation " + shown +
+             " is neither face_up nor flip_chip, the two values the format "
              "defines (coordinate frame contract 2.4). The value is kept as "
              "written. Write face_up or flip_chip; face_down is written "
              "flip_chip.");

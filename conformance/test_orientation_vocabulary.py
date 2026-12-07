@@ -4,12 +4,13 @@
 
 The coordinate frame contract (2.4) defines two values, ``face_up`` and
 ``flip_chip``; ``face_down`` is not one of them and is written ``flip_chip``.
-The list is written down three times: the enum in
+The list has three machine-readable copies: the enum in
 ``schemas/chiplet.schema.json``, ``kKnownOrientations`` in the C++ reference
-header and ``chiplet_format_io.KNOWN_ORIENTATIONS``. This file reads all three
-and compares them, then runs the Python reader's behaviour on the face_down
-fixture: it loads, carries the value as written and reports it exactly once on
-the warn channel, under either setting of ``validate``.
+header and ``chiplet_format_io.KNOWN_ORIENTATIONS``. This file reads the three
+and compares them (the spec's prose is not read here), then runs the Python
+reader's behaviour on the face_down fixture: it loads, carries the value as
+written and reports it exactly once on the warn channel, under either setting
+of ``validate``.
 
 What a green here does NOT cover: the C++ reader's behaviour, which its own test
 binary owns (test_face_down_orientation_is_carried_with_one_note), and any
@@ -91,5 +92,19 @@ def test_any_other_string_gets_the_same_note():
     cfio.loads('format_version: "1.0"\nassembly:\n  name: a\ncomponents:\n'
                '  - id: X\n    type: interposer\n    orientation: upside_down\n',
                on_warn=notes.append)
-    assert notes == [FACE_DOWN_NOTE.replace("U1", "X").replace(
-        "'face_down' is neither", "'upside_down' is neither")]
+    assert notes == [
+        "component X: orientation 'upside_down' is neither face_up nor "
+        "flip_chip, the two values the format defines (coordinate frame "
+        "contract 2.4). The value is kept as written. Write face_up or "
+        "flip_chip; face_down is written flip_chip."]
+
+
+@pytest.mark.parametrize("value, shown", [("5", "5"), ("[a]", "['a']")])
+def test_a_value_that_is_not_a_string_gets_the_note_too(value, shown):
+    # Read as absent it would place the die face_up with no word.
+    notes = []
+    cfio.loads('format_version: "1.0"\nassembly:\n  name: a\ncomponents:\n'
+               f'  - id: D\n    type: die\n    orientation: {value}\n',
+               validate=False, on_warn=notes.append)
+    assert len(notes) == 1
+    assert notes[0].startswith(f"component D: orientation {shown} is neither")
