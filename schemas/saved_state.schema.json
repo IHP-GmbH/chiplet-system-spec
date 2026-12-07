@@ -322,7 +322,7 @@
             "reason": {
               "type": "string",
               "minLength": 1,
-              "description": "Why the file is not held. Version 1.0: die_left_out (a die the person left out), technology_left_out (a technology the person left out), key_document_changed (a part of the step's key changed after the run, so its document cannot be rebuilt), source_changed (the file changed after the run)."
+              "description": "Why the file is not held. Version 1.0: die_left_out (a die the person left out), technology_left_out (a technology the person left out), key_document_changed (the document the step's key was computed from could not be built again as the run had it), source_changed (the file changed after the run)."
             },
             "subject": {
               "type": "string",
