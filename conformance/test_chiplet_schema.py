@@ -56,6 +56,8 @@ SCHEMA_NEGATIVE = {
     "v1_0_unknown_type_meets_known_io_class.chiplet":
         "the same, on an interface that meets a pad with a known io_class",
     "v1_1_units_other.chiplet": "assembly.units outside the closed set",
+    "v1_0_face_down_orientation.chiplet":
+        "a component orientation outside the closed enum (face_down)",
     "v1_3_unplaced_assembly.chiplet": "the root unplaced without a system block",
 }
 
@@ -106,6 +108,16 @@ DIVERGENCES = {
                "violation. Rule 8 relates two closed vocabularies and a member "
                "of neither is outside its domain, so it is skipped the way an "
                "unrecognised io_class already was.",
+    },
+    "v1_0_face_down_orientation.chiplet": {
+        "schema": False, "reader": True,
+        "why": "A die written face_down. The coordinate frame contract (2.4) "
+               "defines only face_up and flip_chip, so the schema closes the "
+               "orientation enum to those two and binds WRITERS; the reference "
+               "readers carry the string and warn, by the carry rule above. A "
+               "consumer that places dies refuses the die, which is what "
+               "KNOWN_ORIENTATIONS and the C++ kKnownOrientations are exported "
+               "for.",
     },
     "v1_0_system_block.chiplet": {
         "schema": True, "reader": False,
@@ -405,6 +417,17 @@ def test_unknown_orientation_is_rejected():
     doc = copy.deepcopy(ALL_BLOCKS)
     doc["components"][1]["orientation"] = "upside_down"
     assert not _valid(doc)
+
+
+def test_face_down_orientation_is_rejected():
+    # Not a value of the format (coordinate frame contract 2.4): flip-chip
+    # mounting is written flip_chip. The two values stay valid.
+    doc = copy.deepcopy(ALL_BLOCKS)
+    doc["components"][1]["orientation"] = "face_down"
+    assert not _valid(doc)
+    for value in ("face_up", "flip_chip"):
+        doc["components"][1]["orientation"] = value
+        assert _valid(doc), value
 
 
 def test_position_is_closed_and_numeric():
