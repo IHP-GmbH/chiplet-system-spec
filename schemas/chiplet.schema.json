@@ -253,7 +253,7 @@
     "position3d": {
       "type": "object",
       "additionalProperties": false,
-      "description": "3D position of the component's GEOMETRIC CENTER, in the canonical frame (GDS-bbox-corner of the interposer top_cell, y-up, um). An absent axis is 0. The 1e5 um leak guard on x and y is a reader warning, not a structural bound.",
+      "description": "3D position of the component's anchor point, in the canonical frame (coord_frame_contract.md, sections 1.4 and 2.1): the GDS bbox centre for anchor bbox_center, the cell's own GDS (0, 0) for anchor gds_origin; z is the seating plane for a die and the local frame's origin for an interposer. The frame is the GDS-bbox-corner of the interposer top_cell, y-up, um. An absent axis is 0. The 1e5 um leak guard on x and y is a reader warning, not a structural bound.",
       "properties": {
         "x": {"type": "number"},
         "y": {"type": "number"},

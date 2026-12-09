@@ -1809,7 +1809,7 @@ components:
       width: <WIDTH_UM>
       height: <HEIGHT_UM>
       thickness: <THICKNESS_UM>
-    position:                          # geometric center, canonical frame
+    position:                          # the anchor point, canonical frame
       x: <X_UM>
       y: <Y_UM>
       z: <Z_UM>                        # 0 to defer to per-die auto z-mounting
