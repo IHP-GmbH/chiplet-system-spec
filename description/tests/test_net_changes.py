@@ -56,17 +56,32 @@ def test_a_net_the_sheet_does_not_draw_is_removed_with_the_files_pins(tmp_path):
     ]
 
 
-def test_joining_two_ports_the_file_leaves_alone_adds_one_net_and_removes_two(tmp_path):
+def test_joining_two_ports_the_file_leaves_alone_is_one_net_added(tmp_path):
     lanes = '    - {ends: [U1, U2], ports: ["d2d_f[0..2]", d2d_r0], net_suffix: _n}\n'
-    # A source file is whole: a port it connects to nothing is alone, on a net
-    # of its own, named as compare_nets names it.
+    # A source file is whole: a port it connects to nothing is alone, on a
+    # one-pin net of its own. A sheet that joins it to another port adds that
+    # net, and the one-pin net is not a removal (compare_nets skips it too),
+    # so a sheet that only draws links lists additions only.
     file = (UNPLACED.replace(BUS, lanes)
             .replace("    - U2.STATUS\n", "    - U2.STATUS\n    - U1.d2d_r1\n    - U2.d2d_r1\n"))
     assert _rows(tmp_path, UNPLACED, source=file) == [
-        {"net": "U1_PAD_d2d_r1_0", "change": "removed", "pins": ["U1.d2d_r1"]},
-        {"net": "U2_PAD_d2d_r1_0", "change": "removed", "pins": ["U2.d2d_r1"]},
         {"net": "d2d_r1_n", "change": "added", "pins": ["U1.d2d_r1", "U2.d2d_r1"]},
     ]
+    # The other way round, the port left alone again is the lane removed.
+    assert _rows(tmp_path, file, source=UNPLACED) == [
+        {"net": "d2d_r1_n", "change": "removed", "pins": ["U1.d2d_r1", "U2.d2d_r1"]},
+    ]
+
+
+def test_a_die_with_other_pads_on_the_same_ports_changes_no_net(tmp_path):
+    # Rows are of ports: a die swapped for one with three VDD pads joins the
+    # same ports, so no net row; its folder is a setting.
+    write_die(tmp_path / "sheet" / "dies" / "DRIVER_B", "DRIVER_B",
+              [spec if spec[0] != "VDD" else spec[:4] + (3,) for spec in DRIVER])
+    sheet = REFERENCE.replace("die: dies/DRIVER,", "die: dies/DRIVER_B,")
+    assert _rows(tmp_path, sheet) == []
+    assert _settings(tmp_path, sheet) == [_row("U1", "changed", "die", "dies/DRIVER",
+                                               "dies/DRIVER_B")]
 
 
 def test_what_is_not_a_net_gives_no_row(tmp_path):
