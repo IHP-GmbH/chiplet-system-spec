@@ -241,21 +241,35 @@ def net_changes(sheet: Readable, source: Readable) -> Tuple[NetChange, ...]:
     importer would write read at the file's path, so die folders resolve as
     the file's. Either file failing to read raises its :class:`SourceError`."""
     got, ref = _connections(sheet, sheet_base=True), _connections(source)
-    ports = {**got.ports, **ref.ports}
+    mine, theirs = _port_nets(got), _port_nets(ref)
+    on_mine = {pin for pins in mine.values() for pin in pins}
+    on_theirs = {pin for pins in theirs.values() for pin in pins}
 
-    def pins(terms) -> Tuple[str, ...]:
-        return tuple(sorted({f"{t[0]}.{ports.get(t, t[1])}" for t in terms}))
+    def lone_joined(pins: FrozenSet[str], other_side: set) -> bool:
+        # A one-pin net whose pin the other side joins to a net: the port was
+        # alone (or is now), which that net's own row already says.
+        return len(pins) == 1 and next(iter(pins)) in other_side
 
     rows = []
-    for name in set(got.nets) | set(ref.nets):
-        mine, theirs = got.nets.get(name), ref.nets.get(name)
-        if theirs is None:
-            rows.append(NetChange(name, "added", pins(mine[1])))
-        elif mine is None:
-            rows.append(NetChange(name, "removed", pins(theirs[1])))
-        elif mine[1] != theirs[1]:
-            rows.append(NetChange(name, "changed", pins(mine[1])))
+    for name in set(mine) | set(theirs):
+        now, was = mine.get(name), theirs.get(name)
+        if was is None:
+            if not lone_joined(now, on_theirs):
+                rows.append(NetChange(name, "added", tuple(sorted(now))))
+        elif now is None:
+            if not lone_joined(was, on_mine):
+                rows.append(NetChange(name, "removed", tuple(sorted(was))))
+        elif now != was:
+            rows.append(NetChange(name, "changed", tuple(sorted(now))))
     return tuple(sorted(rows, key=lambda row: (row.net, row.change)))
+
+
+def _port_nets(side: _Side) -> Dict[str, FrozenSet[str]]:
+    """Each net of ``side`` as the ports it joins (``U1.VDD``), not the pads:
+    a port with several pads is one pin, so two dies serving the same ports
+    on other pads join the same pins."""
+    return {name: frozenset(f"{t[0]}.{side.ports.get(t, t[1])}" for t in terms)
+            for name, (_cls, terms) in side.nets.items()}
 
 
 def composition_changes(sheet: Readable, source: Readable) -> Tuple[CompositionChange, ...]:
