@@ -97,6 +97,16 @@ def test_a_row_is_frozen_and_its_form_is_a_fresh_dict(tmp_path):
     assert change.as_row()["pins"] == ["U1.A", "U2.B"]
 
 
+def test_a_file_that_leaves_its_bus_to_a_blank_sheet_is_compared_as_its_base(tmp_path):
+    # A blank sheet's file leaves the bus ports unaccounted: the sheet wires
+    # them. It is compared as the sheet's base, and the drawn bus is added.
+    blank = UNPLACED.replace(BUS, "").replace("  buses:\n", "")
+    rows = _rows(tmp_path, UNPLACED, source=blank)
+    assert {row["change"] for row in rows} == {"added"}
+    assert [row["net"] for row in rows] == [f"d2d_{lane}_n" for lane in
+                                            ("f0", "f1", "f2", "r0", "r1")]
+
+
 def _settings(tmp_path, sheet, source=REFERENCE):
     got = write_source(tmp_path / "sheet", sheet)
     ref = write_source(tmp_path / "source", source)
