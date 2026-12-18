@@ -29,8 +29,11 @@ from when it connects the same pins and its rails state the same requirements
 
 :func:`net_changes` lists a sheet against its source file as nets only, one
 :class:`NetChange` per net name that differs: one the sheet adds, one it
-removes, or one it joins to other pins. Its rows are the one form a stale
-sheet's refusal is printed and read in, by every importer.
+removes, or one it joins to other pins. :func:`composition_changes` lists the
+rest of what the sheet digest covers, one :class:`CompositionChange` per die or
+rail setting that differs. Together they are the form a stale sheet's refusal
+is printed and read in, by every importer: two sources whose sheet digests
+differ give at least one row of either kind.
 """
 from __future__ import annotations
 
@@ -44,8 +47,10 @@ from .document import Source, read_source
 from .elaborate import Resolver, build
 from .plan import Plan, planned_nets
 from .rail_requirement import RailRequirement
+from .sheet_digest import sheet_items
 
-__all__ = ["NetChange", "NetDifference", "SCOPES", "compare_nets", "net_changes"]
+__all__ = ["CompositionChange", "NetChange", "NetDifference", "SCOPES", "compare_nets",
+           "composition_changes", "net_changes"]
 
 Terminal = Tuple[str, str]
 Nets = Dict[str, Tuple[str, FrozenSet[Terminal]]]
@@ -90,6 +95,36 @@ class NetChange:
         """The row printed and read: ``{"net", "change", "pins"}``, the pins
         sorted."""
         return {"net": self.net, "change": self.change, "pins": sorted(self.pins)}
+
+
+@dataclass(frozen=True)
+class CompositionChange:
+    """One die or rail setting a sheet states otherwise than its source file.
+
+    ``id`` is a die's instance, a rail's name, or a port or entry as written
+    (``U1.CLK``, ``VDD``). ``field`` is ``die`` (the folder), ``method`` or
+    ``thickness`` of a die, ``class`` or ``volts`` of a rail, ``leaves`` (the
+    entry leaves the carrier) or ``open`` (the port is left open). ``change``
+    is ``changed``, with ``from`` (the file's) and ``to`` (the sheet's) as
+    written, or ``added`` or ``removed``: a die the sheet adds or removes, with
+    its folder as ``to`` or ``from``, or an entry that starts or stops
+    leaving the carrier or being open, with both null."""
+    id: str
+    change: str
+    field: str
+    before: Optional[str] = None
+    after: Optional[str] = None
+
+    def as_row(self) -> Dict[str, Optional[str]]:
+        """The row printed and read: ``{"id", "change", "field", "from", "to"}``."""
+        return {"id": self.id, "change": self.change, "field": self.field,
+                "from": self.before, "to": self.after}
+
+
+#: A die row of the sheet digest's form, field by field after its id.
+_DIE_FIELDS = ("die", "method", "thickness")
+#: A rail row's fields after its name that are settings; its ports are nets.
+_RAIL_FIELDS = ("class", "volts")
 
 
 @dataclass(frozen=True)
@@ -211,6 +246,45 @@ def net_changes(sheet: Union[str, Path], source: Union[str, Path]) -> Tuple[NetC
         elif mine[1] != theirs[1]:
             rows.append(NetChange(name, "changed", pins(mine[1])))
     return tuple(sorted(rows, key=lambda row: (row.net, row.change)))
+
+
+def composition_changes(sheet: Union[str, Path], source: Union[str, Path]
+                        ) -> Tuple[CompositionChange, ...]:
+    """How the dies and rails of ``sheet`` differ from those of ``source``, in
+    what the sheet digest covers beside the nets, as
+    :class:`CompositionChange` rows sorted by id, field and change.
+
+    Both are read as written (:func:`.sheet_digest.sheet_items`, the digest's
+    own canonical form), so placement, context and constraints give no row and
+    750 and 750.0 are one thickness. A rail's ports and the ``alone`` ports are
+    nets (:func:`net_changes`). Either file failing to read raises its
+    :class:`SourceError`."""
+    got, ref = sheet_items(read_source(sheet)), sheet_items(read_source(source))
+    rows: List[CompositionChange] = []
+
+    def rows_by_id(fields, kind: str) -> None:
+        mine = {row[0]: row for row in got[kind]}
+        theirs = {row[0]: row for row in ref[kind]}
+        for key in set(mine) | set(theirs):
+            now, was = mine.get(key), theirs.get(key)
+            if now is None or was is None:
+                if kind == "dies":   # a rail the sheet adds or drops is a net row
+                    rows.append(CompositionChange(key, "added" if was is None else "removed",
+                                                  "die", None if was is None else was[1],
+                                                  None if now is None else now[1]))
+                continue
+            for index, field_name in enumerate(fields, start=1):
+                if now[index] != was[index]:
+                    rows.append(CompositionChange(key, "changed", field_name,
+                                                  was[index], now[index]))
+
+    rows_by_id(_DIE_FIELDS, "dies")
+    rows_by_id(_RAIL_FIELDS, "rails")
+    for kind, field_name in (("leaves", "leaves"), ("open", "open")):
+        mine, theirs = Counter(got[kind]), Counter(ref[kind])
+        rows.extend(CompositionChange(entry, "added", field_name) for entry in mine - theirs)
+        rows.extend(CompositionChange(entry, "removed", field_name) for entry in theirs - mine)
+    return tuple(sorted(rows, key=lambda row: (row.id, row.field, row.change)))
 
 
 def _compare_system(got_doc: Mapping, ref_doc: Mapping, say: Say) -> None:
