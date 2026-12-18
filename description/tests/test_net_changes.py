@@ -171,3 +171,20 @@ def test_a_differing_digest_always_gives_a_row(tmp_path, name):
     rows = net_changes(sheet, source) + composition_changes(sheet, source)
     differs = sheet_digest(read_source(sheet)) != sheet_digest(read_source(source))
     assert bool(rows) == differs
+
+
+def test_a_sheet_given_as_text_read_at_the_files_path(tmp_path):
+    """An importer compares what it would write before it writes it: the
+    sheet comes as a source read from text at the file's own path, so the
+    file's die folders resolve for both."""
+    from chiplet_system_description.source.document import check_text
+
+    source = write_source(tmp_path / "source", REFERENCE)
+    sheet, findings = check_text(MOVED.replace("{name: VDD,", "{name: VCC,")
+                                 .replace("VSS, VDD, U1.CLK", "VSS, VCC, U1.CLK"), source)
+    assert sheet is not None and not findings
+    assert [c.as_row() for c in net_changes(sheet, source)] == [
+        {"net": "VCC", "change": "added", "pins": ["U1.VDD", "U2.VDD"]},
+        {"net": "VDD", "change": "removed", "pins": ["U1.VDD", "U2.VDD"]}]
+    assert [c.as_row()["field"] for c in composition_changes(sheet, source)] == [
+        "thickness", "thickness"]
