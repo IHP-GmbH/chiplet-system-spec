@@ -31,7 +31,8 @@ from when it connects the same pins and its rails state the same requirements
 :class:`NetChange` per net name that differs: one the sheet adds, one it
 removes, or one it joins to other pins. :func:`composition_changes` lists the
 rest of what the sheet digest covers, one :class:`CompositionChange` per die or
-rail setting that differs. Together they are the form a stale sheet's refusal
+rail setting that differs. :func:`import_changes` is the one lift of a sheet's
+form into a file, with both lists of what it would write, for every importer. Together they are the form a stale sheet's refusal
 is printed and read in, by every importer: two sources whose sheet digests
 differ give at least one row of either kind.
 """
@@ -40,17 +41,20 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, FrozenSet, List, Mapping, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Callable, Dict, FrozenSet, List, Mapping, Optional, Tuple, Union
 
 from ..elaborate import elaborate
-from .document import Source, read_source
+from .document import Source, check_text, read_source
 from .elaborate import Resolver, build
 from .plan import Plan, planned_nets
 from .rail_requirement import RailRequirement
 from .sheet_digest import sheet_items
 
-__all__ = ["CompositionChange", "NetChange", "NetDifference", "SCOPES", "compare_nets",
-           "composition_changes", "net_changes"]
+if TYPE_CHECKING:
+    from .patch import Patch
+
+__all__ = ["CompositionChange", "NetChange", "NetDifference", "SCOPES", "SheetImport",
+           "compare_nets", "composition_changes", "import_changes", "net_changes"]
 
 Terminal = Tuple[str, str]
 Nets = Dict[str, Tuple[str, FrozenSet[Terminal]]]
@@ -308,6 +312,46 @@ def composition_changes(sheet: Readable, source: Readable) -> Tuple[CompositionC
         rows.extend(CompositionChange(entry, "added", field_name) for entry in mine - theirs)
         rows.extend(CompositionChange(entry, "removed", field_name) for entry in theirs - mine)
     return tuple(sorted(rows, key=lambda row: (row.id, row.field, row.change)))
+
+
+@dataclass(frozen=True)
+class SheetImport:
+    """A sheet's form lifted into a file, not written: the patch the edits
+    make, and what it changes as :class:`NetChange` and
+    :class:`CompositionChange` rows."""
+    patch: "Patch"
+    nets: Tuple[NetChange, ...]
+    composition: Tuple[CompositionChange, ...]
+
+
+def import_changes(data: bytes, *, path: Union[str, Path], resolver: Resolver,
+                   form: Union[str, Path], design: Optional[bytes] = None,
+                   previous: Optional[Union[str, Path]] = None,
+                   note: Optional[Callable[[str], None]] = None) -> SheetImport:
+    """The sheet whose connectivity form is ``form`` lifted into the file
+    ``data`` read from ``path``, with the rows it would write.
+
+    The edits are :func:`.edit.schematic_edits`' with these arguments, the
+    patch :func:`.patch.patch_system`'s, and the rows :func:`net_changes` and
+    :func:`composition_changes` of the patched text against ``data``, both
+    read at ``path`` so the file's die folders resolve. Every importer lifts
+    through here, so the rows a refusal lists are the same whichever tool
+    read the sheet. What the edits refuse is raised as they raise it
+    (:class:`.patch.EditRefused`); nothing is written."""
+    from .edit import schematic_edits
+    from .patch import decode, not_a_source, patch_system
+
+    edits = schematic_edits(data, path=path, resolver=resolver, form=form, design=design,
+                            previous=previous, note=note)
+    patch = patch_system(data, edits, name=Path(path).name)
+    sides = []
+    for text in (patch.text, data):
+        source, findings = check_text(decode(text)[0], path)
+        if findings or source is None:
+            raise not_a_source(findings)
+        sides.append(source)
+    sheet, file = sides
+    return SheetImport(patch, net_changes(sheet, file), composition_changes(sheet, file))
 
 
 def _compare_system(got_doc: Mapping, ref_doc: Mapping, say: Say) -> None:
