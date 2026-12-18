@@ -1,13 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 IHP GmbH
-"""net_changes: a sheet against its source file as rows a person and a program
-read alike, one per net that differs (added, removed or changed)."""
+"""net_changes and composition_changes: a sheet against its source file as
+rows a person and a program read alike, one per net that differs and one per
+die or rail setting that differs. Between them they cover the sheet digest:
+two sources whose digests differ give at least one row."""
 from __future__ import annotations
 
-from chiplet_system_description.source.compare import NetChange, net_changes
+import pytest
 
-from tests.source_dies import write_source
-from tests.test_compare_connections import BUS, MOVED, REFERENCE, UNPLACED, _volts
+from chiplet_system_description.source.compare import (CompositionChange, NetChange,
+                                                        composition_changes, net_changes)
+from chiplet_system_description.source.document import read_source
+from chiplet_system_description.source.sheet_digest import sheet_digest
+
+from tests.source_dies import DRIVER, ECHO, write_die, write_source
+from tests.test_compare_connections import BUS, LANES, MOVED, REFERENCE, UNPLACED, _volts
 
 
 def _rows(tmp_path, sheet, source=REFERENCE):
@@ -73,3 +80,94 @@ def test_a_row_is_frozen_and_its_form_is_a_fresh_dict(tmp_path):
     row = change.as_row()
     row["pins"].append("U3.C")
     assert change.as_row()["pins"] == ["U1.A", "U2.B"]
+
+
+def _settings(tmp_path, sheet, source=REFERENCE):
+    got = write_source(tmp_path / "sheet", sheet)
+    ref = write_source(tmp_path / "source", source)
+    return [change.as_row() for change in composition_changes(got, ref)]
+
+
+def _row(id_, change, field, from_=None, to=None):
+    return {"id": id_, "change": change, "field": field, "from": from_, "to": to}
+
+
+def test_placement_is_no_setting_but_thickness_is(tmp_path):
+    # MOVED is placed otherwise and its dies are thinner.
+    assert _settings(tmp_path, MOVED) == [_row("U1", "changed", "thickness", "750", "700"),
+                                          _row("U2", "changed", "thickness", "750", "700")]
+    assert _settings(tmp_path, UNPLACED) == []
+
+
+def test_a_die_from_another_folder_and_another_method(tmp_path):
+    write_die(tmp_path / "sheet" / "dies" / "DRIVER_B", "DRIVER_B", DRIVER)
+    sheet = (REFERENCE.replace("die: dies/DRIVER,", "die: dies/DRIVER_B,")
+             .replace("rotation: 180, method: cupillar_opt1", "rotation: 180, method: microbump_x"))
+    assert _settings(tmp_path, sheet) == [_row("U1", "changed", "die", "dies/DRIVER", "dies/DRIVER_B"),
+                                          _row("U2", "changed", "method", "cupillar_opt1",
+                                               "microbump_x")]
+
+
+def test_a_rails_volts_and_class(tmp_path):
+    sheet = _volts(REFERENCE, 3.3).replace("{name: VSS, class: ground,", "{name: VSS, class: power,")
+    assert _settings(tmp_path, sheet, _volts(REFERENCE, 1.2)) == [
+        _row("VDD", "changed", "volts", "1.2", "3.3"),
+        _row("VSS", "changed", "class", "ground", "power")]
+
+
+def test_a_pin_that_stops_leaving_the_carrier(tmp_path):
+    sheet = (REFERENCE.replace("south: [U1.CLK, VDD, VSS]", "south: [VDD, VSS]")
+             .replace("    - U2.STATUS\n", "    - U2.STATUS\n    - U1.CLK\n"))
+    assert _settings(tmp_path, sheet) == [_row("U1.CLK", "removed", "leaves")]
+    assert _settings(tmp_path, REFERENCE, sheet) == [_row("U1.CLK", "added", "leaves")]
+
+
+def test_a_port_left_open_rather_than_alone(tmp_path):
+    sheet = REFERENCE.replace("  alone:\n    - U2.STATUS\n", "  open:\n    - U2.STATUS\n")
+    assert _settings(tmp_path, sheet) == [_row("U2.STATUS", "added", "open")]
+
+
+def test_a_die_the_sheet_adds(tmp_path):
+    write_die(tmp_path / "sheet" / "dies" / "ECHO", "ECHO", ECHO)
+    sheet = (REFERENCE.replace("size: [2000, 3200]", "size: [2000, 4000]")
+             .replace("  buses:\n", "    - {id: U3, die: dies/ECHO, at: [1000, 3400], rotation: 0, "
+                      "method: cupillar_opt1, thickness: 750}\n  buses:\n", 1)
+             .replace("    - U2.STATUS\n", "    - U2.STATUS\n    - U3.STATUS\n"
+                      + "".join(f"    - U3.{p}\n" for p in LANES))
+             .replace("ports: [U1.VDD, U2.VDD]", "ports: [U1.VDD, U2.VDD, U3.VDD]")
+             .replace("ports: [U1.VSS, U2.VSS]", "ports: [U1.VSS, U2.VSS, U3.VSS]"))
+    assert _settings(tmp_path, sheet) == [_row("U3", "added", "die", None, "dies/ECHO")]
+    assert _settings(tmp_path, REFERENCE, sheet) == [_row("U3", "removed", "die", "dies/ECHO", None)]
+
+
+def test_a_setting_row_is_its_fields_in_one_form():
+    assert CompositionChange("U1", "changed", "method", "a", "b").as_row() == _row(
+        "U1", "changed", "method", "a", "b")
+
+
+_PAIRS = {
+    "equal_unplaced": (UNPLACED, REFERENCE),
+    "moved_thinner": (MOVED, REFERENCE),
+    "volts": (_volts(REFERENCE, 3.3), _volts(REFERENCE, 1.2)),
+    "renamed_rail": (REFERENCE.replace("{name: VDD,", "{name: VCC,")
+                     .replace("U1.CLK, VDD, VSS", "U1.CLK, VCC, VSS"), REFERENCE),
+    "crossed": (REFERENCE.replace(BUS, '    - {ends: [U1, U2], ports: [d2d_f2, "d2d_r[0..1]"], '
+                                       'net_suffix: _n}\n  links:\n'
+                                       '    - {a: U1.d2d_f0, b: U2.d2d_f1, net: d2d_f0_n}\n'
+                                       '    - {a: U1.d2d_f1, b: U2.d2d_f0, net: d2d_f1_n}\n'),
+                REFERENCE),
+    "stops_leaving": (REFERENCE.replace("south: [U1.CLK, VDD, VSS]", "south: [VDD, VSS]")
+                      .replace("    - U2.STATUS\n", "    - U2.STATUS\n    - U1.CLK\n"), REFERENCE),
+    "open": (REFERENCE.replace("  alone:\n    - U2.STATUS\n", "  open:\n    - U2.STATUS\n"),
+             REFERENCE),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_PAIRS))
+def test_a_differing_digest_always_gives_a_row(tmp_path, name):
+    sheet_text, source_text = _PAIRS[name]
+    sheet = write_source(tmp_path / "sheet", sheet_text)
+    source = write_source(tmp_path / "source", source_text)
+    rows = net_changes(sheet, source) + composition_changes(sheet, source)
+    differs = sheet_digest(read_source(sheet)) != sheet_digest(read_source(source))
+    assert bool(rows) == differs
