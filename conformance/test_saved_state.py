@@ -180,7 +180,7 @@ def test_the_version_is_judged_before_the_bytes(tmp_path):
 
 def test_a_newer_minor_warns_and_reads(tmp_path):
     doc = _fixture("minimal")
-    doc["version"] = "1.1"
+    doc["version"] = "1.2"
     seen = []
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -213,3 +213,24 @@ def test_of_several_faults_the_first_by_place_is_named(tmp_path):
     doc["origin"]["manifest_sha256"] = "A" * 64
     with pytest.raises(saved_state.SavedStateError, match="/origin/manifest_sha256"):
         saved_state.load_saved_state(_write(tmp_path, doc))
+
+
+# -- format 1.1: a git checkout's digest and what it leaves out ---------------------
+def test_format_1_1_names_the_checkout_function():
+    assert saved_state.SUPPORTED_VERSION == "1.1"
+    assert saved_state.TREE_FUNCTIONS == ("tree-with-links", "folder-digest", "tracked-with-links")
+    reference = next(ref for ref in _fixture("every_member")["references"]
+                     if ref.get("function") == "tracked-with-links")
+    assert reference["without"] == ["original_kit"]
+
+
+@pytest.mark.parametrize("without, valid", [
+    (["kit"], True), (["a/b", "kit"], True), ([], False), ("kit", False), (["/kit"], False),
+    (["kit/"], False), (["a//b"], False), (["./kit"], False), (["a/../b"], False), ([""], False),
+    (["kit", "kit"], False)])
+def test_a_reference_names_what_its_digest_leaves_out_in_plain_form(without, valid):
+    doc = _fixture("every_member")
+    doc["references"].append({"named_by": "start_trees.0.trees.x.sha256", "path": "/placeholder/x",
+                              "tree_sha256": HEX, "function": "tracked-with-links",
+                              "without": without})
+    assert VALIDATOR.is_valid(doc) == valid, without

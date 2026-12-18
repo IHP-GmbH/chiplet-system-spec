@@ -23,7 +23,7 @@
     "version": {
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?(?![\\s\\S])",
-      "description": "Contract version under docs/VERSION_POLICY.md: check_contract_version accepts the supported major, warns once on a newer minor, and refuses other majors; PATCH is ignored. Supported: 1.0."
+      "description": "Contract version under docs/VERSION_POLICY.md: check_contract_version accepts the supported major, warns once on a newer minor, and refuses other majors; PATCH is ignored. Supported: 1.1."
     },
     "label": {
       "type": "string",
@@ -268,7 +268,18 @@
         "function": {
           "type": "string",
           "minLength": 1,
-          "description": "The function that made tree_sha256, a name from the format's list (version 1.0: tree-with-links, folder-digest). Absent where the run's record does not name it."
+          "description": "The function that made tree_sha256, a name from the format's list (version 1.0: tree-with-links, folder-digest; from 1.1 also tracked-with-links, a git checkout's working tree). Absent where the run's record does not name it."
+        },
+        "without": {
+          "description": "Format 1.1. The paths inside the folder its digest leaves out, in order: relative, in plain form. Absent when it leaves out none. Read together with tree_sha256 and function: two digests that leave out different paths say nothing of each other.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!\\.{1,2}(?:/|(?![\\s\\S])))[^/\\n\\r]+(?:/(?!\\.{1,2}(?:/|(?![\\s\\S])))[^/\\n\\r]+)*(?![\\s\\S])"
+          }
         },
         "listing": {
           "$ref": "#/$defs/sha256",
