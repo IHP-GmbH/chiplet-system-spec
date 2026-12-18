@@ -9,7 +9,7 @@ is canonical JSON with no floating-point number anywhere, so every writer gives
 the same bytes for the same content, and its identity is the sha256 of those
 bytes. This module reads and checks an index; it does not open the store.
 
-The lists below are version 1.0's. The schema keeps reasons and function names
+The lists below are version 1.1's. The schema keeps reasons and function names
 as plain strings so that a minor version can add one; a reader that meets a
 name outside these lists shows it as written.
 """
@@ -21,12 +21,14 @@ from .die_content import canonical_json
 from .die_contract import _read_packaged_schema
 
 SCHEMA = "saved-state"
-SUPPORTED_VERSION = "1.0"
+SUPPORTED_VERSION = "1.1"
 
-#: The functions a reference's ``tree_sha256`` may name in version 1.0.
-TREE_FUNCTIONS = ("tree-with-links", "folder-digest")
+#: The functions a reference's ``tree_sha256`` may name in version 1.1:
+#: ``tracked-with-links``, a git checkout's working tree without git's store,
+#: venvs, caches and the paths the reference's ``without`` names, from 1.1.
+TREE_FUNCTIONS = ("tree-with-links", "folder-digest", "tracked-with-links")
 
-#: Why a file the state names is not held, in version 1.0.
+#: Why a file the state names is not held, in version 1.1 (as in 1.0).
 REASONS = ("die_left_out", "technology_left_out", "key_document_changed", "source_changed")
 
 #: The manifest members a state never carries: review, signing and the run's
