@@ -140,10 +140,18 @@ class _Side:
     reach: Mapping[str, int] = field(default_factory=dict)  # net -> external pads on it
 
 
-def _planned(path: Union[str, Path], *, sheet_base: bool, unplaced: bool = False):
+#: A file to read, or a source already read (from text, at the file's path).
+Readable = Union[str, Path, Source]
+
+
+def _read(given: Readable) -> Source:
+    return given if isinstance(given, Source) else read_source(given)
+
+
+def _planned(path: Readable, *, sheet_base: bool, unplaced: bool = False):
     """The source, its plan and the nets that plan names. A refusal is
     :class:`~.plan.PlanRefused`, which is a :class:`SourceError`."""
-    source = read_source(path)
+    source = _read(path)
     topology, nets = planned_nets(source, unplaced=unplaced, sheet_base=sheet_base)
     return source, topology, nets
 
@@ -165,7 +173,7 @@ def _nets(doc: Mapping) -> Nets:
             for row in (doc.get("netlist") or {}).get("nets") or []}
 
 
-def _connections(path: Union[str, Path], *, sheet_base: bool = False) -> _Side:
+def _connections(path: Readable, *, sheet_base: bool = False) -> _Side:
     """The file at ``path`` as connections, from its plan with the unplaced
     opt-in: the nets the elaborator would draw, and what reaches them."""
     source, topology, planned = _planned(path, sheet_base=sheet_base, unplaced=True)
@@ -220,7 +228,7 @@ def compare_nets(path: Union[str, Path], reference: Union[str, Path],
     return tuple(found)
 
 
-def net_changes(sheet: Union[str, Path], source: Union[str, Path]) -> Tuple[NetChange, ...]:
+def net_changes(sheet: Readable, source: Readable) -> Tuple[NetChange, ...]:
     """How the nets of ``sheet`` differ from those of ``source``, the file it
     would be imported into, as :class:`NetChange` rows sorted by net and then
     change; none when every net name joins the same pins in both.
@@ -229,7 +237,9 @@ def net_changes(sheet: Union[str, Path], source: Union[str, Path]) -> Tuple[NetC
     :func:`compare_nets`), the sheet as a sheet base, so neither need be placed.
     Nets are matched by name: a net renamed is one removed and one added. What
     is not a net (a die, a rail's volts or requirement, external pads) gives no
-    row. Either file failing to read raises its :class:`SourceError`."""
+    row. Either may be a :class:`Source` already read, such as the text an
+    importer would write read at the file's path, so die folders resolve as
+    the file's. Either file failing to read raises its :class:`SourceError`."""
     got, ref = _connections(sheet, sheet_base=True), _connections(source)
     ports = {**got.ports, **ref.ports}
 
@@ -248,8 +258,7 @@ def net_changes(sheet: Union[str, Path], source: Union[str, Path]) -> Tuple[NetC
     return tuple(sorted(rows, key=lambda row: (row.net, row.change)))
 
 
-def composition_changes(sheet: Union[str, Path], source: Union[str, Path]
-                        ) -> Tuple[CompositionChange, ...]:
+def composition_changes(sheet: Readable, source: Readable) -> Tuple[CompositionChange, ...]:
     """How the dies and rails of ``sheet`` differ from those of ``source``, in
     what the sheet digest covers beside the nets, as
     :class:`CompositionChange` rows sorted by id, field and change.
@@ -257,9 +266,9 @@ def composition_changes(sheet: Union[str, Path], source: Union[str, Path]
     Both are read as written (:func:`.sheet_digest.sheet_items`, the digest's
     own canonical form), so placement, context and constraints give no row and
     750 and 750.0 are one thickness. A rail's ports and the ``alone`` ports are
-    nets (:func:`net_changes`). Either file failing to read raises its
-    :class:`SourceError`."""
-    got, ref = sheet_items(read_source(sheet)), sheet_items(read_source(source))
+    nets (:func:`net_changes`). Either may be a :class:`Source` already read.
+    Either file failing to read raises its :class:`SourceError`."""
+    got, ref = sheet_items(_read(sheet)), sheet_items(_read(source))
     rows: List[CompositionChange] = []
 
     def rows_by_id(fields, kind: str) -> None:

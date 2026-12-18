@@ -186,5 +186,8 @@ def test_a_sheet_given_as_text_read_at_the_files_path(tmp_path):
     assert [c.as_row() for c in net_changes(sheet, source)] == [
         {"net": "VCC", "change": "added", "pins": ["U1.VDD", "U2.VDD"]},
         {"net": "VDD", "change": "removed", "pins": ["U1.VDD", "U2.VDD"]}]
-    assert [c.as_row()["field"] for c in composition_changes(sheet, source)] == [
-        "thickness", "thickness"]
+    # The renamed rail also leaves the carrier under its new name.
+    assert [c.as_row() for c in composition_changes(sheet, source)] == [
+        _row("U1", "changed", "thickness", "750", "700"),
+        _row("U2", "changed", "thickness", "750", "700"),
+        _row("VCC", "added", "leaves"), _row("VDD", "removed", "leaves")]
