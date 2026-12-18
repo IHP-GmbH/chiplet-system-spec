@@ -244,7 +244,10 @@ def net_changes(sheet: Readable, source: Readable) -> Tuple[NetChange, ...]:
     row. Either may be a :class:`Source` already read, such as the text an
     importer would write read at the file's path, so die folders resolve as
     the file's. Either file failing to read raises its :class:`SourceError`."""
-    got, ref = _connections(sheet, sheet_base=True), _connections(source)
+    # The file is the sheet's base: a blank sheet's file may leave the ports
+    # a bus would take to the sheet. Only refusals differ; a whole file's
+    # nets are the same read either way.
+    got, ref = _connections(sheet, sheet_base=True), _connections(source, sheet_base=True)
     mine, theirs = _port_nets(got), _port_nets(ref)
     on_mine = {pin for pins in mine.values() for pin in pins}
     on_theirs = {pin for pins in theirs.values() for pin in pins}
