@@ -26,6 +26,11 @@ fill keep-out, method and thickness are left out, so a classic file placed by
 ``packaging-flow place``, or not placed yet, equals the reference it was drawn
 from when it connects the same pins and its rails state the same requirements
 (the sheet shows none; a re-import carries the file's own).
+
+:func:`net_changes` lists a sheet against its source file as nets only, one
+:class:`NetChange` per net name that differs: one the sheet adds, one it
+removes, or one it joins to other pins. Its rows are the one form a stale
+sheet's refusal is printed and read in, by every importer.
 """
 from __future__ import annotations
 
@@ -40,7 +45,7 @@ from .elaborate import Resolver, build
 from .plan import Plan, planned_nets
 from .rail_requirement import RailRequirement
 
-__all__ = ["NetDifference", "SCOPES", "compare_nets"]
+__all__ = ["NetChange", "NetDifference", "SCOPES", "compare_nets", "net_changes"]
 
 Terminal = Tuple[str, str]
 Nets = Dict[str, Tuple[str, FrozenSet[Terminal]]]
@@ -67,6 +72,24 @@ class NetDifference:
     code: str
     subject: str
     message: str
+
+
+@dataclass(frozen=True)
+class NetChange:
+    """One net a sheet draws otherwise than its source file.
+
+    ``change`` is ``added`` (a net name only the sheet has), ``removed`` (one
+    only the file has) or ``changed`` (both have it, joining other pins);
+    ``pins`` are ``<instance>.<port>``, the sheet's for ``added`` and
+    ``changed`` and the file's for ``removed``."""
+    net: str
+    change: str
+    pins: Tuple[str, ...]
+
+    def as_row(self) -> Dict[str, object]:
+        """The row printed and read: ``{"net", "change", "pins"}``, the pins
+        sorted."""
+        return {"net": self.net, "change": self.change, "pins": sorted(self.pins)}
 
 
 @dataclass(frozen=True)
@@ -160,6 +183,34 @@ def compare_nets(path: Union[str, Path], reference: Union[str, Path],
         matched = None
     _compare_netlists(got.nets, ref.nets, word, joined, say, matched)
     return tuple(found)
+
+
+def net_changes(sheet: Union[str, Path], source: Union[str, Path]) -> Tuple[NetChange, ...]:
+    """How the nets of ``sheet`` differ from those of ``source``, the file it
+    would be imported into, as :class:`NetChange` rows sorted by net and then
+    change; none when every net name joins the same pins in both.
+
+    Both are read as connections (the scope of that name in
+    :func:`compare_nets`), the sheet as a sheet base, so neither need be placed.
+    Nets are matched by name: a net renamed is one removed and one added. What
+    is not a net (a die, a rail's volts or requirement, external pads) gives no
+    row. Either file failing to read raises its :class:`SourceError`."""
+    got, ref = _connections(sheet, sheet_base=True), _connections(source)
+    ports = {**got.ports, **ref.ports}
+
+    def pins(terms) -> Tuple[str, ...]:
+        return tuple(sorted({f"{t[0]}.{ports.get(t, t[1])}" for t in terms}))
+
+    rows = []
+    for name in set(got.nets) | set(ref.nets):
+        mine, theirs = got.nets.get(name), ref.nets.get(name)
+        if theirs is None:
+            rows.append(NetChange(name, "added", pins(mine[1])))
+        elif mine is None:
+            rows.append(NetChange(name, "removed", pins(theirs[1])))
+        elif mine[1] != theirs[1]:
+            rows.append(NetChange(name, "changed", pins(mine[1])))
+    return tuple(sorted(rows, key=lambda row: (row.net, row.change)))
 
 
 def _compare_system(got_doc: Mapping, ref_doc: Mapping, say: Say) -> None:

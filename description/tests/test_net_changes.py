@@ -49,10 +49,15 @@ def test_a_net_the_sheet_does_not_draw_is_removed_with_the_files_pins(tmp_path):
     ]
 
 
-def test_a_net_the_sheet_draws_and_the_file_lacks_is_added(tmp_path):
+def test_joining_two_ports_the_file_leaves_alone_adds_one_net_and_removes_two(tmp_path):
     lanes = '    - {ends: [U1, U2], ports: ["d2d_f[0..2]", d2d_r0], net_suffix: _n}\n'
-    file = UNPLACED.replace(BUS, lanes)
+    # A source file is whole: a port it connects to nothing is alone, on a net
+    # of its own, named as compare_nets names it.
+    file = (UNPLACED.replace(BUS, lanes)
+            .replace("    - U2.STATUS\n", "    - U2.STATUS\n    - U1.d2d_r1\n    - U2.d2d_r1\n"))
     assert _rows(tmp_path, UNPLACED, source=file) == [
+        {"net": "U1_PAD_d2d_r1_0", "change": "removed", "pins": ["U1.d2d_r1"]},
+        {"net": "U2_PAD_d2d_r1_0", "change": "removed", "pins": ["U2.d2d_r1"]},
         {"net": "d2d_r1_n", "change": "added", "pins": ["U1.d2d_r1", "U2.d2d_r1"]},
     ]
 
