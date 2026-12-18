@@ -26,21 +26,35 @@ fill keep-out, method and thickness are left out, so a classic file placed by
 ``packaging-flow place``, or not placed yet, equals the reference it was drawn
 from when it connects the same pins and its rails state the same requirements
 (the sheet shows none; a re-import carries the file's own).
+
+:func:`net_changes` lists a sheet against its source file as nets only, one
+:class:`NetChange` per net name that differs: one the sheet adds, one it
+removes, or one it joins to other pins. :func:`composition_changes` lists the
+rest of what the sheet digest covers, one :class:`CompositionChange` per die or
+rail setting that differs. :func:`import_changes` is the one lift of a sheet's
+form into a file, with both lists of what it would write, for every importer. Together they are the form a stale sheet's refusal
+is printed and read in, by every importer: two sources whose sheet digests
+differ give at least one row of either kind.
 """
 from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, FrozenSet, List, Mapping, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Callable, Dict, FrozenSet, List, Mapping, Optional, Tuple, Union
 
 from ..elaborate import elaborate
-from .document import Source, read_source
+from .document import Source, check_text, read_source
 from .elaborate import Resolver, build
 from .plan import Plan, planned_nets
 from .rail_requirement import RailRequirement
+from .sheet_digest import sheet_items
 
-__all__ = ["NetDifference", "SCOPES", "compare_nets"]
+if TYPE_CHECKING:
+    from .patch import Patch
+
+__all__ = ["CompositionChange", "NetChange", "NetDifference", "SCOPES", "SheetImport",
+           "compare_nets", "composition_changes", "import_changes", "net_changes"]
 
 Terminal = Tuple[str, str]
 Nets = Dict[str, Tuple[str, FrozenSet[Terminal]]]
@@ -70,6 +84,54 @@ class NetDifference:
 
 
 @dataclass(frozen=True)
+class NetChange:
+    """One net a sheet draws otherwise than its source file.
+
+    ``change`` is ``added`` (a net name only the sheet has), ``removed`` (one
+    only the file has) or ``changed`` (both have it, joining other pins);
+    ``pins`` are ``<instance>.<port>``, the sheet's for ``added`` and
+    ``changed`` and the file's for ``removed``."""
+    net: str
+    change: str
+    pins: Tuple[str, ...]
+
+    def as_row(self) -> Dict[str, object]:
+        """The row printed and read: ``{"net", "change", "pins"}``, the pins
+        sorted."""
+        return {"net": self.net, "change": self.change, "pins": sorted(self.pins)}
+
+
+@dataclass(frozen=True)
+class CompositionChange:
+    """One die or rail setting a sheet states otherwise than its source file.
+
+    ``id`` is a die's instance, a rail's name, or a port or entry as written
+    (``U1.CLK``, ``VDD``). ``field`` is ``die`` (the folder), ``method`` or
+    ``thickness`` of a die, ``class`` or ``volts`` of a rail, ``leaves`` (the
+    entry leaves the carrier) or ``open`` (the port is left open). ``change``
+    is ``changed``, with ``from`` (the file's) and ``to`` (the sheet's) as
+    written, or ``added`` or ``removed``: a die the sheet adds or removes, with
+    its folder as ``to`` or ``from``, or an entry that starts or stops
+    leaving the carrier or being open, with both null."""
+    id: str
+    change: str
+    field: str
+    before: Optional[str] = None
+    after: Optional[str] = None
+
+    def as_row(self) -> Dict[str, Optional[str]]:
+        """The row printed and read: ``{"id", "change", "field", "from", "to"}``."""
+        return {"id": self.id, "change": self.change, "field": self.field,
+                "from": self.before, "to": self.after}
+
+
+#: A die row of the sheet digest's form, field by field after its id.
+_DIE_FIELDS = ("die", "method", "thickness")
+#: A rail row's fields after its name that are settings; its ports are nets.
+_RAIL_FIELDS = ("class", "volts")
+
+
+@dataclass(frozen=True)
 class _Side:
     """One file as compared: its nets, each (instance, pad)'s port name, and
     what else the scope compares."""
@@ -82,10 +144,18 @@ class _Side:
     reach: Mapping[str, int] = field(default_factory=dict)  # net -> external pads on it
 
 
-def _planned(path: Union[str, Path], *, sheet_base: bool, unplaced: bool = False):
+#: A file to read, or a source already read (from text, at the file's path).
+Readable = Union[str, Path, Source]
+
+
+def _read(given: Readable) -> Source:
+    return given if isinstance(given, Source) else read_source(given)
+
+
+def _planned(path: Readable, *, sheet_base: bool, unplaced: bool = False):
     """The source, its plan and the nets that plan names. A refusal is
     :class:`~.plan.PlanRefused`, which is a :class:`SourceError`."""
-    source = read_source(path)
+    source = _read(path)
     topology, nets = planned_nets(source, unplaced=unplaced, sheet_base=sheet_base)
     return source, topology, nets
 
@@ -107,7 +177,7 @@ def _nets(doc: Mapping) -> Nets:
             for row in (doc.get("netlist") or {}).get("nets") or []}
 
 
-def _connections(path: Union[str, Path], *, sheet_base: bool = False) -> _Side:
+def _connections(path: Readable, *, sheet_base: bool = False) -> _Side:
     """The file at ``path`` as connections, from its plan with the unplaced
     opt-in: the nets the elaborator would draw, and what reaches them."""
     source, topology, planned = _planned(path, sheet_base=sheet_base, unplaced=True)
@@ -160,6 +230,131 @@ def compare_nets(path: Union[str, Path], reference: Union[str, Path],
         matched = None
     _compare_netlists(got.nets, ref.nets, word, joined, say, matched)
     return tuple(found)
+
+
+def net_changes(sheet: Readable, source: Readable) -> Tuple[NetChange, ...]:
+    """How the nets of ``sheet`` differ from those of ``source``, the file it
+    would be imported into, as :class:`NetChange` rows sorted by net and then
+    change; none when every net name joins the same pins in both.
+
+    Both are read as connections (the scope of that name in
+    :func:`compare_nets`), the sheet as a sheet base, so neither need be placed.
+    Nets are matched by name: a net renamed is one removed and one added. What
+    is not a net (a die, a rail's volts or requirement, external pads) gives no
+    row. Either may be a :class:`Source` already read, such as the text an
+    importer would write read at the file's path, so die folders resolve as
+    the file's. Either file failing to read raises its :class:`SourceError`."""
+    # The file is the sheet's base: a blank sheet's file may leave the ports
+    # a bus would take to the sheet. Only refusals differ; a whole file's
+    # nets are the same read either way.
+    got, ref = _connections(sheet, sheet_base=True), _connections(source, sheet_base=True)
+    mine, theirs = _port_nets(got), _port_nets(ref)
+    on_mine = {pin for pins in mine.values() for pin in pins}
+    on_theirs = {pin for pins in theirs.values() for pin in pins}
+
+    def lone_joined(pins: FrozenSet[str], other_side: set) -> bool:
+        # A one-pin net whose pin the other side joins to a net: the port was
+        # alone (or is now), which that net's own row already says.
+        return len(pins) == 1 and next(iter(pins)) in other_side
+
+    rows = []
+    for name in set(mine) | set(theirs):
+        now, was = mine.get(name), theirs.get(name)
+        if was is None:
+            if not lone_joined(now, on_theirs):
+                rows.append(NetChange(name, "added", tuple(sorted(now))))
+        elif now is None:
+            if not lone_joined(was, on_mine):
+                rows.append(NetChange(name, "removed", tuple(sorted(was))))
+        elif now != was:
+            rows.append(NetChange(name, "changed", tuple(sorted(now))))
+    return tuple(sorted(rows, key=lambda row: (row.net, row.change)))
+
+
+def _port_nets(side: _Side) -> Dict[str, FrozenSet[str]]:
+    """Each net of ``side`` as the ports it joins (``U1.VDD``), not the pads:
+    a port with several pads is one pin, so two dies serving the same ports
+    on other pads join the same pins."""
+    return {name: frozenset(f"{t[0]}.{side.ports.get(t, t[1])}" for t in terms)
+            for name, (_cls, terms) in side.nets.items()}
+
+
+def composition_changes(sheet: Readable, source: Readable) -> Tuple[CompositionChange, ...]:
+    """How the dies and rails of ``sheet`` differ from those of ``source``, in
+    what the sheet digest covers beside the nets, as
+    :class:`CompositionChange` rows sorted by id, field and change.
+
+    Both are read as written (:func:`.sheet_digest.sheet_items`, the digest's
+    own canonical form), so placement, context and constraints give no row and
+    750 and 750.0 are one thickness. A rail's ports and the ``alone`` ports are
+    nets (:func:`net_changes`). Either may be a :class:`Source` already read.
+    Either file failing to read raises its :class:`SourceError`."""
+    got, ref = sheet_items(_read(sheet)), sheet_items(_read(source))
+    rows: List[CompositionChange] = []
+
+    def rows_by_id(fields, kind: str) -> None:
+        mine = {row[0]: row for row in got[kind]}
+        theirs = {row[0]: row for row in ref[kind]}
+        for key in set(mine) | set(theirs):
+            now, was = mine.get(key), theirs.get(key)
+            if now is None or was is None:
+                if kind == "dies":   # a rail the sheet adds or drops is a net row
+                    rows.append(CompositionChange(key, "added" if was is None else "removed",
+                                                  "die", None if was is None else was[1],
+                                                  None if now is None else now[1]))
+                continue
+            for index, field_name in enumerate(fields, start=1):
+                if now[index] != was[index]:
+                    rows.append(CompositionChange(key, "changed", field_name,
+                                                  was[index], now[index]))
+
+    rows_by_id(_DIE_FIELDS, "dies")
+    rows_by_id(_RAIL_FIELDS, "rails")
+    for kind, field_name in (("leaves", "leaves"), ("open", "open")):
+        mine, theirs = Counter(got[kind]), Counter(ref[kind])
+        rows.extend(CompositionChange(entry, "added", field_name) for entry in mine - theirs)
+        rows.extend(CompositionChange(entry, "removed", field_name) for entry in theirs - mine)
+    return tuple(sorted(rows, key=lambda row: (row.id, row.field, row.change)))
+
+
+@dataclass(frozen=True)
+class SheetImport:
+    """A sheet's form lifted into a file, not written: the patch the edits
+    make, and what it changes as :class:`NetChange` and
+    :class:`CompositionChange` rows."""
+    patch: "Patch"
+    nets: Tuple[NetChange, ...]
+    composition: Tuple[CompositionChange, ...]
+
+
+def import_changes(data: bytes, *, path: Union[str, Path], resolver: Resolver,
+                   form: Union[str, Path], design: Optional[bytes] = None,
+                   previous: Optional[Union[str, Path]] = None,
+                   note: Optional[Callable[[str], None]] = None) -> SheetImport:
+    """The sheet whose connectivity form is ``form`` lifted into the file
+    ``data`` read from ``path``, with the rows it would write.
+
+    The edits are :func:`.edit.schematic_edits`' with these arguments, the
+    patch :func:`.patch.patch_system`'s, and the rows :func:`net_changes` and
+    :func:`composition_changes` of the patched text against ``data``, both
+    read at ``path`` so the file's die folders resolve. Every importer lifts
+    through here, so the rows a refusal lists are the same whichever tool
+    read the sheet. What the edits refuse is raised as they raise it
+    (:class:`.patch.EditRefused`); nothing is written."""
+    from .edit import schematic_edits
+    from .patch import decode, not_a_source, patch_system
+
+    edits = schematic_edits(data, path=path, resolver=resolver, form=form, design=design,
+                            previous=previous, note=note)
+    patch = patch_system(data, edits, name=Path(path).name)
+    sides = []
+    for text in (patch.text, data):
+        source, findings = check_text(decode(text)[0], path)
+        if findings or source is None:
+            raise not_a_source(findings)
+        sides.append(source)
+    sheet, file = sides
+    return SheetImport(patch, net_changes(sheet, file), composition_changes(sheet, file))
 
 
 def _compare_system(got_doc: Mapping, ref_doc: Mapping, say: Say) -> None:
