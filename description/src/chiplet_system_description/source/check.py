@@ -28,7 +28,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, TextIO, Tuple
+from typing import Dict, List, NamedTuple, Optional, Sequence, TextIO, Tuple
 
 from .document import SYSTEM_KEYS, Finding, check_text
 from .plan import Plan, Suggestion, plan, unaccounted_ports
@@ -43,38 +43,61 @@ REPORT_VERSION = 1
 SHOW_HELP = ("check the source file, then print its instances, nets and ports as one JSON "
              "document (chiplet_system.show)")
 
-__all__ = ["REPORT_FORMAT", "REPORT_VERSION", "checked", "finding_row", "main", "paste_block",
-           "report", "run", "unreadable"]
+__all__ = ["REPORT_FORMAT", "REPORT_VERSION", "Checked", "checked", "finding_row", "main",
+           "paste_block", "read_checked", "refuses", "report", "run"]
+
+
+class Checked(NamedTuple):
+    """What the tiers make of one read of a file: the bytes read (None when the
+    file cannot be read at all), the findings, the suggested lines, and the
+    plan when tier 1 ran and refused nothing."""
+
+    data: Optional[bytes]
+    findings: List[Finding]
+    suggestions: Tuple[Suggestion, ...]
+    plan: Optional[Plan]
+
+    @property
+    def refused(self) -> bool:
+        return refuses(self.findings)
+
+
+def refuses(findings: Sequence[Finding]) -> bool:
+    """Whether any finding refuses (a note does not)."""
+    return any(not f.note for f in findings)
 
 
 def run(path: Path, *, tier: int = 1) -> Tuple[List[Finding], Tuple[Suggestion, ...]]:
     """Every finding of ``path`` up to ``tier``, and the suggested lines."""
+    result = read_checked(path, tier=tier)
+    return result.findings, result.suggestions
+
+
+def read_checked(path: Path, *, tier: int = 1) -> Checked:
+    """The tiers up to ``tier`` over one read of ``path``."""
     try:
         data = path.read_bytes()
     except OSError as exc:
-        return [unreadable(exc)], ()
-    findings, suggestions, _ = checked(path, data, tier=tier)
-    return findings, suggestions
+        return Checked(None, [_unreadable(exc)], (), None)
+    return checked(path, data, tier=tier)
 
 
-def unreadable(exc: BaseException) -> Finding:
-    """The finding of a file whose bytes cannot be read, or not as UTF-8."""
-    return Finding(0, f"cannot be read: {exc}")
-
-
-def checked(path: Path, data: bytes, *, tier: int = 1
-            ) -> Tuple[List[Finding], Tuple[Suggestion, ...], Optional[Plan]]:
-    """:func:`run` on bytes already read from ``path``: the findings, the
-    suggested lines, and the plan when tier 1 ran."""
+def checked(path: Path, data: bytes, *, tier: int = 1) -> Checked:
+    """The tiers up to ``tier`` over ``data``, the bytes read from ``path``."""
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
-        return [unreadable(exc)], (), None
+        return Checked(data, [_unreadable(exc)], (), None)
     source, findings = check_text(text, path)
-    if source is None or tier < 1 or any(not f.note for f in findings):
-        return findings, (), None
+    if source is None or tier < 1 or refuses(findings):
+        return Checked(data, findings, (), None)
     topology: Plan = plan(source, unplaced=True)
-    return [*findings, *topology.findings], topology.suggestions, topology
+    found = [*findings, *topology.findings]
+    return Checked(data, found, topology.suggestions, None if refuses(found) else topology)
+
+
+def _unreadable(exc: BaseException) -> Finding:
+    return Finding(0, f"cannot be read: {exc}")
 
 
 def paste_block(path: Path, suggestions: Sequence[Suggestion]) -> List[str]:
@@ -138,15 +161,15 @@ def main(argv: Optional[Sequence[str]] = None, out: TextIO = sys.stdout) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "show":
-        from .show import read_and_show
+        from .show import show_document
 
-        document = read_and_show(args.file)
-        json.dump(document, out, indent=2)
+        result = read_checked(args.file)
+        json.dump(show_document(args.file, result), out, indent=2)
         out.write("\n")
-        return 1 if any(not f["note"] for f in document["findings"]) else 0
+        return 1 if result.refused else 0
 
     findings, suggestions = run(args.file, tier=args.tier)
-    refused = any(not f.note for f in findings)
+    refused = refuses(findings)
     if args.json:
         json.dump(report(args.file, findings, suggestions), out, indent=2)
         out.write("\n")

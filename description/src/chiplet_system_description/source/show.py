@@ -25,20 +25,24 @@ The document is ``{"format": "chiplet_system.show", "version": 1, "file",
   ``current_density_ma_per_um`` appear only when the file states them. A bus
   gives its ports expanded, and ``nets[i]`` is the list of ``ports[i]``'s lane
   nets in lane order: lane j joins pad j of the port's inventory pads at both
-  ends. ``alone`` and ``open`` give each item as written.
+  ends. A link written with a range is one entry per lane, as the reader
+  expands it, its ``net`` the lane's. ``alone`` and ``open`` give each item as
+  written.
 
 Nothing physical is in it: no position, turn, method, thickness, carrier size,
-pad or die folder. The same bytes give the same document.
+pad or die folder. The same bytes, over the same die folders, give the same
+document; ``source_sha256`` covers the source file only, not the die
+inventories its ports come from.
 """
 from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Tuple
 
-from .check import checked, finding_row, unreadable
-from .document import Finding, ref_text
-from .plan import Plan, PlannedNet, link_net, nets_of
+from .check import Checked, checked, finding_row
+from .document import RailItem, ref_text
+from .plan import Plan, PlannedNet, nets_of
 
 #: The document's format id and version; a reader compares these names.
 SHOW_FORMAT = "chiplet_system.show"
@@ -49,32 +53,27 @@ MODEL_KEYS = ("instances", "nets", "rails", "buses", "links", "alone", "open")
 #: A rail's optional values, in the order the document gives them.
 RAIL_VALUES = ("volts", "width_um", "amps", "current_density_ma_per_um")
 
-__all__ = ["SHOW_FORMAT", "SHOW_VERSION", "document", "read_and_show"]
+__all__ = ["SHOW_FORMAT", "SHOW_VERSION", "document", "show_document"]
 
-
-def read_and_show(path: Path) -> Dict[str, Any]:
-    """The document of the file at ``path``, read once."""
-    try:
-        data = path.read_bytes()
-    except OSError as exc:
-        return _document(path, None, [unreadable(exc)], None)
-    return document(path, data)
+#: An instance's port by (instance, pad), and each (instance, port)'s place in
+#: the document's instance-then-inventory order.
+PortOf = Mapping[Tuple[str, str], str]
+Order = Mapping[Tuple[str, str], int]
 
 
 def document(path: Path, data: bytes) -> Dict[str, Any]:
     """The document of ``data``, the bytes read from ``path``."""
-    findings, _, topology = checked(path, data)
-    return _document(path, data, findings, topology)
+    return show_document(path, checked(path, data))
 
 
-def _document(path: Path, data: Optional[bytes], findings: Sequence[Finding],
-              topology: Optional[Plan]) -> Dict[str, Any]:
-    refused = topology is None or any(not f.note for f in findings)
-    model = dict.fromkeys(MODEL_KEYS) if refused else _model(topology)
+def show_document(path: Path, result: Checked) -> Dict[str, Any]:
+    """The document of what the tiers made of one read of ``path``."""
+    model = (dict.fromkeys(MODEL_KEYS) if result.refused or result.plan is None
+             else _model(result.plan))
     return {
         "format": SHOW_FORMAT, "version": SHOW_VERSION, "file": str(path),
-        "source_sha256": None if data is None else hashlib.sha256(data).hexdigest(),
-        "findings": [finding_row(f) for f in findings],
+        "source_sha256": None if result.data is None else hashlib.sha256(result.data).hexdigest(),
+        "findings": [finding_row(f) for f in result.findings],
         **model,
     }
 
@@ -90,12 +89,16 @@ def _model(topology: Plan) -> Dict[str, Any]:
     port_of = {(die, pad): port.name for die, folder in folders.items()
                for port in folder.ports for pad in port.pads}
     nets = nets_of(topology)
+    lanes: Dict[int, Dict[str, List[str]]] = {}
+    for link in topology.links:
+        if link.item is not None and link.item[0] == "bus":
+            lanes.setdefault(link.item[1], {})[link.a.port] = list(link.lane_nets())
     return {
         "instances": instances,
         "nets": [_net(net, port_of, order) for net in nets],
         "rails": [_rail(rail) for rail in source.rails],
         "buses": [{"ends": list(bus.ends), "ports": list(bus.ports),
-                   "nets": _bus_lanes(topology, index, bus.ports)}
+                   "nets": [lanes[index][port] for port in bus.ports]}
                   for index, bus in enumerate(source.buses)],
         "links": [{"a": ref_text(link.a), "b": ref_text(link.b), "net": link.net}
                   for link in source.links],
@@ -104,7 +107,7 @@ def _model(topology: Plan) -> Dict[str, Any]:
     }
 
 
-def _net(net: PlannedNet, port_of, order) -> Dict[str, Any]:
+def _net(net: PlannedNet, port_of: PortOf, order: Order) -> Dict[str, Any]:
     ports = sorted({(die, port_of[(die, pad)]) for die, pad in net.endpoints}, key=order.get)
     return {"name": net.name, "class": net.net_class,
             "item": None if net.item is None else {"kind": net.item[0], "index": net.item[1]},
@@ -112,7 +115,7 @@ def _net(net: PlannedNet, port_of, order) -> Dict[str, Any]:
             "leaves": net.origin if net.leaves else None}
 
 
-def _rail(rail) -> Dict[str, Any]:
+def _rail(rail: RailItem) -> Dict[str, Any]:
     out: Dict[str, Any] = {"name": rail.name, "class": rail.net_class,
                            "ports": [ref_text(ref) for ref in rail.ports]}
     for key in RAIL_VALUES:
@@ -121,10 +124,3 @@ def _rail(rail) -> Dict[str, Any]:
             out[key] = value
     return out
 
-
-def _bus_lanes(topology: Plan, index: int, ports: Sequence[str]) -> List[List[str]]:
-    """Each bus port's lane nets, in the bus's port order."""
-    lanes = {link.a.port: [link_net(link.net, len(link.a_pads), lane)
-                           for lane in range(len(link.a_pads))]
-             for link in topology.links if link.item == ("bus", index)}
-    return [lanes[port] for port in ports]

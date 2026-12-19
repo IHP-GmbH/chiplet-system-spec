@@ -47,7 +47,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import (AbstractSet, Any, Dict, FrozenSet, Iterator, List, Literal, Mapping,
+from typing import (AbstractSet, Dict, FrozenSet, Iterator, List, Literal, Mapping,
                     Optional, Sequence, Tuple, Union)
 
 from ..model import PortRef
@@ -73,16 +73,14 @@ NO_DIES = "no_dies"
 _DRIVES = {"OUTPUT": True, "INPUT": False}
 
 
-#: The source item a planned record comes from: its kind (``bus``, ``link``,
-#: ``rail`` or ``alone``) and its index in that list of the source.
-Item = Tuple[str, int]
-
-
-def _item() -> Any:
-    """A record's ``item``: given by keyword, None by default, and no part of
-    the record's equality or hash, so two plans of one source compare as
-    they did before records carried it."""
-    return field(default=None, compare=False, kw_only=True)
+#: The kinds of source item a planned record can come from.
+ItemKind = Literal["bus", "link", "rail", "alone"]
+#: The source item a planned record comes from: its kind and its index in
+#: that list of the source (``buses``, ``links``, ``rails`` or ``alone``).
+#: A record's ``item`` is given by keyword, None by default, and takes no part
+#: in the record's equality or hash, so two plans of one source compare as
+#: they did before records carried it.
+Item = Tuple[ItemKind, int]
 
 
 @dataclass(frozen=True)
@@ -95,7 +93,12 @@ class PlannedLink:
     b_pads: Tuple[str, ...]
     net: str  # the link's net name; lane-indexed when it has two or more lanes
     line: int
-    item: Optional[Item] = _item()
+    item: Optional[Item] = field(default=None, compare=False, kw_only=True)
+
+    def lane_nets(self) -> Tuple[str, ...]:
+        """The net of each lane, in lane order: lane j joins pad j at both ends."""
+        lanes = len(self.a_pads)
+        return tuple(link_net(self.net, lanes, lane) for lane in range(lanes))
 
 
 #: Where a tie sits. A rail or a port that does not leave the carrier has none.
@@ -127,7 +130,7 @@ class PlannedTie(_Leaves):
     #: the carrier has none.
     origin: Optional[Origin]
     #: None for a port only an external edge or ``unplaced.pins`` names.
-    item: Optional[Item] = _item()
+    item: Optional[Item] = field(default=None, compare=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -138,7 +141,7 @@ class PlannedSupply(_Leaves):
     line: int
     #: ``edge`` or ``unplaced`` when the rail leaves the carrier, else none.
     origin: Optional[Origin] = None
-    item: Optional[Item] = _item()
+    item: Optional[Item] = field(default=None, compare=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -250,7 +253,7 @@ class PlannedNet(_Leaves):
     endpoints: FrozenSet[Tuple[str, str]]
     origin: Optional[Origin]
     #: The record's :data:`Item`, which the net carries over.
-    item: Optional[Item] = _item()
+    item: Optional[Item] = field(default=None, compare=False, kw_only=True)
 
 
 class PlanRefused(SourceError):
@@ -281,11 +284,9 @@ def nets_of(topology: Plan) -> Tuple[PlannedNet, ...]:
     then each supply, in the plan's order."""
     nets: List[PlannedNet] = []
     for link in topology.links:
-        lanes = len(link.a_pads)
-        for i, (a, b) in enumerate(zip(link.a_pads, link.b_pads)):
+        for name, a, b in zip(link.lane_nets(), link.a_pads, link.b_pads):
             nets.append(PlannedNet(
-                link_net(link.net, lanes, i), "signal",
-                frozenset({(link.a.instance, a), (link.b.instance, b)}), None,
+                name, "signal", frozenset({(link.a.instance, a), (link.b.instance, b)}), None,
                 item=link.item))
     for tie in topology.ties:
         nets.append(PlannedNet(
