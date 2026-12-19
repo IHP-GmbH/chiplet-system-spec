@@ -379,10 +379,12 @@ def test_a_method_blanked_keeps_the_files(tmp_path):
     assert d.edits() == ()
 
 
-def test_both_fields_blanked_keep_the_files(tmp_path):
+@pytest.mark.parametrize("die", ["U1", "U2"])
+def test_both_fields_blanked_keep_the_files(tmp_path, die):
+    """A whole thickness and a fraction alike keep their bytes."""
     d = two_die(tmp_path)
     d.write()
-    d.fields("U2", method=None, thickness=None)
+    d.fields(die, method=None, thickness=None)
     assert d.edits() == ()
 
 

@@ -59,8 +59,11 @@ What the sheet says:
   folder keeps what the file leaves open. A port the file states in no block
   (:func:`_stated_ports`), every pin of which the sheet leaves bare, is still
   unwired: no edit. An empty ``Thickness_um`` on such a die, where the file
-  leaves the thickness open, stays open. A stated port left bare, a stated
-  thickness blanked, and a die new on the sheet are refused as above.
+  leaves the thickness open, stays open. An empty field states nothing, so
+  an empty ``Method`` or ``Thickness_um`` on such a die keeps the file's
+  value. A stated port left bare is refused as above, and so is an empty
+  field on a die new on the sheet, or on one the sheet draws from another
+  folder: a moved die is a new die.
 - Passed a previous form, the one that produced the current source, a symbol
   whose ``instance_id`` (its ``key`` on a KiCad form) that form has under
   another reference is ``reference_changed`` (set the reference back). A tool
@@ -260,12 +263,16 @@ def _stated_ports(source: Source) -> FrozenSet[Port]:
 
 @dataclass(frozen=True)
 class _Held:
-    """What the project file leaves open on a die it already draws under an
-    id, whatever folder the sheet now draws it from: whether its thickness is
-    open, and the ports it states."""
+    """What the project file says of a die it already draws under an id:
+    whether its thickness is open and the ports it states, whatever folder
+    the sheet now draws it from, and the folder, method and thickness it
+    writes, which hold only for a die drawn from that same folder."""
 
     thickness_open: bool
     stated: FrozenSet[str]
+    die: str
+    method: str
+    thickness: Optional[float]
 
 
 def _held(source: Optional[Source]) -> Dict[str, _Held]:
@@ -273,7 +280,8 @@ def _held(source: Optional[Source]) -> Dict[str, _Held]:
         return {}
     stated = _stated_ports(source)
     return {d.id: _Held(d.thickness is None,
-                        frozenset(port for inst, port in stated if inst == d.id))
+                        frozenset(port for inst, port in stated if inst == d.id),
+                        d.die, d.method, d.thickness)
             for d in source.dies}
 
 
@@ -509,12 +517,22 @@ class _Reader:
         self.dies[ref] = folder
         self.die_path[ref] = die
         method, thickness = _field(fields, "Method"), _field(fields, "Thickness_um")
+        held = self.held.get(ref)
+        # An empty field states nothing: on a die the file draws from the
+        # same folder, the file's value holds. A die from another folder is
+        # a new die, and its fields are read as such.
+        kept = held if held is not None and held.die == die else None
+        if method is None and kept is not None:
+            method = kept.method
         if method is None:
             self.method_missing(ref, folder)
-        held = self.held.get(ref)
         if thickness is None and held is not None and held.thickness_open:
             if method is not None:
                 self.fields[ref] = (method, None)
+            return
+        if thickness is None and kept is not None:
+            if method is not None:
+                self.fields[ref] = (method, Decimal(str(kept.thickness)))
             return
         if thickness is None:
             self.refuse("thickness_missing",
