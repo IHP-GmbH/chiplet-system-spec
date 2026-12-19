@@ -88,3 +88,29 @@ def test_a_base_whose_dies_the_stated_carrier_cannot_hold_is_not_a_source(tmp_pa
     table = Table(tmp_path / "table", small)
     assert {code for code, _ in sheet.refusal()} == {"not_a_source"}
     assert {code for code, _, _ in table.found()} == {"not_a_source"}
+
+
+ON_SYNTHETIC = UNSIZED.replace("technology: intm4tm2, top_cell", "technology: synthetic_carrier, "
+                                                                 "top_cell")
+
+
+@pytest.mark.parametrize("front", ["sheet", "table"])
+def test_a_carrier_the_resolver_does_not_read_is_refused_as_before(tmp_path, front):
+    """The lift lays an unplaced file out, and only that layout's refusals
+    are the file's; the carrier refusal stays the elaboration's own."""
+    assert ON_SYNTHETIC != UNSIZED
+    edits = (Sheet if front == "sheet" else Table)(tmp_path, ON_SYNTHETIC).edits
+    with pytest.raises(SourceError) as info:
+        edits()
+    assert [f.code for f in info.value.findings] == ["carrier_unsupported_technology"]
+
+
+def test_a_board_revision_still_needs_a_placed_file(tmp_path):
+    from chiplet_system_description.source.edit import board_edits
+    from chiplet_system_description.source.patch import EditRefused
+
+    sheet = Sheet(tmp_path, UNSIZED)
+    with pytest.raises(EditRefused) as info:
+        board_edits(sheet.path.read_bytes(), path=sheet.path, resolver=Resolver(),
+                    reconciliation={})
+    assert {f.code for f in info.value.findings} == {"not_a_source"}
