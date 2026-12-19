@@ -46,13 +46,24 @@ UNPLACED = (SOURCE.replace('format_version: "1.1"', 'format_version: "1.3"')
             .replace(", size: [2000, 3200]", "")
             .replace("at: [1000, 2200], rotation: 0, ", ""))
 #: :data:`SOURCE` with two links in place of the bus's r lanes, one naming its
-#: net, U1.CLK left open, and U2.STATUS leaving by the south edge.
+#: net, U1.CLK leaving by the south edge, and U2.TEST (:func:`_items`) left open.
 ITEMS = (SOURCE.replace('ports: ["d2d_f[0..2]", "d2d_r[0..1]"]', 'ports: ["d2d_f[0..2]"]')
          .replace("  rails:\n", "  links:\n    - {a: U2.d2d_r0, b: U1.d2d_r0}\n"
                                 "    - {a: U2.d2d_r1, b: U1.d2d_r1, net: R1}\n  rails:\n")
-         .replace("    - U2.STATUS\n    - U1.CLK\n", "    - U2.STATUS\n  open:\n    - U1.CLK\n")
+         .replace("    - U2.STATUS\n    - U1.CLK\n", "    - U2.STATUS\n  open:\n    - U2.TEST\n")
          .replace("\nflow:\n", "\n  external:\n    profile: intm4tm2_wire_bond_v0\n"
-                               "    edges:\n      south: [U2.STATUS, VDD, VSS]\nflow:\n"))
+                               "    edges:\n      south: [U1.CLK, VDD, VSS]\nflow:\n"))
+
+
+def _items(root):
+    """:data:`ITEMS` over dies whose echo also has a TEST port, which it leaves open."""
+    path = write_source(root, ITEMS)
+    write_die(root / "dies" / "ECHO", "ECHO", (*ECHO, ("TEST", "INPUT", "SIGNAL", "TEST", 1)))
+    return path
+
+
+def _written(root, text):
+    return _items(root) if text is ITEMS else write_source(root, text)
 
 
 def _show(path, *more):
@@ -157,7 +168,7 @@ def test_instances_are_the_dies_in_file_order_with_their_inventory_ports(tmp_pat
 
 @pytest.mark.parametrize("text", [SOURCE, ITEMS], ids=["source", "items"])
 def test_nothing_physical_is_in_the_document(tmp_path, text):
-    doc = _document(write_source(tmp_path, text))[1]
+    doc = _document(_written(tmp_path, text))[1]
     assert _keys(doc) & PHYSICAL == set()
     assert "dies/" not in json.dumps(doc["nets"]) + json.dumps(doc["instances"][0]["ports"])
 
@@ -167,7 +178,7 @@ def test_nothing_physical_is_in_the_document(tmp_path, text):
 @pytest.mark.parametrize("text", [SOURCE, ITEMS], ids=["source", "items"])
 def test_nets_are_planned_nets_with_their_ports_once_in_instance_then_inventory_order(
         tmp_path, text):
-    path = write_source(tmp_path, text)
+    path = _written(tmp_path, text)
     doc = _document(path)[1]
     topology, nets = planned_nets(read_source(path), unplaced=True)
     assert [(n["name"], n["class"], n["leaves"]) for n in doc["nets"]] == [
@@ -190,12 +201,12 @@ def test_a_port_with_two_pads_on_a_net_is_one_reference(tmp_path):
 # 6. Items.
 
 def test_items_follow_the_file_with_their_references_as_written(tmp_path):
-    doc = _document(write_source(tmp_path, ITEMS))[1]
+    doc = _document(_items(tmp_path))[1]
     assert doc["rails"] == [{"name": "VDD", "class": "power", "ports": ["U1.VDD", "U2.VDD"]},
                             {"name": "VSS", "class": "ground", "ports": ["U1.VSS", "U2.VSS"]}]
     assert doc["links"] == [{"a": "U2.d2d_r0", "b": "U1.d2d_r0", "net": None},
                             {"a": "U2.d2d_r1", "b": "U1.d2d_r1", "net": "R1"}]
-    assert (doc["alone"], doc["open"]) == (["U2.STATUS"], ["U1.CLK"])
+    assert (doc["alone"], doc["open"]) == (["U2.STATUS"], ["U2.TEST"])
     (bus,) = doc["buses"]
     assert bus == {"ends": ["U1", "U2"], "ports": ["d2d_f0", "d2d_f1", "d2d_f2"],
                    "nets": [["d2d_f0_n"], ["d2d_f1_n"], ["d2d_f2_n"]]}
@@ -218,6 +229,13 @@ def test_a_bus_port_with_two_pads_lists_its_two_lane_nets_in_its_place(tmp_path)
     lanes = [n for n in doc["nets"] if n["name"] in ("W_n0", "W_n1")]
     assert [(n["ports"], n["item"]) for n in lanes] == [
         (["U1.W", "U2.W"], {"kind": "bus", "index": 0})] * 2
+    # Lane j joins pad j of the port's inventory pads at both ends.
+    topology, nets = planned_nets(read_source(path), unplaced=True)
+    pads = {die: next(p.pads for p in folder.ports if p.name == "W")
+            for die, folder in topology.folders.items()}
+    by_name = {n.name: n for n in nets}
+    for lane, name in enumerate(bus["nets"][3]):
+        assert by_name[name].endpoints == {("U1", pads["U1"][lane]), ("U2", pads["U2"][lane])}
 
 
 def test_a_rails_optional_values_appear_only_when_the_file_states_them(tmp_path):
@@ -230,7 +248,7 @@ def test_a_rails_optional_values_appear_only_when_the_file_states_them(tmp_path)
 @pytest.mark.parametrize("text", [SOURCE, ITEMS], ids=["source", "items"])
 def test_each_net_s_item_is_an_entry_of_its_list_or_none_for_a_net_that_only_leaves(
         tmp_path, text):
-    doc = _document(write_source(tmp_path, text))[1]
+    doc = _document(_written(tmp_path, text))[1]
     lists = {"rail": "rails", "bus": "buses", "link": "links", "alone": "alone"}
     for net in doc["nets"]:
         item = net["item"]
@@ -245,9 +263,9 @@ def test_each_net_s_item_is_an_entry_of_its_list_or_none_for_a_net_that_only_lea
 
 
 def test_a_net_named_only_by_an_edge_has_no_item_and_says_it_leaves(tmp_path):
-    doc = _document(write_source(tmp_path, ITEMS))[1]
-    (status,) = [n for n in doc["nets"] if n["ports"] == ["U2.STATUS"]]
-    assert (status["item"], status["leaves"]) == (None, "edge")
+    doc = _document(_items(tmp_path))[1]
+    (clk,) = [n for n in doc["nets"] if n["ports"] == ["U1.CLK"]]
+    assert (clk["item"], clk["leaves"]) == (None, "edge")
     (link,) = [n for n in doc["nets"] if n["ports"] == ["U1.d2d_r0", "U2.d2d_r0"]]
     assert link["item"] == {"kind": "link", "index": 0} and link["leaves"] is None
 
@@ -261,7 +279,7 @@ def test_the_alone_items_nets_point_at_alone(tmp_path):
 # 7. Same bytes, same document.
 
 def test_the_same_bytes_give_the_same_document_and_another_path_changes_only_file(tmp_path):
-    path = write_source(tmp_path / "a", ITEMS)
+    path = _items(tmp_path / "a")
     first, again = _show(path), _show(path)
     assert first == again
     shutil.copytree(tmp_path / "a", tmp_path / "b")
