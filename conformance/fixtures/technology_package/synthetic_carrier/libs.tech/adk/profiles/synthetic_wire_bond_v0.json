@@ -1,0 +1,20 @@
+{
+  "schema": "chiplet-flow-terminal-profile",
+  "version": "0.3",
+  "id": "synthetic_wire_bond_v0",
+  "pdk_rules": "libs.tech/adk/pad_rules.json",
+  "pdk_layers": "libs.tech/klayout/tech/synthetic_carrier.lyp",
+  "io_class": {"value": "wire_bond", "source": "format enum"},
+  "layer":    {"value": "R2", "source": "external.wire_bond.pad_layer of this package"},
+  "gds_layers": {"metal": "R2.drawing", "pad_mark": "R2.pin",
+                 "opening": "Opening.drawing", "boundary": "Outline.drawing"},
+  "shape":    {"value": "square", "source": "the only shape the checks know"},
+  "pad_size_um":       {"assumed": 80,  "why": "synthetic value, no process"},
+  "pitch_um":          {"assumed": 150, "why": "synthetic value, no process"},
+  "edge_clearance_um": {"assumed": 100, "why": "synthetic value, no process"},
+  "die_keepout_um":    {"rule": "ASM.g", "key": "ASM_g"},
+  "pdk": {"opening_enclosure": "pad_opening_enclosure", "opening_min": "pad_opening_min",
+          "opening_max": "pad_opening_max", "opening_space": "pad_opening_space",
+          "opening_to_edge": "pad_opening_to_edge"},
+  "unknown": ["everything: the synthetic carrier describes no process"]
+}

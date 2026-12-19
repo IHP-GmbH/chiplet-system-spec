@@ -1,6 +1,6 @@
 {
   "schema": "technology-package",
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "id": "synthetic_carrier",
   "roles": [
     "carrier"
@@ -33,13 +33,22 @@
     "side": "top",
     "methods": [
       "vendorx_microbump"
-    ]
+    ],
+    "default_method": "vendorx_microbump"
+  },
+  "adapters": {
+    "interposer": "synthetic_carrier",
+    "interconnect": "vendorx_microbump"
   },
   "external": {
     "wire_bond": {
       "pad_layer": "R2",
-      "opening_layer": "Opening"
-    }
+      "opening_layer": "Opening",
+      "profiles": {
+        "synthetic_wire_bond_v0": "libs.tech/adk/profiles/synthetic_wire_bond_v0.json"
+      }
+    },
+    "default_profile": "synthetic_wire_bond_v0"
   },
   "occupied_pairs": {
     "state": "measured",
