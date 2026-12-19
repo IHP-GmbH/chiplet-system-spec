@@ -379,9 +379,9 @@ def test_a_method_blanked_keeps_the_files(tmp_path):
     assert d.edits() == ()
 
 
-@pytest.mark.parametrize("die", ["U1", "U2"])
+@pytest.mark.parametrize("die", ["U1", "U2"], ids=["whole_thickness", "fractional_thickness"])
 def test_both_fields_blanked_keep_the_files(tmp_path, die):
-    """A whole thickness and a fraction alike keep their bytes."""
+    """U1's thickness is whole and U2's a fraction: each keeps its bytes."""
     d = two_die(tmp_path)
     d.write()
     d.fields(die, method=None, thickness=None)
@@ -397,7 +397,8 @@ def test_a_die_moved_to_another_folder_takes_no_blank_from_the_file(tmp_path):
     assert d.codes() == ["method_missing", "thickness_missing"]
 
 
-def test_a_die_new_on_the_sheet_with_blank_fields_is_refused(tmp_path):
+def test_a_die_the_file_does_not_draw_with_blank_fields_is_refused(tmp_path):
+    """No file yet: every die on the sheet is new."""
     d = two_die(tmp_path)
     d.fields("U2", method=None, thickness=None)
     assert d.codes() == ["method_missing", "thickness_missing"]
@@ -411,6 +412,25 @@ def test_an_open_thickness_on_a_die_from_another_folder_stays_open(tmp_path):
     before = d.path.read_text(encoding="utf-8")
     d.fields("U2", die="dies/ECHO_B", thickness=None)
     assert d.write() == before.replace("{id: U2, die: dies/ECHO,", "{id: U2, die: dies/ECHO_B,")
+
+
+def test_an_open_thickness_and_a_blank_method_keep_the_files(tmp_path):
+    d = two_die(tmp_path)
+    d.write()
+    _file_without(d, ", thickness: 725.5")
+    d.fields("U2", method=None, thickness=None)
+    assert d.edits() == ()
+
+
+def test_a_moved_die_keeps_its_open_thickness_and_takes_no_method(tmp_path):
+    """What the file leaves open holds in any folder; what it writes does
+    not."""
+    write_die(tmp_path / "dies" / "ECHO_B", "ECHO", ECHO)
+    d = two_die(tmp_path)
+    d.write()
+    _file_without(d, ", thickness: 725.5")
+    d.fields("U2", die="dies/ECHO_B", method=None, thickness=None)
+    assert d.codes() == ["method_missing"]
 
 
 def test_read_classic_sheet_returns_the_system(tmp_path):
