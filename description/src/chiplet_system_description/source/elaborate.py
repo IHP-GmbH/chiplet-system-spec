@@ -19,12 +19,16 @@ keeps its own refusals. The source's notes (tier 1, never refusing) come back on
 :class:`Extras` with what else the flow takes from the file and the model has
 no field for.
 
-The carrier must be IntM4TM2 (``carrier_unsupported_technology``, its message
-led by ``CARRIER_UNSUPPORTED_TECHNOLOGY``, the id packaging-flow and the plugin
-refuse the same carrier with). The System's routing layer is TopMetal2 and the
-flow downstream reads IntM4TM2's files, so another carrier would elaborate to a
-System that looks valid. The refusal is temporary: it goes when a carrier is
-read from its technology package.
+The carrier is the host's to read. A resolver with ``carrier(id)`` answers for
+every carrier id, IntM4TM2 included, with a :class:`CarrierRecord` (the
+technology record and the attach plane, read from the carrier's technology
+package) or ``None``, and ``None`` refuses the carrier
+(``carrier_unsupported_technology``, its message led by
+``CARRIER_UNSUPPORTED_TECHNOLOGY``, the id packaging-flow and the plugin refuse
+the same carrier with). A resolver without ``carrier`` keeps the one carrier
+this package models itself, IntM4TM2, on ``plane()``, and refuses any other
+the same way: its host reads IntM4TM2's files downstream, so another carrier
+would elaborate to a System that looks valid.
 
 A source that leaves its placement open (format 1.3) never elaborates through
 :func:`elaborate_source`. :func:`elaborate_provisional` elaborates it for one
@@ -53,7 +57,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple, Union
+from typing import Any, Dict, List, NamedTuple, Optional, Protocol, Sequence, Tuple, Union
 
 from ..builder import SystemBuilder
 from ..elaborate import elaborate
@@ -82,8 +86,16 @@ from .unplaced import PLACE
 #: The ``_metadata`` of a provisional elaboration: the format's intermediate
 #: marker, naming the verb that places it.
 PROVISIONAL_METADATA = {"finalize_required": True, "finalizer": PLACE}
-#: The code of a carrier other than IntM4TM2 (the module docstring).
+#: The code of a carrier the resolver does not read (the module docstring).
 CARRIER_UNSUPPORTED = "carrier_unsupported_technology"
+
+
+class CarrierRecord(NamedTuple):
+    """What a resolver's ``carrier(id)`` answers for a carrier it reads."""
+
+    technology: Technology
+    #: The attach surface the dies mount on, in um.
+    plane: Decimal
 
 
 class Resolver(Protocol):
@@ -98,7 +110,12 @@ class Resolver(Protocol):
         (absolute, already held to the path rule) or the host's own when None."""
 
     def plane(self) -> Decimal:
-        """The attach surface the dies mount on, in um."""
+        """The attach surface the dies mount on, in um: IntM4TM2's, asked only
+        of a resolver without ``carrier``.
+
+        A resolver may also have ``carrier(id) -> Optional[CarrierRecord]``,
+        left out of this protocol so a resolver without it still satisfies
+        it; with it, every carrier is read through it (the module docstring)."""
 
     def io_pads(self, profile: Union[str, Path], body: Tuple[float, float],
                 edges: Sequence[Tuple[str, Sequence[str]]]) -> Tuple[InterposerIoPad, ...]:
@@ -140,20 +157,34 @@ def _num(value) -> float:
     return float(value)
 
 
+def _carrier(source: Source, resolver: Resolver) -> CarrierRecord:
+    """The record of the source's carrier, read as the module docstring says."""
+    technology = source.carrier.technology
+    read = getattr(resolver, "carrier", None)
+    if read is not None:
+        record = read(technology)
+    elif technology == INTM4TM2.id:
+        record = CarrierRecord(resolver.technology(technology), resolver.plane())
+    else:
+        record = None
+    if record is None:
+        raise SourceError(source.path, [Finding(
+            source.carrier.line, f"CARRIER_UNSUPPORTED_TECHNOLOGY: carrier: technology is "
+                                 f"{technology!r}; IntM4TM2 ({INTM4TM2.id!r}) is the only "
+                                 f"carrier modelled until carriers are read from their "
+                                 f"technology package", tier=1, code=CARRIER_UNSUPPORTED)])
+    return record
+
+
 def build(source: Source, topology: Plan, resolver: Resolver) -> System:
     """The System of a source whose plan has no refusal (or, for a blank sheet's
     base, none but unaccounted ports, which are then on no net)."""
     data = source.data
     assembly = data.get("assembly") or {}
     carrier = source.carrier
-    if carrier.technology != INTM4TM2.id:
-        raise SourceError(source.path, [Finding(
-            carrier.line, f"CARRIER_UNSUPPORTED_TECHNOLOGY: carrier: technology is "
-                          f"{carrier.technology!r}; IntM4TM2 ({INTM4TM2.id!r}) is the only "
-                          f"carrier modelled until carriers are read from their technology "
-                          f"package", tier=1, code=CARRIER_UNSUPPORTED)])
+    record = _carrier(source, resolver)
     width, height = (_num(v) for v in carrier.size)
-    plane = resolver.plane()
+    plane = record.plane
     io_pads: Tuple[InterposerIoPad, ...] = ()
     if source.external is not None:
         io_pads = tuple(resolver.io_pads(_profile(source), (width, height), topology.edges))
@@ -165,13 +196,13 @@ def build(source: Source, topology: Plan, resolver: Resolver) -> System:
     builder = SystemBuilder(str(assembly.get("name", "")), interposer,
                             description=str(assembly.get("description", "") or ""))
 
+    builder.add_technology(record.technology)
     tech_ids: List[str] = [carrier.technology]
     for die in source.dies:
         technology = topology.folders[die.id].technology
         if technology not in tech_ids:
             tech_ids.append(technology)
-    for tech_id in tech_ids:
-        builder.add_technology(resolver.technology(tech_id))
+            builder.add_technology(resolver.technology(technology))
 
     registry = source.folder / source.registry if source.registry else None
     stacks: Dict[str, Decimal] = {}
@@ -369,6 +400,32 @@ def _drop_unplaced_ties(source: Source, topology: Plan, placed: Source) -> Plan:
     return replace(topology, source=placed, ties=ties)
 
 
+def _placed(source: Source, topology: Plan) -> Tuple[Source, Tuple[str, ...]]:
+    """``source`` with its dies and carrier where the provisional row puts them
+    (the module docstring), and the dies it moved. No dies at all is refused."""
+    if not source.dies:
+        raise SourceError(source.path, [replace(f, note=False) for f in topology.notes
+                                        if f.code == NO_DIES])
+    dies, boxes, kept, moved = _lay_out(source, topology)
+    carrier, external = _size_carrier(source, boxes, kept)
+    return replace(source, dies=tuple(dies), carrier=carrier, external=external,
+                   unplaced=None), moved
+
+
+def laid_out(source: Source, topology: Plan) -> Tuple[Source, Plan]:
+    """A source that may leave its placement open, and its plan, for a reader
+    of its nets: a placed source as it stands, an unplaced one with its dies
+    and carrier where :func:`elaborate_provisional` puts them. ``topology`` is
+    the source's plan read with ``unplaced=True``. A layout the source cannot
+    hold is its :class:`SourceError`; the result is built with :func:`build`.
+
+    Unlike that elaboration, every net stays, the ports in ``unplaced.pins``
+    included: a reader of nets, such as a sheet lifted onto the file, holds
+    them as the file binds them, and positions are not its to read."""
+    placed, _ = _placed(source, topology)
+    return placed, replace(topology, source=placed)
+
+
 def elaborate_provisional(path: Union[str, Path], resolver: Resolver
                           ) -> Tuple[Dict[str, Any], Extras]:
     """The ``.chiplet`` mapping of the source at ``path`` elaborated
@@ -388,10 +445,7 @@ def elaborate_provisional(path: Union[str, Path], resolver: Resolver
         refusals += [replace(f, note=False) for f in topology.notes if f.code == NO_DIES]
     if refusals:
         raise SourceError(source.path, refusals)
-    dies, boxes, kept, moved = _lay_out(source, topology)
-    carrier, external = _size_carrier(source, boxes, kept)
-    placed = replace(source, dies=tuple(dies), carrier=carrier, external=external,
-                     unplaced=None)
+    placed, moved = _placed(source, topology)
     provisional = _drop_unplaced_ties(source, topology, placed)
     document = elaborate(_built(placed, provisional, resolver))
     document = {"format_version": document.pop("format_version"),

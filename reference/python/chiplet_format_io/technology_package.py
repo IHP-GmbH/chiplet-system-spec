@@ -84,6 +84,7 @@ __all__ = [
     "PackageReport",
     "manifest_path",
     "load_manifest",
+    "package_value",
     "load_method_pitches",
     "FAB_PARAMS_RENAMED",
     "method_fab_params",
@@ -148,6 +149,7 @@ MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_SCHEMA_ABSENT": ("refusal", "this installation cannot validate (schema or jsonschema missing)"),
     "PACKAGE_ROLE_NOT_MODELLED": ("refusal", "the manifest names a role this version does not model"),
     "PACKAGE_METHODS_UNREADABLE": ("refusal", "the interconnect method registry given cannot be read"),
+    "PACKAGE_VALUE_MISSING": ("refusal", "the manifest states no text at a key a reader asked for"),
     "PACKAGE_METHODS_FAB_PARAMS_DISAGREE": ("refusal", "a method gives two values under the two names of one pad parameter"),
     "PACKAGE_METHODS_FAB_PARAMS_MISSING": ("refusal", "a method lacks the 1.x name of a pad parameter"),
     "PACKAGE_VALIDATOR_FAILED": ("refusal", "the validator itself failed; a defect to report, not a verdict"),
@@ -403,6 +405,28 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
             f"package {SUPPORTED_TECHNOLOGY_PACKAGE_VERSION}; only "
             f"{', '.join(sorted(MODELLED_ROLES))} is")
     return manifest
+
+
+def package_value(manifest: Dict[str, Any], key: str, *, root) -> str:
+    """The text ``manifest`` states at the dotted ``key``, such as
+    ``external.wire_bond.pad_layer``; ``manifest`` is the one read from the
+    package at ``root`` (:func:`load_manifest`).
+
+    Refused with ``PACKAGE_VALUE_MISSING``, naming the key, the package and its
+    manifest, when a part of the path is absent or not an object, or the value
+    is not a non-empty string. The caller says what needed the value and what
+    to do; this reader is the one every tool asks, so the refusal is the same
+    whichever tool needed the key.
+    """
+    found: Any = manifest
+    for part in key.split("."):
+        found = found.get(part) if isinstance(found, dict) else None
+    if not isinstance(found, str) or not found:
+        raise TechnologyPackageError(
+            "PACKAGE_VALUE_MISSING",
+            f"where={key}: the package {manifest.get('id')} at {root} names no {key} "
+            f"in {manifest_path(root)}")
+    return found
 
 
 def load_method_pitches(path, *, on_warn: Optional[Callable[[str], None]] = None

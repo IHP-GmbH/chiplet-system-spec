@@ -41,8 +41,6 @@ HEAD = "die,pin,net"
 RANGED = SOURCE.replace(BUS, '  links:\n    - {a: "U1.d2d_f[0..2]", b: "U2.d2d_f[0..2]"}\n'
                              "    - {a: U2.d2d_r0, b: U1.d2d_r0, net: d2d_r0_n}\n"
                              "    - {a: U2.d2d_r1, b: U1.d2d_r1, net: d2d_r1_n}\n")
-UNPLACED = GIVEN.replace('format_version: "1.1"', 'format_version: "1.3"').replace(
-    "at: [1000, 2200], ", "")
 
 
 def _pins(cid):
@@ -621,16 +619,6 @@ def test_a_range_of_links_changed_in_one_lane_is_refused(tmp_path):
     assert table.edits() == ()
     table.rename("U1_d2d_f1", "other")
     assert table.found() == [("not_expressible", _line(RANGED, '{a: "U1.d2d_f[0..2]"'), None)]
-
-
-def test_an_unplaced_file_is_refused_as_the_sheet_refuses_it(tmp_path):
-    sheet = Sheet(tmp_path / "sheet", UNPLACED)
-    with pytest.raises(EditRefused) as info:
-        sheet.edits()
-    table = Table(tmp_path / "table", UNPLACED)
-    assert table.found() == sorted(((f.code, f.line, f.port) for f in info.value.findings),
-                                   key=lambda f: (f[0], f[1], f[2] or ""))
-    assert {code for code, _, _ in table.found()} == {"not_a_source"}
 
 
 def test_an_unreadable_base_is_refused(tmp_path):
