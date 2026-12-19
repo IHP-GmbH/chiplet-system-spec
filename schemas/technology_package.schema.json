@@ -101,9 +101,9 @@
     "external": {
       "type": "object",
       "additionalProperties": false,
-      "minProperties": 1,
+      "anyOf": [{"required": ["wire_bond"]}],
       "x-capability-set": ["A"],
-      "description": "Set A. How the carrier connects outside the assembly. Only wire_bond is modelled; a package naming another method is refused by the schema.",
+      "description": "Set A. How the carrier connects outside the assembly: at least one method, and since 1.1 the default profile across them. Only wire_bond is modelled; a package naming another method is refused by the schema.",
       "properties": {
         "wire_bond": {
           "type": "object",
@@ -117,13 +117,13 @@
               "minProperties": 1,
               "propertyNames": {"$ref": "#/$defs/name"},
               "additionalProperties": {"$ref": "#/$defs/member_path"},
-              "description": "Since 1.1. The wire-bond profiles the package ships, by id, each a file inside the package."
-            },
-            "default_profile": {
-              "$ref": "#/$defs/name",
-              "description": "Since 1.1. The profile a new system file takes for its external pads. A key of profiles."
+              "description": "Since 1.1. The wire-bond profiles the package ships, by id, each a file inside the package. A profile id is unique across the methods."
             }
           }
+        },
+        "default_profile": {
+          "$ref": "#/$defs/name",
+          "description": "Since 1.1. The profile a new system file takes for its external pads: one of the methods' profiles."
         }
       }
     },

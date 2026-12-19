@@ -158,7 +158,7 @@ MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_DIGEST_MISMATCH": ("finding", "a descriptor's bytes differ from the recorded sha256"),
     "PACKAGE_DEFAULT_VARIANT": ("finding", "default_variant is not one of the variants"),
     "PACKAGE_DEFAULT_METHOD": ("finding", "attach.default_method is not one of attach.methods"),
-    "PACKAGE_DEFAULT_PROFILE": ("finding", "external.wire_bond.default_profile is not one of its profiles"),
+    "PACKAGE_DEFAULT_PROFILE": ("finding", "external.default_profile is not one of the methods' profiles"),
     "PACKAGE_DESCRIPTOR_VERSION": ("finding", "a descriptor's schema_version is absent or outside the accepted range"),
     "PACKAGE_DESCRIPTOR_READER": ("finding", "a descriptor's requires_reader names another major"),
     "PACKAGE_DESCRIPTOR_DISAGREES": ("finding", "a descriptor's dbu or grid differs from the manifest's"),
@@ -197,6 +197,11 @@ _HOME_SET = _home_sets()
 #: The keys of an external method that name a layer of the layer sheet. Its
 #: profiles and their default are files and ids, not layers.
 _EXTERNAL_LAYER_ROLES = ("opening_layer", "pad_layer")
+
+
+def _external_methods(external: Dict[str, Any]) -> Dict[str, Any]:
+    """The connection methods of ``external``, without its default profile."""
+    return {key: value for key, value in external.items() if key != "default_profile"}
 
 #: Keys of the stack file that consumers read for the body and the mount plane.
 _STACK_KEYS = (("substrate", "thickness_um"), ("beol", "attachment_surface_z_um"))
@@ -730,11 +735,14 @@ class _Checker:
             self.add("PACKAGE_DEFAULT_METHOD", "A", "attach.default_method",
                      f"{method!r} is not one of the attach methods "
                      f"({', '.join(attach['methods'])})")
-        wire_bond = (self.manifest.get("external") or {}).get("wire_bond") or {}
-        profile = wire_bond.get("default_profile")
-        profiles = wire_bond.get("profiles", {})
+        external = self.manifest.get("external") or {}
+        profile = external.get("default_profile")
+        # One method is modelled, so a profile id is unique across methods by
+        # construction; a second method brings the check that it stays so.
+        profiles = {pid for method in _external_methods(external).values()
+                    for pid in method.get("profiles", {})}
         if profile is not None and profile not in profiles:
-            self.add("PACKAGE_DEFAULT_PROFILE", "A", "external.wire_bond.default_profile",
+            self.add("PACKAGE_DEFAULT_PROFILE", "A", "external.default_profile",
                      f"{profile!r} is not one of the profiles "
                      f"({', '.join(sorted(profiles)) or 'none listed'})")
 
@@ -861,7 +869,7 @@ class _Checker:
         layers = {name.strip().split(".", 1)[0]
                   for name in (p.findtext("name") for p in tree.getroot().iter("properties"))
                   if name}
-        for method, spec in sorted(self.manifest["external"].items()):
+        for method, spec in sorted(_external_methods(self.manifest["external"]).items()):
             for role in _EXTERNAL_LAYER_ROLES:
                 name = spec[role]
                 if name not in layers:

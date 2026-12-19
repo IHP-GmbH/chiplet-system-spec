@@ -845,7 +845,7 @@ def _with_create_members(root):
         m["attach"]["default_method"] = m["attach"]["methods"][0]
         m["adapters"] = {"interposer": "synthetic_carrier", "interconnect": "vendorx_microbump"}
         m["external"]["wire_bond"]["profiles"] = {"synthetic_wire_bond_v0": PROFILE}
-        m["external"]["wire_bond"]["default_profile"] = "synthetic_wire_bond_v0"
+        m["external"]["default_profile"] = "synthetic_wire_bond_v0"
         m["default_top_cell"] = "synthetic_carrier_top"
 
     _edit_manifest(root, edit)
@@ -881,10 +881,9 @@ def test_a_default_method_that_is_not_an_attach_method_fails_set_a(package):
 
 def test_a_default_profile_that_is_not_a_profile_fails_set_a(package):
     _with_create_members(package)
-    _edit_manifest(package, lambda m: m["external"]["wire_bond"].update(
-        default_profile="no_such_profile"))
+    _edit_manifest(package, lambda m: m["external"].update(default_profile="no_such_profile"))
     assert _only(tp.check_package(package), "A") == [
-        ("PACKAGE_DEFAULT_PROFILE", "external.wire_bond.default_profile")]
+        ("PACKAGE_DEFAULT_PROFILE", "external.default_profile")]
 
 
 def test_a_profile_is_a_member_path(package):
@@ -918,8 +917,10 @@ def test_an_adapter_id_may_be_any_registry_id(package):
     lambda m: m.update(adapters={"interposer": "adapters/intm4tm2", "interconnect": "x"}),
     lambda m: m.update(adapters={"interposer": "x", "interconnect": "../x"}),
     lambda m: m["external"]["wire_bond"].update(profiles={}),
+    lambda m: m["external"]["wire_bond"].update(default_profile="synthetic_wire_bond_v0"),
+    lambda m: m["external"].pop("wire_bond"),
 ], ids=["empty-method", "one-adapter", "third-adapter", "empty-top-cell", "adapter-path",
-        "adapter-up-path", "no-profiles"])
+        "adapter-up-path", "no-profiles", "default-under-the-method", "default-and-no-method"])
 def test_a_create_member_of_the_wrong_shape_is_refused(package, edit):
     _with_create_members(package)
     _edit_manifest(package, edit)
