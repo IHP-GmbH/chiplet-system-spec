@@ -900,14 +900,26 @@ def test_a_profile_is_a_member_path(package):
     assert _only(tp.check_package(package), "A") == [("PACKAGE_MEMBER_PATH", where)]
 
 
+def test_an_adapter_id_may_be_any_registry_id(package):
+    """The adapters are registry ids, which may carry capitals, dots and dashes."""
+    _with_create_members(package)
+    _edit_manifest(package, lambda m: m.update(
+        adapters={"interposer": "IntM4TM2", "interconnect": "ihp-cupillar.v2"}))
+    report = tp.check_package(package)
+    assert all(report.passes(name) for name in tp.SET_MEMBERS)
+
+
 @pytest.mark.parametrize("edit", [
     lambda m: m["attach"].update(default_method=""),
     lambda m: m.update(adapters={"interposer": "synthetic_carrier"}),
     lambda m: m.update(adapters={"interposer": "synthetic_carrier", "interconnect": "x",
                                  "other": "y"}),
     lambda m: m.update(default_top_cell=""),
+    lambda m: m.update(adapters={"interposer": "adapters/intm4tm2", "interconnect": "x"}),
+    lambda m: m.update(adapters={"interposer": "x", "interconnect": "../x"}),
     lambda m: m["external"]["wire_bond"].update(profiles={}),
-], ids=["empty-method", "one-adapter", "third-adapter", "empty-top-cell", "no-profiles"])
+], ids=["empty-method", "one-adapter", "third-adapter", "empty-top-cell", "adapter-path",
+        "adapter-up-path", "no-profiles"])
 def test_a_create_member_of_the_wrong_shape_is_refused(package, edit):
     _with_create_members(package)
     _edit_manifest(package, edit)

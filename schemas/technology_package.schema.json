@@ -287,8 +287,8 @@
       "x-capability-optional": true,
       "description": "Set B, optional, since 1.1. The interposer and interconnect adapters a new system file names, by registry id. Without it the package checks pass and a create from the package is refused.",
       "properties": {
-        "interposer": {"$ref": "#/$defs/name"},
-        "interconnect": {"$ref": "#/$defs/name"}
+        "interposer": {"$ref": "#/$defs/registry_id"},
+        "interconnect": {"$ref": "#/$defs/registry_id"}
       }
     },
     "default_top_cell": {
@@ -336,6 +336,11 @@
   },
   "$defs": {
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"},
+    "registry_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?![\\s\\S])",
+      "description": "Since 1.1. An id of the ADK registry, its ID_PATTERN: a path in its place is refused."
+    },
     "layer_name": {
       "type": "string",
       "minLength": 1,
