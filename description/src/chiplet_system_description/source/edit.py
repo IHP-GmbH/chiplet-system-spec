@@ -32,7 +32,7 @@ A flow verb reads the file once and passes its bytes here with what was edited:
 
 A blank sheet and a pin table set nets, which need no position, so the file
 they are read against may leave its placement open (format 1.3): it is read
-as ``place`` reads it (:func:`.elaborate.build_unplaced`), the pins it binds to
+as ``place`` lays it out (:func:`.elaborate.laid_out`), the pins it binds to
 the carrier, on an edge or in ``unplaced.pins``, are held as on a placed
 file, and the patched file leaves open what it left open. A board revision
 moves dies, so it reads a placed file only.
@@ -60,7 +60,7 @@ from ..errors import SystemSpecError
 from ..model import System
 from ..revision import BoardRevisionError, revise_system
 from .document import Source, SourceError, check_text, ref_text
-from .elaborate import Resolver, build, build_unplaced
+from .elaborate import Resolver, build, laid_out
 from .patch import (
     Change,
     Delete,
@@ -229,11 +229,14 @@ def _read(text: str, path: Union[str, Path], *, sheet_base: bool = False,
 def _nets_design(source: Source, topology: Plan, resolver: Resolver) -> Dict[str, Any]:
     """The design a sheet or a table is read against: the file's, placed or
     not (the module docstring). A provisional row the file cannot hold is
-    ``not_a_source``, as any other refusal of the file is."""
+    ``not_a_source``, as any other refusal of the file is; what the build
+    refuses, such as a carrier the resolver does not read, it raises as it
+    does on a placed file."""
     try:
-        return elaborate(build_unplaced(source, topology, resolver))
+        source, topology = laid_out(source, topology)
     except SourceError as exc:
         raise not_a_source(exc.findings) from exc
+    return elaborate(build(source, topology, resolver))
 
 
 def _refused(exc: Union[SourceWriteError, BoardRevisionError], line: int = 0) -> EditRefused:

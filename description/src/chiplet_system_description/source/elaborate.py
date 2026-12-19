@@ -412,17 +412,18 @@ def _placed(source: Source, topology: Plan) -> Tuple[Source, Tuple[str, ...]]:
                    unplaced=None), moved
 
 
-def build_unplaced(source: Source, topology: Plan, resolver: Resolver) -> System:
-    """The System of a source that may leave its placement open, for a reader
-    of its nets: what :func:`build` gives a placed one, and for an unplaced
-    one its dies and carrier where :func:`elaborate_provisional` puts them.
-    ``topology`` is the source's plan read with ``unplaced=True``.
+def laid_out(source: Source, topology: Plan) -> Tuple[Source, Plan]:
+    """A source that may leave its placement open, and its plan, for a reader
+    of its nets: a placed source as it stands, an unplaced one with its dies
+    and carrier where :func:`elaborate_provisional` puts them. ``topology`` is
+    the source's plan read with ``unplaced=True``. A layout the source cannot
+    hold is its :class:`SourceError`; the result is built with :func:`build`.
 
     Unlike that elaboration, every net stays, the ports in ``unplaced.pins``
     included: a reader of nets, such as a sheet lifted onto the file, holds
     them as the file binds them, and positions are not its to read."""
     placed, _ = _placed(source, topology)
-    return _built(placed, replace(topology, source=placed), resolver)
+    return placed, replace(topology, source=placed)
 
 
 def elaborate_provisional(path: Union[str, Path], resolver: Resolver

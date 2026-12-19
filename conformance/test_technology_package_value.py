@@ -53,3 +53,7 @@ def test_a_value_the_package_does_not_state_is_refused(key, edit):
 
 def test_the_id_is_listed_with_the_module_messages():
     assert tp.MESSAGE_IDS["PACKAGE_VALUE_MISSING"][0] == "refusal"
+
+
+def test_it_is_exported_with_the_module_readers():
+    assert "package_value" in tp.__all__

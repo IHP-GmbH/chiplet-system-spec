@@ -84,6 +84,7 @@ __all__ = [
     "PackageReport",
     "manifest_path",
     "load_manifest",
+    "package_value",
     "load_method_pitches",
     "FAB_PARAMS_RENAMED",
     "method_fab_params",
