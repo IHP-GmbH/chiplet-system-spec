@@ -848,22 +848,77 @@ def test_a_validator_defect_is_not_a_failing_set(package, tmp_path, monkeypatch,
 PROFILE = "libs.tech/adk/profiles/synthetic_wire_bond_v0.json"
 
 
-def _with_create_members(root):
-    """The package at 1.1, stating every value a new file takes from it: the
-    default attach method, the two adapters, one profile as its default, and
-    a default top cell."""
-    (root / PROFILE).parent.mkdir(parents=True, exist_ok=True)
-    (root / PROFILE).write_text('{"id": "synthetic_wire_bond_v0"}\n')
+RULES = "libs.tech/adk/pad_rules.json"
 
+
+def _with_create_members(root):
+    """The package stating every value a new file takes from it. The fixture
+    states all but a default top cell, which is added here."""
+    _edit_manifest(root, lambda m: m.update(default_top_cell="synthetic_carrier_top"))
+
+
+def _without_create_members(root):
+    """The package as a 1.0 one: none of the values a new file takes."""
     def edit(m):
-        m["schema_version"] = "1.1"
-        m["attach"]["default_method"] = m["attach"]["methods"][0]
-        m["adapters"] = {"interposer": "synthetic_carrier", "interconnect": "vendorx_microbump"}
-        m["external"]["wire_bond"]["profiles"] = {"synthetic_wire_bond_v0": PROFILE}
-        m["external"]["default_profile"] = "synthetic_wire_bond_v0"
-        m["default_top_cell"] = "synthetic_carrier_top"
+        m["schema_version"] = "1.0"
+        del m["attach"]["default_method"], m["adapters"], m["external"]["default_profile"]
+        del m["external"]["wire_bond"]["profiles"]
 
     _edit_manifest(root, edit)
+
+
+def _profile():
+    return json.loads((FIXTURE / PROFILE).read_text())
+
+
+def test_the_synthetic_carrier_states_the_values_a_new_file_takes():
+    """Its own method, adapters and profile: none of them the reference
+    carrier's. vendorx_microbump's fab anchor is the reference carrier's, so
+    the interposer adapter is not derived from the method, as it is there."""
+    manifest = _manifest(FIXTURE)
+    assert manifest["schema_version"] == "1.1"
+    assert manifest["attach"]["default_method"] == "vendorx_microbump"
+    assert manifest["adapters"] == {"interposer": manifest["id"],
+                                    "interconnect": "vendorx_microbump"}
+    assert manifest["external"]["wire_bond"]["profiles"] == {"synthetic_wire_bond_v0": PROFILE}
+    assert manifest["external"]["default_profile"] == "synthetic_wire_bond_v0"
+
+
+def test_the_synthetic_profile_draws_on_the_layers_this_package_names():
+    """The profile's pad metal is the package's wire-bond pad layer and its
+    opening the package's opening layer, each as a drawing layer of the
+    package's sheet. The pad marker is the opening: the synthetic process has
+    no marker layer of its own."""
+    manifest, profile = _manifest(FIXTURE), _profile()
+    wire_bond = manifest["external"]["wire_bond"]
+    assert (profile["schema"], profile["version"]) == ("chiplet-flow-terminal-profile", "0.3")
+    assert profile["id"] == "synthetic_wire_bond_v0"
+    assert profile["pdk_layers"] == manifest["layer_properties"]["lyp"]
+    assert profile["layer"]["value"] == wire_bond["pad_layer"]
+    assert profile["gds_layers"] == {
+        "metal": f"{wire_bond['pad_layer']}.drawing",
+        "pad_mark": f"{wire_bond['opening_layer']}.drawing",
+        "opening": f"{wire_bond['opening_layer']}.drawing",
+        "boundary": "Outline.drawing"}
+    sheet = ET.parse(FIXTURE / profile["pdk_layers"])
+    names = {p.findtext("name") for p in sheet.getroot().iter("properties")}
+    assert set(profile["gds_layers"].values()) <= names
+
+
+def test_the_synthetic_pad_rules_hold_the_profiles_pads():
+    """The rule keys the profile reads are in its rules file, and its assumed
+    pad, pitch and edge clearance keep the opening inside them, computed as
+    packaging-flow's terminal profile reader computes it."""
+    profile = _profile()
+    assert profile["pdk_rules"] == RULES
+    rules = json.loads((FIXTURE / RULES).read_text())["rules"]
+    value = {role: rules[key] for role, key in profile["pdk"].items()}
+    size, pitch, edge = (profile[k]["assumed"] for k in
+                         ("pad_size_um", "pitch_um", "edge_clearance_um"))
+    opening = size - 2 * value["opening_enclosure"]
+    assert value["opening_min"] <= opening <= value["opening_max"]
+    assert pitch - opening >= value["opening_space"]
+    assert edge + value["opening_enclosure"] >= value["opening_to_edge"]
 
 
 def test_this_reader_reads_the_minor_that_adds_the_create_members():
@@ -882,6 +937,7 @@ def test_a_package_stating_the_create_members_passes_every_set_with_no_warning(p
 
 def test_a_package_without_the_create_members_still_passes(package):
     """Every member is optional: a 1.0 package is read as it is today."""
+    _without_create_members(package)
     report = tp.check_package(package)
     assert all(report.passes(name) for name in tp.SET_MEMBERS)
     assert "default_method" not in _manifest(package)["attach"]
