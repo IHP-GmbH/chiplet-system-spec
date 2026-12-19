@@ -47,8 +47,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import (AbstractSet, Dict, FrozenSet, Iterator, List, Literal, Mapping, Optional,
-                    Sequence, Tuple, Union)
+from typing import (AbstractSet, Any, Dict, FrozenSet, Iterator, List, Literal, Mapping,
+                    Optional, Sequence, Tuple, Union)
 
 from ..model import PortRef
 from .document import (
@@ -73,6 +73,18 @@ NO_DIES = "no_dies"
 _DRIVES = {"OUTPUT": True, "INPUT": False}
 
 
+#: The source item a planned record comes from: its kind (``bus``, ``link``,
+#: ``rail`` or ``alone``) and its index in that list of the source.
+Item = Tuple[str, int]
+
+
+def _item() -> Any:
+    """A record's ``item``: given by keyword, None by default, and no part of
+    the record's equality or hash, so two plans of one source compare as
+    they did before records carried it."""
+    return field(default=None, compare=False, kw_only=True)
+
+
 @dataclass(frozen=True)
 class PlannedLink:
     """One typed link: ``a`` drives (the MANAGER end), lanes paired by ordinal."""
@@ -83,6 +95,7 @@ class PlannedLink:
     b_pads: Tuple[str, ...]
     net: str  # the link's net name; lane-indexed when it has two or more lanes
     line: int
+    item: Optional[Item] = _item()
 
 
 #: Where a tie sits. A rail or a port that does not leave the carrier has none.
@@ -113,6 +126,8 @@ class PlannedTie(_Leaves):
     #: ``edge``, ``unplaced`` or ``alone``. A one-pad rail that does not leave
     #: the carrier has none.
     origin: Optional[Origin]
+    #: None for a port only an external edge or ``unplaced.pins`` names.
+    item: Optional[Item] = _item()
 
 
 @dataclass(frozen=True)
@@ -123,6 +138,7 @@ class PlannedSupply(_Leaves):
     line: int
     #: ``edge`` or ``unplaced`` when the rail leaves the carrier, else none.
     origin: Optional[Origin] = None
+    item: Optional[Item] = _item()
 
 
 @dataclass(frozen=True)
@@ -233,6 +249,8 @@ class PlannedNet(_Leaves):
     net_class: str
     endpoints: FrozenSet[Tuple[str, str]]
     origin: Optional[Origin]
+    #: The record's :data:`Item`, which the net carries over.
+    item: Optional[Item] = _item()
 
 
 class PlanRefused(SourceError):
@@ -255,20 +273,29 @@ def planned_nets(source: Source, *, unplaced: bool = False, sheet_base: bool = F
         refusals = tuple(f for f in refusals if f in topology.refusals_leaving(unwired))
     if refusals:
         raise PlanRefused(source.path, refusals)
+    return topology, nets_of(topology)
+
+
+def nets_of(topology: Plan) -> Tuple[PlannedNet, ...]:
+    """The nets of a plan that refuses nothing: each link lane, then each tie,
+    then each supply, in the plan's order."""
     nets: List[PlannedNet] = []
     for link in topology.links:
         lanes = len(link.a_pads)
         for i, (a, b) in enumerate(zip(link.a_pads, link.b_pads)):
             nets.append(PlannedNet(
                 link_net(link.net, lanes, i), "signal",
-                frozenset({(link.a.instance, a), (link.b.instance, b)}), None))
+                frozenset({(link.a.instance, a), (link.b.instance, b)}), None,
+                item=link.item))
     for tie in topology.ties:
         nets.append(PlannedNet(
-            tie.net, tie.net_class, frozenset({(tie.instance, tie.pad)}), tie.origin))
+            tie.net, tie.net_class, frozenset({(tie.instance, tie.pad)}), tie.origin,
+            item=tie.item))
     for supply in topology.supplies:
         nets.append(PlannedNet(
-            supply.net, supply.net_class, frozenset(supply.endpoints), supply.origin))
-    return topology, tuple(nets)
+            supply.net, supply.net_class, frozenset(supply.endpoints), supply.origin,
+            item=supply.item))
+    return tuple(nets)
 
 
 def collapse(names: Sequence[str]) -> List[str]:
@@ -312,7 +339,7 @@ class _Departures:
     external block, even if ``unplaced.pins`` names a rail.
     """
 
-    wanted: Dict[Tuple[str, str], Tuple[int, Origin]]
+    wanted: Dict[Tuple[str, str], Tuple[int, Origin, Optional[Item]]]
     rail_at: Dict[str, Origin]
     edges: Tuple[Tuple[str, Tuple[str, ...]], ...]
     escaping: Optional[FrozenSet[str]]
@@ -377,7 +404,7 @@ class _Planner:
 
     def buses(self) -> List[PlannedLink]:
         out = []
-        for bus in self.source.buses:
+        for index, bus in enumerate(self.source.buses):
             for name in bus.ports:
                 a, b = PortRef(bus.ends[0], name), PortRef(bus.ends[1], name)
                 pa, pb = self.port(a, bus.line, "buses"), self.port(b, bus.line, "buses")
@@ -388,12 +415,13 @@ class _Planner:
                     continue
                 x, px, y, py = pair
                 out.append(PlannedLink(x, y, px.pads, py.pads,
-                                       f"{bus.net_prefix}{name}{bus.net_suffix}", bus.line))
+                                       f"{bus.net_prefix}{name}{bus.net_suffix}", bus.line,
+                                       item=("bus", index)))
         return out
 
     def links(self) -> List[PlannedLink]:
         out = []
-        for link in self.source.links:
+        for index, link in enumerate(self.source.links):
             pa = self.port(link.a, link.line, "links")
             pb = self.port(link.b, link.line, "links")
             if pa is None or pb is None:
@@ -403,7 +431,7 @@ class _Planner:
                 continue
             x, px, y, py = pair
             net = link.net if link.net is not None else f"{link.a.instance}_{link.a.port}"
-            out.append(PlannedLink(x, y, px.pads, py.pads, net, link.line))
+            out.append(PlannedLink(x, y, px.pads, py.pads, net, link.line, item=("link", index)))
         return out
 
     def _departures(self) -> "_Departures":
@@ -415,11 +443,11 @@ class _Planner:
         name or the unplaced label, and its origin. The rail names that leave
         are collected on the same walk.
         """
-        wanted: Dict[Tuple[str, str], Tuple[int, Origin]] = {}
-        for item in self.source.alone:
+        wanted: Dict[Tuple[str, str], Tuple[int, Origin, Optional[Item]]] = {}
+        for index, item in enumerate(self.source.alone):
             for ref in item.refs:
                 if self.signal_single(ref, item.line, "alone"):
-                    wanted[(ref.instance, ref.port)] = (item.line, ALONE)
+                    wanted[(ref.instance, ref.port)] = (item.line, ALONE, ("alone", index))
         rail_at: Dict[str, Origin] = {}
         external = self.source.external
         edges: List[Tuple[str, Tuple[str, ...]]] = []
@@ -447,7 +475,7 @@ class _Planner:
                     self.finding(line, f"{where}: {ref_text(entry)} has "
                                        f"{len(port.pads)} pads; an edge entry is one pad")
                     continue
-                wanted[(entry.instance, entry.port)] = (line, origin)
+                wanted[(entry.instance, entry.port)] = (line, origin, None)
                 nets.append(tie_net(entry.instance, port.pads[0]))
             if edge_name is not None:
                 edges.append((edge_name, tuple(nets)))
@@ -466,10 +494,10 @@ class _Planner:
                 found = wanted.get((die.id, port.name))
                 if found is None:
                     continue
-                line, origin = found
+                line, origin, item = found
                 for pad in port.pads:
                     ties.append(PlannedTie(die.id, pad, tie_net(die.id, pad), "signal", line,
-                                           port.name, origin))
+                                           port.name, origin, item=item))
         return ties, edges
 
     def signal_single(self, ref: PortRef, line: int, where: str) -> Optional[InventoryPort]:
@@ -482,7 +510,7 @@ class _Planner:
 
     def rails(self) -> Tuple[List[PlannedTie], List[PlannedSupply]]:
         ties, supplies = [], []
-        for rail in self.source.rails:
+        for index, rail in enumerate(self.source.rails):
             endpoints: List[Tuple[str, str]] = []
             joined: List[Tuple[PortRef, InventoryPort]] = []
             for ref in rail.ports:
@@ -500,10 +528,10 @@ class _Planner:
             if len(endpoints) == 1:
                 ref, inv = joined[0]
                 ties.append(PlannedTie(ref.instance, inv.pads[0], rail.name, rail.net_class,
-                                       rail.line, inv.name, origin))
+                                       rail.line, inv.name, origin, item=("rail", index)))
             elif endpoints:
                 supplies.append(PlannedSupply(rail.name, rail.net_class, tuple(endpoints),
-                                              rail.line, origin))
+                                              rail.line, origin, item=("rail", index)))
         return ties, supplies
 
     def volts(self, rail: RailItem, joined: Sequence[Tuple[PortRef, InventoryPort]]) -> None:

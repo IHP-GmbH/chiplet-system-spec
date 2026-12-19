@@ -18,6 +18,9 @@ the command line is wrong. With ``--json`` the same is one document on stdout:
 "suggestions"}``, each suggestion one record per port
 ``{"port", "block", "line", "replace_line", "choice"}``; records that share a
 ``choice`` sentence are alternatives, of which one is pasted.
+
+``show --json`` runs the same tiers on the same one read and prints the source as
+the document :mod:`.show` describes, with the same exits.
 """
 from __future__ import annotations
 
@@ -36,20 +39,42 @@ from .plan import Plan, Suggestion, plan, unaccounted_ports
 REPORT_FORMAT = "chiplet_system.check"
 REPORT_VERSION = 1
 
-__all__ = ["REPORT_FORMAT", "REPORT_VERSION", "main", "paste_block", "report", "run"]
+#: The help line of ``show``.
+SHOW_HELP = ("check the source file, then print its instances, nets and ports as one JSON "
+             "document (chiplet_system.show)")
+
+__all__ = ["REPORT_FORMAT", "REPORT_VERSION", "checked", "finding_row", "main", "paste_block",
+           "report", "run", "unreadable"]
 
 
 def run(path: Path, *, tier: int = 1) -> Tuple[List[Finding], Tuple[Suggestion, ...]]:
     """Every finding of ``path`` up to ``tier``, and the suggested lines."""
     try:
-        text = path.read_bytes().decode("utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        return [Finding(0, f"cannot be read: {exc}")], ()
+        data = path.read_bytes()
+    except OSError as exc:
+        return [unreadable(exc)], ()
+    findings, suggestions, _ = checked(path, data, tier=tier)
+    return findings, suggestions
+
+
+def unreadable(exc: BaseException) -> Finding:
+    """The finding of a file whose bytes cannot be read, or not as UTF-8."""
+    return Finding(0, f"cannot be read: {exc}")
+
+
+def checked(path: Path, data: bytes, *, tier: int = 1
+            ) -> Tuple[List[Finding], Tuple[Suggestion, ...], Optional[Plan]]:
+    """:func:`run` on bytes already read from ``path``: the findings, the
+    suggested lines, and the plan when tier 1 ran."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        return [unreadable(exc)], (), None
     source, findings = check_text(text, path)
     if source is None or tier < 1 or any(not f.note for f in findings):
-        return findings, ()
+        return findings, (), None
     topology: Plan = plan(source, unplaced=True)
-    return [*findings, *topology.findings], topology.suggestions
+    return [*findings, *topology.findings], topology.suggestions, topology
 
 
 def paste_block(path: Path, suggestions: Sequence[Suggestion]) -> List[str]:
@@ -84,12 +109,16 @@ def paste_block(path: Path, suggestions: Sequence[Suggestion]) -> List[str]:
     return out
 
 
+def finding_row(f: Finding) -> Dict[str, object]:
+    """One finding as the JSON documents carry it, check's and show's."""
+    return {"line": f.line, "tier": f.tier, "note": f.note, "message": f.message}
+
+
 def report(path: Path, findings: Sequence[Finding],
            suggestions: Sequence[Suggestion]) -> Dict[str, object]:
     return {
         "format": REPORT_FORMAT, "version": REPORT_VERSION, "file": str(path),
-        "findings": [{"line": f.line, "tier": f.tier, "note": f.note, "message": f.message}
-                     for f in findings],
+        "findings": [finding_row(f) for f in findings],
         "suggestions": [record for s in suggestions for record in s.records()],
     }
 
@@ -103,7 +132,18 @@ def main(argv: Optional[Sequence[str]] = None, out: TextIO = sys.stdout) -> int:
     check.add_argument("--json", action="store_true", help="one JSON report on stdout")
     check.add_argument("--tier", type=int, choices=(0, 1), default=1,
                        help="stop after this tier (default 1)")
+    shown = sub.add_parser("show", help=SHOW_HELP, description=SHOW_HELP)
+    shown.add_argument("file", type=Path)
+    shown.add_argument("--json", action="store_true", required=True)
     args = parser.parse_args(argv)
+
+    if args.command == "show":
+        from .show import read_and_show
+
+        document = read_and_show(args.file)
+        json.dump(document, out, indent=2)
+        out.write("\n")
+        return 1 if any(not f["note"] for f in document["findings"]) else 0
 
     findings, suggestions = run(args.file, tier=args.tier)
     refused = any(not f.note for f in findings)
