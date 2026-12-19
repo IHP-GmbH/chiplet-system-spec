@@ -31,6 +31,7 @@ from chiplet_format_io import technology_package as tp  # noqa: E402
 FIXTURE = ROOT / "conformance" / "fixtures" / "technology_package" / "synthetic_carrier"
 SCHEMA = ROOT / "schemas" / "technology_package.schema.json"
 MODULE = ROOT / "reference" / "python" / "chiplet_format_io" / "technology_package.py"
+ROUTING_MODULE = MODULE.with_name("technology_package_routing.py")
 DESCRIPTOR = "libs.tech/adk/routing/synthetic_carrier.routing_tech.json"
 BASE = "routing.variants.base"
 
@@ -109,12 +110,14 @@ def test_schema_sets_are_the_module_sets():
 
 
 def _emitted_ids():
-    """The ids the module's code uses, outside the MESSAGE_IDS table itself."""
+    """The ids the package check's code uses, in both its modules, outside
+    the MESSAGE_IDS table itself."""
     tree = ast.parse(MODULE.read_text())
     table = next(node for node in tree.body if isinstance(node, ast.AnnAssign)
                  and getattr(node.target, "id", None) == "MESSAGE_IDS")
     listed = {id(node) for node in ast.walk(table)}
-    return {node.value for node in ast.walk(tree)
+    nodes = list(ast.walk(tree)) + list(ast.walk(ast.parse(ROUTING_MODULE.read_text())))
+    return {node.value for node in nodes
             if id(node) not in listed and isinstance(node, ast.Constant)
             and isinstance(node.value, str) and re.fullmatch(r"PACKAGE_[A-Z_]+", node.value)}
 
@@ -236,8 +239,20 @@ def test_unknown_member_at_this_minor_is_refused(package):
     assert _refusal(package) == "PACKAGE_SCHEMA_INVALID"
 
 
+def _higher_minor():
+    major, minor = tp.SUPPORTED_TECHNOLOGY_PACKAGE_VERSION.split(".")
+    return f"{major}.{int(minor) + 1}"
+
+
+def test_unknown_member_at_a_lower_minor_is_refused(package):
+    """Only a higher minor may carry members this reader does not know."""
+    _edit_manifest(package, lambda m: m.update(schema_version="1.0", future_member={"path": "x"}))
+    assert _refusal(package) == "PACKAGE_SCHEMA_INVALID"
+
+
 def test_unknown_member_at_a_higher_minor_is_ignored_and_reported(package):
-    _edit_manifest(package, lambda m: m.update(schema_version="1.1", future_member={"path": "x"}))
+    _edit_manifest(package, lambda m: m.update(schema_version=_higher_minor(),
+                                               future_member={"path": "x"}))
     seen = []
     with pytest.warns(ContractVersionWarning):
         report = tp.check_package(package, on_warn=seen.append)
@@ -784,7 +799,7 @@ def test_command_refuses_a_requirement_it_cannot_judge(package, require):
 
 
 def test_command_prints_a_higher_minor_warning_once(package, capsys):
-    _edit_manifest(package, lambda m: m.update(schema_version="1.1"))
+    _edit_manifest(package, lambda m: m.update(schema_version=_higher_minor()))
     assert tp.main([str(package)]) == 0
     assert capsys.readouterr().err.count("newer than the supported") == 1
 
@@ -826,3 +841,103 @@ def test_a_validator_defect_is_not_a_failing_set(package, tmp_path, monkeypatch,
     assert tp.main([str(package), "--report", str(out)]) == 3
     assert "PACKAGE_VALIDATOR_FAILED: RuntimeError: planted" in capsys.readouterr().err
     assert json.loads(out.read_text())["refused"]["message_id"] == "PACKAGE_VALIDATOR_FAILED"
+
+
+# --- the values a new file takes from the package (1.1) -------------------------
+
+PROFILE = "libs.tech/adk/profiles/synthetic_wire_bond_v0.json"
+
+
+def _with_create_members(root):
+    """The package at 1.1, stating every value a new file takes from it: the
+    default attach method, the two adapters, one profile as its default, and
+    a default top cell."""
+    (root / PROFILE).parent.mkdir(parents=True, exist_ok=True)
+    (root / PROFILE).write_text('{"id": "synthetic_wire_bond_v0"}\n')
+
+    def edit(m):
+        m["schema_version"] = "1.1"
+        m["attach"]["default_method"] = m["attach"]["methods"][0]
+        m["adapters"] = {"interposer": "synthetic_carrier", "interconnect": "vendorx_microbump"}
+        m["external"]["wire_bond"]["profiles"] = {"synthetic_wire_bond_v0": PROFILE}
+        m["external"]["default_profile"] = "synthetic_wire_bond_v0"
+        m["default_top_cell"] = "synthetic_carrier_top"
+
+    _edit_manifest(root, edit)
+
+
+def test_this_reader_reads_the_minor_that_adds_the_create_members():
+    assert tp.SUPPORTED_TECHNOLOGY_PACKAGE_VERSION == "1.1"
+
+
+def test_a_package_stating_the_create_members_passes_every_set_with_no_warning(package):
+    """The members are read at their own minor, not ignored as a newer one."""
+    _with_create_members(package)
+    seen = []
+    report = tp.check_package(package, on_warn=seen.append)
+    assert seen == []
+    assert all(report.passes(name) for name in tp.SET_MEMBERS), {
+        name: _ids(report, name) for name in tp.SET_MEMBERS}
+
+
+def test_a_package_without_the_create_members_still_passes(package):
+    """Every member is optional: a 1.0 package is read as it is today."""
+    report = tp.check_package(package)
+    assert all(report.passes(name) for name in tp.SET_MEMBERS)
+    assert "default_method" not in _manifest(package)["attach"]
+
+
+def test_a_default_method_that_is_not_an_attach_method_fails_set_a(package):
+    _with_create_members(package)
+    _edit_manifest(package, lambda m: m["attach"].update(default_method="no_such_method"))
+    assert _only(tp.check_package(package), "A") == [
+        ("PACKAGE_DEFAULT_METHOD", "attach.default_method")]
+
+
+def test_a_default_profile_that_is_not_a_profile_fails_set_a(package):
+    _with_create_members(package)
+    _edit_manifest(package, lambda m: m["external"].update(default_profile="no_such_profile"))
+    assert _only(tp.check_package(package), "A") == [
+        ("PACKAGE_DEFAULT_PROFILE", "external.default_profile")]
+
+
+@pytest.mark.parametrize("break_it, message_id", [
+    (lambda root: (root / PROFILE).unlink(), "PACKAGE_MEMBER_MISSING"),
+    (lambda root: _edit_manifest(root, lambda m: m["external"]["wire_bond"]["profiles"].update(
+        synthetic_wire_bond_v0="../outside.json")), "PACKAGE_MEMBER_PATH"),
+], ids=["names-nothing", "out-of-the-root"])
+def test_a_profile_is_a_member_path(package, break_it, message_id):
+    """A profile file travels with the package."""
+    _with_create_members(package)
+    break_it(package)
+    where = "external.wire_bond.profiles.synthetic_wire_bond_v0"
+    assert _only(tp.check_package(package), "A") == [(message_id, where)]
+
+
+def test_an_adapter_id_may_be_any_registry_id(package):
+    """The adapters are registry ids, which may carry capitals, dots and dashes."""
+    _with_create_members(package)
+    _edit_manifest(package, lambda m: m.update(
+        adapters={"interposer": "IntM4TM2", "interconnect": "ihp-cupillar.v2"}))
+    report = tp.check_package(package)
+    assert all(report.passes(name) for name in tp.SET_MEMBERS)
+
+
+@pytest.mark.parametrize("edit", [
+    lambda m: m["attach"].update(default_method=""),
+    lambda m: m.update(adapters={"interposer": "synthetic_carrier"}),
+    lambda m: m.update(adapters={"interposer": "synthetic_carrier", "interconnect": "x",
+                                 "other": "y"}),
+    lambda m: m.update(default_top_cell=""),
+    lambda m: m.update(default_top_cell="two words"),
+    lambda m: m.update(adapters={"interposer": "adapters/intm4tm2", "interconnect": "x"}),
+    lambda m: m.update(adapters={"interposer": "x", "interconnect": "../x"}),
+    lambda m: m["external"]["wire_bond"].update(profiles={}),
+    lambda m: m["external"]["wire_bond"].update(default_profile="synthetic_wire_bond_v0"),
+    lambda m: m["external"].pop("wire_bond"),
+], ids=["empty-method", "one-adapter", "third-adapter", "empty-top-cell", "spaced-top-cell", "adapter-path",
+        "adapter-up-path", "no-profiles", "default-under-the-method", "default-and-no-method"])
+def test_a_create_member_of_the_wrong_shape_is_refused(package, edit):
+    _with_create_members(package)
+    _edit_manifest(package, edit)
+    assert _refusal(package) == "PACKAGE_SCHEMA_INVALID"

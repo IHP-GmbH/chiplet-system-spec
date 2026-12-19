@@ -91,15 +91,19 @@
           "minItems": 1,
           "uniqueItems": true,
           "items": {"$ref": "#/$defs/name"}
+        },
+        "default_method": {
+          "$ref": "#/$defs/name",
+          "description": "Since 1.1. The method a new system file gives a die when neither the die nor its sheet names one. One of methods."
         }
       }
     },
     "external": {
       "type": "object",
       "additionalProperties": false,
-      "minProperties": 1,
+      "anyOf": [{"required": ["wire_bond"]}],
       "x-capability-set": ["A"],
-      "description": "Set A. How the carrier connects outside the assembly. Only wire_bond is modelled; a package naming another method is refused by the schema.",
+      "description": "Set A. How the carrier connects outside the assembly: at least one method, and since 1.1 the default profile across them. Only wire_bond is modelled; a package naming another method is refused by the schema.",
       "properties": {
         "wire_bond": {
           "type": "object",
@@ -107,8 +111,19 @@
           "required": ["pad_layer", "opening_layer"],
           "properties": {
             "pad_layer": {"$ref": "#/$defs/layer_name"},
-            "opening_layer": {"$ref": "#/$defs/layer_name"}
+            "opening_layer": {"$ref": "#/$defs/layer_name"},
+            "profiles": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {"$ref": "#/$defs/name"},
+              "additionalProperties": {"$ref": "#/$defs/member_path"},
+              "description": "Since 1.1. The wire-bond profiles the package ships, by id, each a file inside the package. A profile id is unique across the methods."
+            }
           }
+        },
+        "default_profile": {
+          "$ref": "#/$defs/name",
+          "description": "Since 1.1. The profile a new system file takes for its external pads: one of the methods' profiles."
         }
       }
     },
@@ -264,6 +279,25 @@
         }
       ]
     },
+    "adapters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["interposer", "interconnect"],
+      "x-capability-set": ["B"],
+      "x-capability-optional": true,
+      "description": "Set B, optional, since 1.1. The interposer and interconnect adapters a new system file names, by registry id. The package checks pass without it; a create that needs it says so.",
+      "properties": {
+        "interposer": {"$ref": "#/$defs/registry_id"},
+        "interconnect": {"$ref": "#/$defs/registry_id"}
+      }
+    },
+    "default_top_cell": {
+      "type": "string",
+      "pattern": "^[^\\s]+(?![\\s\\S])",
+      "x-capability-set": ["B"],
+      "x-capability-optional": true,
+      "description": "Set B, optional, since 1.1. The carrier's top cell a new system file names when none is given."
+    },
     "pcells": {
       "type": "object",
       "additionalProperties": false,
@@ -302,6 +336,11 @@
   },
   "$defs": {
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"},
+    "registry_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?![\\s\\S])",
+      "description": "Since 1.1. An id of the ADK registry, its ID_PATTERN: a path in its place is refused."
+    },
     "layer_name": {
       "type": "string",
       "minLength": 1,
