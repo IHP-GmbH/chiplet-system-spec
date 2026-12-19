@@ -88,7 +88,8 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   as not accounted for. An empty field states nothing, so an empty `Method` or
   `Thickness_um` on a die the file draws from the same folder keeps the file's
   value. A stated port left bare is refused as before, and so is an empty field
-  on a die new on the sheet or moved to another folder: a moved die is a new die.
+  the file states a value for on a die moved to another folder (a moved die is
+  a new die), or any empty field on a die new on the sheet.
 - `src/chiplet_system_description/classic_view.py` -- `classic_view(path)`:
   the view of a project file that a classic sheet is drawn from, so the
   untouched sheet reads back as no edit. It holds `view` (`classic/1`),
