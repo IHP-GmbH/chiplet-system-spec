@@ -51,15 +51,23 @@ class NoCarrierResolver(CarrierResolver):
         return None
 
 
+def _carrier_line(path):
+    return next(n for n, line in enumerate(path.read_text().splitlines(), 1)
+                if "carrier: {" in line)
+
+
 def _document(tmp_path, text, resolver):
     system, _ = elaborate_source(write_source(tmp_path, text), resolver)
     return elaborate(system)
 
 
 def _refusal(tmp_path, text, resolver):
+    """The findings, with the carrier's line read as 0."""
+    path = write_source(tmp_path, text)
     with pytest.raises(SourceError) as info:
-        elaborate_source(write_source(tmp_path, text), resolver)
-    return [(f.code, f.line, f.message) for f in info.value.findings]
+        elaborate_source(path, resolver)
+    line = _carrier_line(path)
+    return [(f.code, 0 if f.line == line else f.line, f.message) for f in info.value.findings]
 
 
 def test_intm4tm2_is_read_through_carrier_when_the_resolver_has_it(tmp_path):
@@ -86,7 +94,7 @@ def test_a_carrier_the_resolver_answers_for_elaborates_on_its_plane(tmp_path):
 
 def test_a_resolver_without_carrier_refuses_any_carrier_but_intm4tm2_as_before(tmp_path):
     found = _refusal(tmp_path, ON_SYNTHETIC, Resolver())
-    assert [(code, line) for code, line, _ in found] == [("carrier_unsupported_technology", 15)]
+    assert [(code, line) for code, line, _ in found] == [("carrier_unsupported_technology", 0)]
     assert found[0][2] == (
         "CARRIER_UNSUPPORTED_TECHNOLOGY: carrier: technology is 'synthetic_carrier'; IntM4TM2 "
         "('intm4tm2') is the only carrier modelled until carriers are read from their "
@@ -96,4 +104,4 @@ def test_a_resolver_without_carrier_refuses_any_carrier_but_intm4tm2_as_before(t
 @pytest.mark.parametrize("text", [SOURCE, ON_SYNTHETIC], ids=["intm4tm2", "synthetic"])
 def test_a_carrier_the_resolver_does_not_answer_for_is_refused(tmp_path, text):
     found = _refusal(tmp_path, text, NoCarrierResolver())
-    assert [(code, line) for code, line, _ in found] == [("carrier_unsupported_technology", 15)]
+    assert [(code, line) for code, line, _ in found] == [("carrier_unsupported_technology", 0)]

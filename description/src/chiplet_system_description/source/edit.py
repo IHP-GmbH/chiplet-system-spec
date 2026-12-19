@@ -30,6 +30,13 @@ A flow verb reads the file once and passes its bytes here with what was edited:
   nets, against the file itself: a blank sheet's second front end, with the
   same held nets and the same lift, and no form read.
 
+A blank sheet and a pin table set nets, which need no position, so the file
+they are read against may leave its placement open (format 1.3): it is read
+as ``place`` reads it (:func:`.elaborate.build_unplaced`), the pins it binds to
+the carrier, on an edge or in ``unplaced.pins``, are held as on a placed
+file, and the patched file leaves open what it left open. A board revision
+moves dies, so it reads a placed file only.
+
 Each returns the :mod:`~chiplet_system_description.source.patch` edits that write the
 change, after proving them: the patched text is elaborated again and must give
 the revised System's design bytes (the board, placements on the 1 nm grid), or
@@ -52,8 +59,8 @@ from ..elaborate import elaborate
 from ..errors import SystemSpecError
 from ..model import System
 from ..revision import BoardRevisionError, revise_system
-from .document import Source, check_text, ref_text
-from .elaborate import Resolver, build
+from .document import Source, SourceError, check_text, ref_text
+from .elaborate import Resolver, build, build_unplaced
 from .patch import (
     Change,
     Delete,
@@ -205,16 +212,28 @@ def revision_edits(source: Source, topology: Plan, old: System, new: System) -> 
 # ----------------------------------------------------------------------
 # The board
 # ----------------------------------------------------------------------
-def _read(text: str, path: Union[str, Path], *, sheet_base: bool = False
-          ) -> Tuple[Source, Plan]:
+def _read(text: str, path: Union[str, Path], *, sheet_base: bool = False,
+          unplaced: bool = False) -> Tuple[Source, Plan]:
+    """The source in ``text`` and its plan, or ``not_a_source``. ``unplaced``
+    reads what the file leaves to placement as notes (the module docstring)."""
     source, findings = check_text(text, path)
     if findings or source is None:
         raise not_a_source(findings)
-    topology = plan(source)
+    topology = plan(source, unplaced=unplaced)
     refusals = topology.sheet_base_refusals if sheet_base else topology.refusals
     if refusals:
         raise not_a_source(refusals)
     return source, topology
+
+
+def _nets_design(source: Source, topology: Plan, resolver: Resolver) -> Dict[str, Any]:
+    """The design a sheet or a table is read against: the file's, placed or
+    not (the module docstring). A provisional row the file cannot hold is
+    ``not_a_source``, as any other refusal of the file is."""
+    try:
+        return elaborate(build_unplaced(source, topology, resolver))
+    except SourceError as exc:
+        raise not_a_source(exc.findings) from exc
 
 
 def _refused(exc: Union[SourceWriteError, BoardRevisionError], line: int = 0) -> EditRefused:
@@ -561,8 +580,9 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
             f"{Path(form).name} is a {'blank' if drawn_blank else 'generated'} sheet, which "
             + ("is read against the file it was drawn on, not a run's design.chiplet."
                if drawn_blank else "is read against the run's design.chiplet."))])
-    source, topology = _read(text, path, sheet_base=blank)
-    old_design = elaborate(build(source, topology, resolver))
+    source, topology = _read(text, path, sheet_base=blank, unplaced=blank)
+    old_design = (_nets_design(source, topology, resolver) if blank
+                  else elaborate(build(source, topology, resolver)))
     try:
         if blank:
             sheet = read_blank_sheet(form, Path(path).name,
@@ -598,8 +618,8 @@ def table_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver, tabl
     text, _ = decode(data)
     from ..schematic_import import SchematicImportRefused, read_table_sheet
 
-    source, topology = _read(text, path, sheet_base=True)
-    old_design = elaborate(build(source, topology, resolver))
+    source, topology = _read(text, path, sheet_base=True, unplaced=True)
+    old_design = _nets_design(source, topology, resolver)
     try:
         sheet = read_table_sheet(table, table_name, Path(path).name,
                                  cfio.dumps(old_design).encode("utf-8"),
@@ -618,13 +638,13 @@ def _prove_sheet(data: bytes, path, resolver: Resolver, old: Mapping, nets,
                  phrases: Mapping[str, str] = _SHEET_PHRASES) -> None:
     text, _ = decode(data)
     source, findings = check_text(text, path)
-    topology = plan(source) if source is not None and not findings else None
+    topology = plan(source, unplaced=True) if source is not None and not findings else None
     if topology is None or topology.refusals:
         found = findings or topology.refusals
         raise EditRefused([EditFinding("not_expressible", f.line, None,
                                        f"The file cannot hold {phrases['edit']}: {f.message}")
                            for f in found])
-    got = elaborate(build(source, topology, resolver))
+    got = _nets_design(source, topology, resolver)
     outside = lambda d: {k: v for k, v in d.items() if k != "netlist"}  # noqa: E731
     if _connectivity(got["netlist"]["nets"]) != _connectivity(nets) or outside(got) != outside(old):
         raise SystemSpecError(f"{path}: the patched file does not elaborate to "

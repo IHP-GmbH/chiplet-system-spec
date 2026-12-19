@@ -79,3 +79,12 @@ def test_a_pin_the_file_binds_to_the_carrier_is_held(tmp_path, text):
 def test_the_unplaced_pins_stay_as_the_file_has_them(tmp_path):
     sheet = Sheet(tmp_path, HELD)
     assert "unplaced:\n  pins: [U1.CLK]\n" in sheet.write()
+
+
+def test_a_base_whose_dies_the_stated_carrier_cannot_hold_is_not_a_source(tmp_path):
+    small = UNSIZED.replace("top_cell: CF_CARRIER}", "top_cell: CF_CARRIER, size: [10, 10]}")
+    assert small != UNSIZED
+    sheet = Sheet(tmp_path / "sheet", small)
+    table = Table(tmp_path / "table", small)
+    assert {code for code, _ in sheet.refusal()} == {"not_a_source"}
+    assert {code for code, _, _ in table.found()} == {"not_a_source"}
