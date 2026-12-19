@@ -285,7 +285,7 @@
       "required": ["interposer", "interconnect"],
       "x-capability-set": ["B"],
       "x-capability-optional": true,
-      "description": "Set B, optional, since 1.1. The interposer and interconnect adapters a new system file names, by registry id. Without it the package checks pass and a create from the package is refused.",
+      "description": "Set B, optional, since 1.1. The interposer and interconnect adapters a new system file names, by registry id. The package checks pass without it; a create that needs it says so.",
       "properties": {
         "interposer": {"$ref": "#/$defs/registry_id"},
         "interconnect": {"$ref": "#/$defs/registry_id"}
@@ -293,7 +293,7 @@
     },
     "default_top_cell": {
       "type": "string",
-      "minLength": 1,
+      "pattern": "^[^\\s]+(?![\\s\\S])",
       "x-capability-set": ["B"],
       "x-capability-optional": true,
       "description": "Set B, optional, since 1.1. The carrier's top cell a new system file names when none is given."

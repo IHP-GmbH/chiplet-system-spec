@@ -236,8 +236,20 @@ def test_unknown_member_at_this_minor_is_refused(package):
     assert _refusal(package) == "PACKAGE_SCHEMA_INVALID"
 
 
+def _higher_minor():
+    major, minor = tp.SUPPORTED_TECHNOLOGY_PACKAGE_VERSION.split(".")
+    return f"{major}.{int(minor) + 1}"
+
+
+def test_unknown_member_at_a_lower_minor_is_refused(package):
+    """Only a higher minor may carry members this reader does not know."""
+    _edit_manifest(package, lambda m: m.update(schema_version="1.0", future_member={"path": "x"}))
+    assert _refusal(package) == "PACKAGE_SCHEMA_INVALID"
+
+
 def test_unknown_member_at_a_higher_minor_is_ignored_and_reported(package):
-    _edit_manifest(package, lambda m: m.update(schema_version="1.2", future_member={"path": "x"}))
+    _edit_manifest(package, lambda m: m.update(schema_version=_higher_minor(),
+                                               future_member={"path": "x"}))
     seen = []
     with pytest.warns(ContractVersionWarning):
         report = tp.check_package(package, on_warn=seen.append)
@@ -784,7 +796,7 @@ def test_command_refuses_a_requirement_it_cannot_judge(package, require):
 
 
 def test_command_prints_a_higher_minor_warning_once(package, capsys):
-    _edit_manifest(package, lambda m: m.update(schema_version="1.2"))
+    _edit_manifest(package, lambda m: m.update(schema_version=_higher_minor()))
     assert tp.main([str(package)]) == 0
     assert capsys.readouterr().err.count("newer than the supported") == 1
 
@@ -886,17 +898,17 @@ def test_a_default_profile_that_is_not_a_profile_fails_set_a(package):
         ("PACKAGE_DEFAULT_PROFILE", "external.default_profile")]
 
 
-def test_a_profile_is_a_member_path(package):
-    """A profile file travels with the package: one that names nothing, or
-    leads out of the root, is a member-path finding."""
+@pytest.mark.parametrize("break_it, message_id", [
+    (lambda root: (root / PROFILE).unlink(), "PACKAGE_MEMBER_MISSING"),
+    (lambda root: _edit_manifest(root, lambda m: m["external"]["wire_bond"]["profiles"].update(
+        synthetic_wire_bond_v0="../outside.json")), "PACKAGE_MEMBER_PATH"),
+], ids=["names-nothing", "out-of-the-root"])
+def test_a_profile_is_a_member_path(package, break_it, message_id):
+    """A profile file travels with the package."""
     _with_create_members(package)
-    (package / PROFILE).unlink()
+    break_it(package)
     where = "external.wire_bond.profiles.synthetic_wire_bond_v0"
-    assert _only(tp.check_package(package), "A") == [("PACKAGE_MEMBER_MISSING", where)]
-    _with_create_members(package)
-    _edit_manifest(package, lambda m: m["external"]["wire_bond"]["profiles"].update(
-        synthetic_wire_bond_v0="../outside.json"))
-    assert _only(tp.check_package(package), "A") == [("PACKAGE_MEMBER_PATH", where)]
+    assert _only(tp.check_package(package), "A") == [(message_id, where)]
 
 
 def test_an_adapter_id_may_be_any_registry_id(package):
@@ -914,12 +926,13 @@ def test_an_adapter_id_may_be_any_registry_id(package):
     lambda m: m.update(adapters={"interposer": "synthetic_carrier", "interconnect": "x",
                                  "other": "y"}),
     lambda m: m.update(default_top_cell=""),
+    lambda m: m.update(default_top_cell="two words"),
     lambda m: m.update(adapters={"interposer": "adapters/intm4tm2", "interconnect": "x"}),
     lambda m: m.update(adapters={"interposer": "x", "interconnect": "../x"}),
     lambda m: m["external"]["wire_bond"].update(profiles={}),
     lambda m: m["external"]["wire_bond"].update(default_profile="synthetic_wire_bond_v0"),
     lambda m: m["external"].pop("wire_bond"),
-], ids=["empty-method", "one-adapter", "third-adapter", "empty-top-cell", "adapter-path",
+], ids=["empty-method", "one-adapter", "third-adapter", "empty-top-cell", "spaced-top-cell", "adapter-path",
         "adapter-up-path", "no-profiles", "default-under-the-method", "default-and-no-method"])
 def test_a_create_member_of_the_wrong_shape_is_refused(package, edit):
     _with_create_members(package)

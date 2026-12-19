@@ -200,7 +200,8 @@ _EXTERNAL_LAYER_ROLES = ("opening_layer", "pad_layer")
 
 
 def _external_methods(external: Dict[str, Any]) -> Dict[str, Any]:
-    """The connection methods of ``external``, without its default profile."""
+    """The connection methods of ``external``, without its default profile.
+    Every reader of ``external`` goes through here."""
     return {key: value for key, value in external.items() if key != "default_profile"}
 
 #: Keys of the stack file that consumers read for the body and the mount plane.
@@ -613,8 +614,9 @@ class _Checker:
         self.check_layer_sheet()
         self.check_stack()
         self.check_pairs()
+        self.check_default_method()
+        self.check_default_profile()
         self.check_routing(variants, names)
-        self.check_defaults()
         self.check_resistances(variants)
         self.check_escape(variants, names)
         self.check_em_limits()
@@ -726,26 +728,6 @@ class _Checker:
                  f"{major}.{min_minor} or a later minor of major {major}")
         return False
 
-    def check_defaults(self) -> None:
-        """Each default a new system file takes names one of the package's
-        own entries. The ids themselves resolve only through the registry."""
-        attach = self.manifest.get("attach") or {}
-        method = attach.get("default_method")
-        if method is not None and method not in attach["methods"]:
-            self.add("PACKAGE_DEFAULT_METHOD", "A", "attach.default_method",
-                     f"{method!r} is not one of the attach methods "
-                     f"({', '.join(attach['methods'])})")
-        external = self.manifest.get("external") or {}
-        profile = external.get("default_profile")
-        # One method is modelled, so a profile id is unique across methods by
-        # construction; a second method brings the check that it stays so.
-        profiles = {pid for method in _external_methods(external).values()
-                    for pid in method.get("profiles", {})}
-        if profile is not None and profile not in profiles:
-            self.add("PACKAGE_DEFAULT_PROFILE", "A", "external.default_profile",
-                     f"{profile!r} is not one of the profiles "
-                     f"({', '.join(sorted(profiles)) or 'none listed'})")
-
     def check_routing(self, variants: Dict[str, _Variant], names: Dict[str, List[str]]) -> None:
         routing = self.manifest.get("routing")
         if routing is None:
@@ -853,6 +835,28 @@ class _Checker:
             return (f"{name} has no routability.route_layers entry with preferred "
                     f"direction {axis}")
         return None
+
+    # Defaults a new system file takes (set A, since 1.1) ----------------------
+
+    def check_default_method(self) -> None:
+        attach = self.manifest.get("attach") or {}
+        default = attach.get("default_method")
+        if default is not None and default not in attach["methods"]:
+            self.add("PACKAGE_DEFAULT_METHOD", "A", "attach.default_method",
+                     f"{default!r} is not one of the attach methods "
+                     f"({', '.join(attach['methods'])})")
+
+    def check_default_profile(self) -> None:
+        """One default across the methods. While only wire_bond is modelled,
+        a profile id is unique across methods by construction."""
+        external = self.manifest.get("external") or {}
+        default = external.get("default_profile")
+        profiles = {pid for spec in _external_methods(external).values()
+                    for pid in spec.get("profiles", {})}
+        if default is not None and default not in profiles:
+            self.add("PACKAGE_DEFAULT_PROFILE", "A", "external.default_profile",
+                     f"{default!r} is not one of the profiles "
+                     f"({', '.join(sorted(profiles)) or 'none listed'})")
 
     # Layer sheet, stack and pairs (set A) -------------------------------------
 

@@ -297,26 +297,28 @@ three disagree.
 The technology package manifest (`libs.tech/adk/technology.json`, schema
 `technology_package.schema.json`, read by `chiplet_format_io.technology_package`)
 starts at `"1.0"` and follows the same rule. Its reader refuses another major, and
-at a higher minor of `1.0` it ignores and reports each unknown top-level member
-before the schema check, so a later minor may add a member and an older reader
-still judges the sets it knows. A key added inside an existing member needs the
+at a higher minor than its own it ignores and reports each unknown top-level
+member before the schema check, so a later minor may add a member and an older
+reader still judges the sets it knows. A key added inside an existing member needs the
 reader's next minor, because those objects are closed. The routing descriptors a
 package names keep their own version, interposer-pnr's: the manifest states the
 range it accepts, and a descriptor outside it fails set A rather than refusing
 the package.
 
-Minor `"1.1"` adds the values a new system file takes from its carrier's
-package, all optional: `attach.default_method` (one of `attach.methods`, else
+Minor `"1.1"` adds the values a new system file takes from its carrier's package,
+all optional: `attach.default_method` (one of `attach.methods`, else
 `PACKAGE_DEFAULT_METHOD` fails set A), `external.wire_bond.profiles` (profile id
 to a file inside the package, checked as every member path is) with
 `external.default_profile` (one of the methods' profiles, else
-`PACKAGE_DEFAULT_PROFILE`; a profile id is unique across methods), and two new top-level members optional in set B,
-`adapters` (`interposer` and `interconnect`, each an ADK registry id) and
-`default_top_cell`. The default route is the existing
-`routing.default_variant`. A `"1.0"` manifest is still read, by the 1.1 schema.
-A reader at `"1.0"` ignores and reports the two new top-level members, but
-refuses a manifest that states the keys added inside `attach` or `external`,
-so a package writes them only once its readers carry this minor.
+`PACKAGE_DEFAULT_PROFILE`; a profile id is unique across methods, which holds by
+construction while one method is modelled), and two new top-level members optional
+in set B, `adapters` (`interposer` and `interconnect`, each an ADK registry id)
+and `default_top_cell`. The default route is the existing
+`routing.default_variant`. A `"1.0"` manifest is still read, by the 1.1 schema,
+and its stamp is not checked against the keys it states. A reader at `"1.0"`
+ignores and reports the two new top-level members, but refuses a manifest that
+states the keys added inside `attach` or `external`, so a package writes them only
+once its readers carry this minor.
 
 ## Reader releases
 
