@@ -237,7 +237,7 @@ def test_unknown_member_at_this_minor_is_refused(package):
 
 
 def test_unknown_member_at_a_higher_minor_is_ignored_and_reported(package):
-    _edit_manifest(package, lambda m: m.update(schema_version="1.1", future_member={"path": "x"}))
+    _edit_manifest(package, lambda m: m.update(schema_version="1.2", future_member={"path": "x"}))
     seen = []
     with pytest.warns(ContractVersionWarning):
         report = tp.check_package(package, on_warn=seen.append)
@@ -784,7 +784,7 @@ def test_command_refuses_a_requirement_it_cannot_judge(package, require):
 
 
 def test_command_prints_a_higher_minor_warning_once(package, capsys):
-    _edit_manifest(package, lambda m: m.update(schema_version="1.1"))
+    _edit_manifest(package, lambda m: m.update(schema_version="1.2"))
     assert tp.main([str(package)]) == 0
     assert capsys.readouterr().err.count("newer than the supported") == 1
 

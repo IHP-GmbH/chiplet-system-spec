@@ -305,6 +305,19 @@ package names keep their own version, interposer-pnr's: the manifest states the
 range it accepts, and a descriptor outside it fails set A rather than refusing
 the package.
 
+Minor `"1.1"` adds the values a new system file takes from its carrier's
+package, all optional: `attach.default_method` (one of `attach.methods`, else
+`PACKAGE_DEFAULT_METHOD` fails set A), `external.wire_bond.profiles` (profile id
+to a file inside the package, checked as every member path is) with
+`external.wire_bond.default_profile` (one of them, else
+`PACKAGE_DEFAULT_PROFILE`), and two new top-level members optional in set B,
+`adapters` (`interposer` and `interconnect` registry ids) and
+`default_top_cell`. The default route is the existing
+`routing.default_variant`. A `"1.0"` manifest is still read, by the 1.1 schema.
+A reader at `"1.0"` ignores and reports the two new top-level members, but
+refuses a manifest that states the keys added inside `attach` or `external`,
+so a package writes them only once its readers carry this minor.
+
 ## Reader releases
 
 `chiplet_format_io.__version__` / the C++ `READER_RELEASE` is the release of the

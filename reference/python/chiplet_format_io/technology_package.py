@@ -95,7 +95,7 @@ __all__ = [
 MANIFEST_PATH = PurePosixPath("libs.tech/adk/technology.json")
 
 TECHNOLOGY_PACKAGE_SCHEMA = "technology-package"
-SUPPORTED_TECHNOLOGY_PACKAGE_VERSION = "1.0"
+SUPPORTED_TECHNOLOGY_PACKAGE_VERSION = "1.1"
 
 #: The interconnect method registry minor this reader reads a method's pitch and
 #: pad parameters from.
@@ -131,7 +131,8 @@ SET_MEMBERS: Dict[str, Tuple[str, ...]] = {
 #: without ``kicad_template`` the package has no KiCad view, which the report
 #: notes, because the flow still writes a KiCad board.
 OPTIONAL_MEMBERS: Dict[str, str] = {"pcells": "B", "escape_capacity": "A",
-                                    "kicad_template": "B"}
+                                    "kicad_template": "B", "adapters": "B",
+                                    "default_top_cell": "B"}
 
 #: Every message id this module emits, its kind and what it means. A GUI or a
 #: log reader keys on these, so an id is added here before it is used, and
@@ -156,6 +157,8 @@ MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_MEMBER_UNREADABLE": ("finding", "a member file cannot be read or parsed"),
     "PACKAGE_DIGEST_MISMATCH": ("finding", "a descriptor's bytes differ from the recorded sha256"),
     "PACKAGE_DEFAULT_VARIANT": ("finding", "default_variant is not one of the variants"),
+    "PACKAGE_DEFAULT_METHOD": ("finding", "attach.default_method is not one of attach.methods"),
+    "PACKAGE_DEFAULT_PROFILE": ("finding", "external.wire_bond.default_profile is not one of its profiles"),
     "PACKAGE_DESCRIPTOR_VERSION": ("finding", "a descriptor's schema_version is absent or outside the accepted range"),
     "PACKAGE_DESCRIPTOR_READER": ("finding", "a descriptor's requires_reader names another major"),
     "PACKAGE_DESCRIPTOR_DISAGREES": ("finding", "a descriptor's dbu or grid differs from the manifest's"),
@@ -190,6 +193,10 @@ def _home_sets() -> Dict[str, str]:
 
 
 _HOME_SET = _home_sets()
+
+#: The keys of an external method that name a layer of the layer sheet. Its
+#: profiles and their default are files and ids, not layers.
+_EXTERNAL_LAYER_ROLES = ("opening_layer", "pad_layer")
 
 #: Keys of the stack file that consumers read for the body and the mount plane.
 _STACK_KEYS = (("substrate", "thickness_um"), ("beol", "attachment_surface_z_um"))
@@ -363,7 +370,10 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
         raise TechnologyPackageError("PACKAGE_SCHEMA_VERSION", str(exc)) from exc
 
     schema = _schema()
-    if version != SUPPORTED_TECHNOLOGY_PACKAGE_VERSION:
+    # Only a higher minor may carry members this reader does not know; an
+    # older minor is read by this minor's schema, whose additions are optional.
+    if _parse_contract_version(version) > _parse_contract_version(
+            SUPPORTED_TECHNOLOGY_PACKAGE_VERSION):
         known = schema["properties"]
         for key in sorted(set(manifest) - set(known)):
             _warn(f"{path}: member {key!r} is not known to technology package "
@@ -599,6 +609,7 @@ class _Checker:
         self.check_stack()
         self.check_pairs()
         self.check_routing(variants, names)
+        self.check_defaults()
         self.check_resistances(variants)
         self.check_escape(variants, names)
         self.check_em_limits()
@@ -709,6 +720,23 @@ class _Checker:
                  f"schema_version {descriptor.get('schema_version')!r} is not "
                  f"{major}.{min_minor} or a later minor of major {major}")
         return False
+
+    def check_defaults(self) -> None:
+        """Each default a new system file takes names one of the package's
+        own entries. The ids themselves resolve only through the registry."""
+        attach = self.manifest.get("attach") or {}
+        method = attach.get("default_method")
+        if method is not None and method not in attach["methods"]:
+            self.add("PACKAGE_DEFAULT_METHOD", "A", "attach.default_method",
+                     f"{method!r} is not one of the attach methods "
+                     f"({', '.join(attach['methods'])})")
+        wire_bond = (self.manifest.get("external") or {}).get("wire_bond") or {}
+        profile = wire_bond.get("default_profile")
+        profiles = wire_bond.get("profiles", {})
+        if profile is not None and profile not in profiles:
+            self.add("PACKAGE_DEFAULT_PROFILE", "A", "external.wire_bond.default_profile",
+                     f"{profile!r} is not one of the profiles "
+                     f"({', '.join(sorted(profiles)) or 'none listed'})")
 
     def check_routing(self, variants: Dict[str, _Variant], names: Dict[str, List[str]]) -> None:
         routing = self.manifest.get("routing")
@@ -834,7 +862,8 @@ class _Checker:
                   for name in (p.findtext("name") for p in tree.getroot().iter("properties"))
                   if name}
         for method, spec in sorted(self.manifest["external"].items()):
-            for role, name in sorted(spec.items()):
+            for role in _EXTERNAL_LAYER_ROLES:
+                name = spec[role]
                 if name not in layers:
                     self.add("PACKAGE_LAYER_UNKNOWN", "A", f"external.{method}.{role}",
                              f"{name!r} is not a layer of the package's layer sheet")

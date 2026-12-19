@@ -91,6 +91,10 @@
           "minItems": 1,
           "uniqueItems": true,
           "items": {"$ref": "#/$defs/name"}
+        },
+        "default_method": {
+          "$ref": "#/$defs/name",
+          "description": "Since 1.1. The method a new system file gives a die when neither the die nor its sheet names one. One of methods."
         }
       }
     },
@@ -107,7 +111,18 @@
           "required": ["pad_layer", "opening_layer"],
           "properties": {
             "pad_layer": {"$ref": "#/$defs/layer_name"},
-            "opening_layer": {"$ref": "#/$defs/layer_name"}
+            "opening_layer": {"$ref": "#/$defs/layer_name"},
+            "profiles": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {"$ref": "#/$defs/name"},
+              "additionalProperties": {"$ref": "#/$defs/member_path"},
+              "description": "Since 1.1. The wire-bond profiles the package ships, by id, each a file inside the package."
+            },
+            "default_profile": {
+              "$ref": "#/$defs/name",
+              "description": "Since 1.1. The profile a new system file takes for its external pads. A key of profiles."
+            }
           }
         }
       }
@@ -263,6 +278,25 @@
           }
         }
       ]
+    },
+    "adapters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["interposer", "interconnect"],
+      "x-capability-set": ["B"],
+      "x-capability-optional": true,
+      "description": "Set B, optional, since 1.1. The interposer and interconnect adapters a new system file names, by registry id. Without it the package checks pass and a create from the package is refused.",
+      "properties": {
+        "interposer": {"$ref": "#/$defs/name"},
+        "interconnect": {"$ref": "#/$defs/name"}
+      }
+    },
+    "default_top_cell": {
+      "type": "string",
+      "minLength": 1,
+      "x-capability-set": ["B"],
+      "x-capability-optional": true,
+      "description": "Set B, optional, since 1.1. The carrier's top cell a new system file names when none is given."
     },
     "pcells": {
       "type": "object",
