@@ -1,0 +1,11 @@
+{
+  "description": "Synthetic carrier pad rules, a conformance fixture that describes no process. The values are invented.",
+  "version": "0.1.0",
+  "rules": {
+    "pad_opening_enclosure": 2.5,
+    "pad_opening_min": 60,
+    "pad_opening_max": 100,
+    "pad_opening_space": 50,
+    "pad_opening_to_edge": 50
+  }
+}
