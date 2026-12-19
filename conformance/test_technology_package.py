@@ -826,3 +826,89 @@ def test_a_validator_defect_is_not_a_failing_set(package, tmp_path, monkeypatch,
     assert tp.main([str(package), "--report", str(out)]) == 3
     assert "PACKAGE_VALIDATOR_FAILED: RuntimeError: planted" in capsys.readouterr().err
     assert json.loads(out.read_text())["refused"]["message_id"] == "PACKAGE_VALIDATOR_FAILED"
+
+
+# --- the values a new file takes from the package (1.1) -------------------------
+
+PROFILE = "libs.tech/adk/profiles/synthetic_wire_bond_v0.json"
+
+
+def _with_create_members(root):
+    """The package at 1.1, stating every value a new file takes from it: the
+    default attach method, the two adapters, one profile as its default, and
+    a default top cell."""
+    (root / PROFILE).parent.mkdir(parents=True, exist_ok=True)
+    (root / PROFILE).write_text('{"id": "synthetic_wire_bond_v0"}\n')
+
+    def edit(m):
+        m["schema_version"] = "1.1"
+        m["attach"]["default_method"] = m["attach"]["methods"][0]
+        m["adapters"] = {"interposer": "synthetic_carrier", "interconnect": "vendorx_microbump"}
+        m["external"]["wire_bond"]["profiles"] = {"synthetic_wire_bond_v0": PROFILE}
+        m["external"]["wire_bond"]["default_profile"] = "synthetic_wire_bond_v0"
+        m["default_top_cell"] = "synthetic_carrier_top"
+
+    _edit_manifest(root, edit)
+
+
+def test_this_reader_reads_the_minor_that_adds_the_create_members():
+    assert tp.SUPPORTED_TECHNOLOGY_PACKAGE_VERSION == "1.1"
+
+
+def test_a_package_stating_the_create_members_passes_every_set_with_no_warning(package):
+    """The members are read at their own minor, not ignored as a newer one."""
+    _with_create_members(package)
+    seen = []
+    report = tp.check_package(package, on_warn=seen.append)
+    assert seen == []
+    assert all(report.passes(name) for name in tp.SET_MEMBERS), {
+        name: _ids(report, name) for name in tp.SET_MEMBERS}
+
+
+def test_a_package_without_the_create_members_still_passes(package):
+    """Every member is optional: a 1.0 package is read as it is today."""
+    report = tp.check_package(package)
+    assert all(report.passes(name) for name in tp.SET_MEMBERS)
+    assert "default_method" not in _manifest(package)["attach"]
+
+
+def test_a_default_method_that_is_not_an_attach_method_fails_set_a(package):
+    _with_create_members(package)
+    _edit_manifest(package, lambda m: m["attach"].update(default_method="no_such_method"))
+    assert _only(tp.check_package(package), "A") == [
+        ("PACKAGE_DEFAULT_METHOD", "attach.default_method")]
+
+
+def test_a_default_profile_that_is_not_a_profile_fails_set_a(package):
+    _with_create_members(package)
+    _edit_manifest(package, lambda m: m["external"]["wire_bond"].update(
+        default_profile="no_such_profile"))
+    assert _only(tp.check_package(package), "A") == [
+        ("PACKAGE_DEFAULT_PROFILE", "external.wire_bond.default_profile")]
+
+
+def test_a_profile_is_a_member_path(package):
+    """A profile file travels with the package: one that names nothing, or
+    leads out of the root, is a member-path finding."""
+    _with_create_members(package)
+    (package / PROFILE).unlink()
+    where = "external.wire_bond.profiles.synthetic_wire_bond_v0"
+    assert _only(tp.check_package(package), "A") == [("PACKAGE_MEMBER_MISSING", where)]
+    _with_create_members(package)
+    _edit_manifest(package, lambda m: m["external"]["wire_bond"]["profiles"].update(
+        synthetic_wire_bond_v0="../outside.json"))
+    assert _only(tp.check_package(package), "A") == [("PACKAGE_MEMBER_PATH", where)]
+
+
+@pytest.mark.parametrize("edit", [
+    lambda m: m["attach"].update(default_method=""),
+    lambda m: m.update(adapters={"interposer": "synthetic_carrier"}),
+    lambda m: m.update(adapters={"interposer": "synthetic_carrier", "interconnect": "x",
+                                 "other": "y"}),
+    lambda m: m.update(default_top_cell=""),
+    lambda m: m["external"]["wire_bond"].update(profiles={}),
+], ids=["empty-method", "one-adapter", "third-adapter", "empty-top-cell", "no-profiles"])
+def test_a_create_member_of_the_wrong_shape_is_refused(package, edit):
+    _with_create_members(package)
+    _edit_manifest(package, edit)
+    assert _refusal(package) == "PACKAGE_SCHEMA_INVALID"
