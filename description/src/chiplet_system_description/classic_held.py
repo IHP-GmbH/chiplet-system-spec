@@ -62,6 +62,7 @@ class Held:
 
 
 def held_dies(source: Optional[Source]) -> Dict[str, Held]:
+    """Each die the file draws, by id; none when there is no file yet."""
     if source is None:
         return {}
     stated = stated_ports(source)

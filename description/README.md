@@ -80,6 +80,7 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   keeps each die's placement under its id (a new folder is a note), and a bus or a
   range of links the file writes while the sheet still draws it; the same
   sheet read again writes nothing.
+  `classic_held.py` holds what the file says of the dies it already draws.
   It also keeps what the file itself leaves open, for a die the file already
   draws under the same id, whatever its folder: a port the file states in no
   block stays unwired while the sheet leaves its pins bare, and an empty

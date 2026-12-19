@@ -132,7 +132,7 @@ from .connectivity import (
     load_form,
     refusal,
 )
-from .classic_held import fill_blanks, held_dies
+from .classic_held import Port, fill_blanks, held_dies
 from .errors import SystemSpecError
 from .model import PortRef
 from .source.elaborate import Resolver
@@ -160,7 +160,6 @@ from .source.rail_requirement import RailRequirement
 from .source.unplaced import PLACE
 
 Terminal = Tuple[str, str]
-Port = Tuple[str, str]  # (instance, port name)
 #: A thickness as written: a plain decimal of um, checked above 0 apart.
 _THICKNESS = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 #: How a classic sheet edits its project file (:func:`.source.lift.item_edits`):

@@ -22,6 +22,8 @@ ZERO = Held(frozenset(), Written("dies/ECHO", "cupillar", Decimal("0")))
     (STATED, "dies/ECHO", "flip", None, ("flip", Decimal("725.5"), False)),
     (STATED, "dies/ECHO", None, None, ("cupillar", Decimal("725.5"), False)),
     (OPEN, "dies/ECHO", None, None, ("cupillar", None, True)),
+    # a thickness the sheet writes wins over one the file leaves open
+    (OPEN, "dies/ECHO", None, "700", ("cupillar", "700", False)),
     # the file states 0 (the format allows it): a blank keeps it, as written
     (ZERO, "dies/ECHO", None, None, ("cupillar", Decimal("0"), False)),
     # another folder: a new die, but what the file leaves open stays open
@@ -30,6 +32,6 @@ ZERO = Held(frozenset(), Written("dies/ECHO", "cupillar", Decimal("0")))
     # a die the file does not draw
     (None, "dies/ECHO", None, None, (None, None, False)),
 ], ids=["both_stated", "method_kept", "thickness_kept", "both_kept", "open_kept",
-        "zero_kept", "moved_stated", "moved_open", "new"])
+        "open_written", "zero_kept", "moved_stated", "moved_open", "new"])
 def test_fill_blanks(held, die, method, thickness, expected):
     assert fill_blanks(held, die, method, thickness) == expected
