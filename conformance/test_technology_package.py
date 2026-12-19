@@ -79,6 +79,12 @@ def _only(report, set_name):
     return _ids(report, set_name)
 
 
+def _sheet_names(root):
+    """The layer names of the package's layer sheet."""
+    sheet = ET.parse(root / _manifest(root)["layer_properties"]["lyp"])
+    return {p.findtext("name") for p in sheet.getroot().iter("properties")}
+
+
 def _refusal(root):
     with pytest.raises(tp.TechnologyPackageError) as caught:
         tp.check_package(root)
@@ -846,14 +852,14 @@ def test_a_validator_defect_is_not_a_failing_set(package, tmp_path, monkeypatch,
 # --- the values a new file takes from the package (1.1) -------------------------
 
 PROFILE = "libs.tech/adk/profiles/synthetic_wire_bond_v0.json"
-
-
 RULES = "libs.tech/adk/pad_rules.json"
+CREATE_KEYS = (("attach", "default_method"), ("adapters",), ("external", "default_profile"),
+               ("external", "wire_bond", "profiles"))
 
 
-def _with_create_members(root):
-    """The package stating every value a new file takes from it. The fixture
-    states all but a default top cell, which is added here."""
+def _with_default_top_cell(root):
+    """The fixture states every value a new file takes from it but a default
+    top cell, which it has no cell to name; a test of that member adds one."""
     _edit_manifest(root, lambda m: m.update(default_top_cell="synthetic_carrier_top"))
 
 
@@ -861,20 +867,25 @@ def _without_create_members(root):
     """The package as a 1.0 one: none of the values a new file takes."""
     def edit(m):
         m["schema_version"] = "1.0"
-        del m["attach"]["default_method"], m["adapters"], m["external"]["default_profile"]
-        del m["external"]["wire_bond"]["profiles"]
+        for *parents, key in CREATE_KEYS:
+            node = m
+            for parent in parents:
+                node = node[parent]
+            node.pop(key)
 
     _edit_manifest(root, edit)
 
 
-def _profile():
-    return json.loads((FIXTURE / PROFILE).read_text())
+def _has(manifest, keys):
+    node = manifest
+    for key in keys:
+        if not isinstance(node, dict) or key not in node:
+            return False
+        node = node[key]
+    return True
 
 
-def test_the_synthetic_carrier_states_the_values_a_new_file_takes():
-    """Its own method, adapters and profile: none of them the reference
-    carrier's. vendorx_microbump's fab anchor is the reference carrier's, so
-    the interposer adapter is not derived from the method, as it is there."""
+def test_the_synthetic_carrier_states_every_create_value_under_its_own_names():
     manifest = _manifest(FIXTURE)
     assert manifest["schema_version"] == "1.1"
     assert manifest["attach"]["default_method"] == "vendorx_microbump"
@@ -884,41 +895,25 @@ def test_the_synthetic_carrier_states_the_values_a_new_file_takes():
     assert manifest["external"]["default_profile"] == "synthetic_wire_bond_v0"
 
 
-def test_the_synthetic_profile_draws_on_the_layers_this_package_names():
-    """The profile's pad metal is the package's wire-bond pad layer and its
-    opening the package's opening layer, each as a drawing layer of the
-    package's sheet. The pad marker is the opening: the synthetic process has
-    no marker layer of its own."""
-    manifest, profile = _manifest(FIXTURE), _profile()
+def test_the_synthetic_profile_is_wired_to_this_package():
+    """The profile's format is its reader's (packaging-flow), not this spec's.
+    What the package owns is checked: the profile names this package's layer
+    sheet and a rules file of it, its pad metal and opening are the drawing
+    layers of the package's wire-bond layers, every layer it names is in the
+    sheet, and every rule key it reads is in the rules file."""
+    manifest = _manifest(FIXTURE)
+    profile = json.loads((FIXTURE / PROFILE).read_text())
     wire_bond = manifest["external"]["wire_bond"]
-    assert (profile["schema"], profile["version"]) == ("chiplet-flow-terminal-profile", "0.3")
     assert profile["id"] == "synthetic_wire_bond_v0"
     assert profile["pdk_layers"] == manifest["layer_properties"]["lyp"]
-    assert profile["layer"]["value"] == wire_bond["pad_layer"]
-    assert profile["gds_layers"] == {
-        "metal": f"{wire_bond['pad_layer']}.drawing",
-        "pad_mark": f"{wire_bond['opening_layer']}.drawing",
-        "opening": f"{wire_bond['opening_layer']}.drawing",
-        "boundary": "Outline.drawing"}
-    sheet = ET.parse(FIXTURE / profile["pdk_layers"])
-    names = {p.findtext("name") for p in sheet.getroot().iter("properties")}
-    assert set(profile["gds_layers"].values()) <= names
-
-
-def test_the_synthetic_pad_rules_hold_the_profiles_pads():
-    """The rule keys the profile reads are in its rules file, and its assumed
-    pad, pitch and edge clearance keep the opening inside them, computed as
-    packaging-flow's terminal profile reader computes it."""
-    profile = _profile()
     assert profile["pdk_rules"] == RULES
+    assert profile["layer"]["value"] == wire_bond["pad_layer"]
+    layers = profile["gds_layers"]
+    assert (layers["metal"], layers["opening"]) == (
+        f"{wire_bond['pad_layer']}.drawing", f"{wire_bond['opening_layer']}.drawing")
+    assert sorted(set(layers.values()) - _sheet_names(FIXTURE)) == []
     rules = json.loads((FIXTURE / RULES).read_text())["rules"]
-    value = {role: rules[key] for role, key in profile["pdk"].items()}
-    size, pitch, edge = (profile[k]["assumed"] for k in
-                         ("pad_size_um", "pitch_um", "edge_clearance_um"))
-    opening = size - 2 * value["opening_enclosure"]
-    assert value["opening_min"] <= opening <= value["opening_max"]
-    assert pitch - opening >= value["opening_space"]
-    assert edge + value["opening_enclosure"] >= value["opening_to_edge"]
+    assert sorted(set(profile["pdk"].values()) - set(rules)) == []
 
 
 def test_this_reader_reads_the_minor_that_adds_the_create_members():
@@ -927,7 +922,7 @@ def test_this_reader_reads_the_minor_that_adds_the_create_members():
 
 def test_a_package_stating_the_create_members_passes_every_set_with_no_warning(package):
     """The members are read at their own minor, not ignored as a newer one."""
-    _with_create_members(package)
+    _with_default_top_cell(package)
     seen = []
     report = tp.check_package(package, on_warn=seen.append)
     assert seen == []
@@ -938,20 +933,22 @@ def test_a_package_stating_the_create_members_passes_every_set_with_no_warning(p
 def test_a_package_without_the_create_members_still_passes(package):
     """Every member is optional: a 1.0 package is read as it is today."""
     _without_create_members(package)
-    report = tp.check_package(package)
+    manifest = _manifest(package)
+    assert manifest["schema_version"] == "1.0"
+    assert [keys for keys in CREATE_KEYS if _has(manifest, keys)] == []
+    seen = []
+    report = tp.check_package(package, on_warn=seen.append)
+    assert seen == []
     assert all(report.passes(name) for name in tp.SET_MEMBERS)
-    assert "default_method" not in _manifest(package)["attach"]
 
 
 def test_a_default_method_that_is_not_an_attach_method_fails_set_a(package):
-    _with_create_members(package)
     _edit_manifest(package, lambda m: m["attach"].update(default_method="no_such_method"))
     assert _only(tp.check_package(package), "A") == [
         ("PACKAGE_DEFAULT_METHOD", "attach.default_method")]
 
 
 def test_a_default_profile_that_is_not_a_profile_fails_set_a(package):
-    _with_create_members(package)
     _edit_manifest(package, lambda m: m["external"].update(default_profile="no_such_profile"))
     assert _only(tp.check_package(package), "A") == [
         ("PACKAGE_DEFAULT_PROFILE", "external.default_profile")]
@@ -964,7 +961,6 @@ def test_a_default_profile_that_is_not_a_profile_fails_set_a(package):
 ], ids=["names-nothing", "out-of-the-root"])
 def test_a_profile_is_a_member_path(package, break_it, message_id):
     """A profile file travels with the package."""
-    _with_create_members(package)
     break_it(package)
     where = "external.wire_bond.profiles.synthetic_wire_bond_v0"
     assert _only(tp.check_package(package), "A") == [(message_id, where)]
@@ -972,7 +968,6 @@ def test_a_profile_is_a_member_path(package, break_it, message_id):
 
 def test_an_adapter_id_may_be_any_registry_id(package):
     """The adapters are registry ids, which may carry capitals, dots and dashes."""
-    _with_create_members(package)
     _edit_manifest(package, lambda m: m.update(
         adapters={"interposer": "IntM4TM2", "interconnect": "ihp-cupillar.v2"}))
     report = tp.check_package(package)
@@ -994,6 +989,6 @@ def test_an_adapter_id_may_be_any_registry_id(package):
 ], ids=["empty-method", "one-adapter", "third-adapter", "empty-top-cell", "spaced-top-cell", "adapter-path",
         "adapter-up-path", "no-profiles", "default-under-the-method", "default-and-no-method"])
 def test_a_create_member_of_the_wrong_shape_is_refused(package, edit):
-    _with_create_members(package)
+    _with_default_top_cell(package)
     _edit_manifest(package, edit)
     assert _refusal(package) == "PACKAGE_SCHEMA_INVALID"

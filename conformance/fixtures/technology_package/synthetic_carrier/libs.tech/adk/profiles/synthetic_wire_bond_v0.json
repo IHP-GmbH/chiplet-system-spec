@@ -6,7 +6,7 @@
   "pdk_layers": "libs.tech/klayout/tech/synthetic_carrier.lyp",
   "io_class": {"value": "wire_bond", "source": "format enum"},
   "layer":    {"value": "R2", "source": "external.wire_bond.pad_layer of this package"},
-  "gds_layers": {"metal": "R2.drawing", "pad_mark": "Opening.drawing",
+  "gds_layers": {"metal": "R2.drawing", "pad_mark": "R2.pin",
                  "opening": "Opening.drawing", "boundary": "Outline.drawing"},
   "shape":    {"value": "square", "source": "the only shape the checks know"},
   "pad_size_um":       {"assumed": 80,  "why": "synthetic value, no process"},
