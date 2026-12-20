@@ -17,7 +17,8 @@ import shutil
 
 import pytest
 
-from chiplet_system_description.classic_import import _stated_ports, classic_edits
+from chiplet_system_description.classic_held import stated_ports
+from chiplet_system_description.classic_import import classic_edits
 from chiplet_system_description.classic_view import ClassicViewRefused, classic_view
 from chiplet_system_description.connectivity import CLASSIC, load_form
 from chiplet_system_description.source.document import check_text
@@ -101,7 +102,7 @@ def test_the_import_and_the_planner_agree_on_what_the_file_states():
     topology = plan(source, unplaced=True)
     ports = {(die.id, port.name) for die in source.dies
              for port in topology.folders[die.id].ports}
-    assert _stated_ports(source) & ports == set(topology.accounted) & ports
+    assert stated_ports(source) & ports == set(topology.accounted) & ports
     assert ports - set(topology.accounted) == {("U1", "DBG")}
 
 

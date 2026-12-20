@@ -10,6 +10,7 @@ import pytest
 from chiplet_system_description.source.compare import import_changes
 from chiplet_system_description.source.edit import EditRefused, patch_system, schematic_edits
 
+from tests.source_dies import ECHO, write_die
 from tests.test_classic_import import two_die
 from tests.test_source_plan import Resolver
 
@@ -57,6 +58,9 @@ def test_crossed_lanes_and_a_thickness_are_listed_before_anything_is_written(tmp
 def test_a_sheet_the_file_cannot_hold_is_refused_as_the_edits_are(tmp_path):
     d = two_die(tmp_path)
     d.write()
-    d.fields("U2", thickness=None)   # a stated thickness blanked
+    # A die moved to another folder is a new die: a blank thickness there
+    # takes nothing from the file.
+    write_die(tmp_path / "dies" / "ECHO_B", "ECHO", ECHO)
+    d.fields("U2", die="dies/ECHO_B", thickness=None)
     with pytest.raises(EditRefused):
         _lift(d)

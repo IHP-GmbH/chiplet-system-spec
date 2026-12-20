@@ -55,12 +55,15 @@ What the sheet says:
   line, unless its pads share one name (``open_shared_pads``: connect it or
   tie it to a rail). A flag on no pin of its symbol is ``unknown_terminal``,
   as a net's endpoint is.
-- Read into its project file, a die the file already draws from the same
-  folder keeps what the file leaves open. A port the file states in no block
-  (:func:`_stated_ports`), every pin of which the sheet leaves bare, is still
-  unwired: no edit. An empty ``Thickness_um`` on such a die, where the file
-  leaves the thickness open, stays open. A stated port left bare, a stated
-  thickness blanked, and a die new on the sheet are refused as above.
+- Read into its project file, a die the file already draws keeps what the
+  file leaves open, whatever its folder: a port the file states in no block,
+  every pin of which the sheet leaves bare, is still unwired (no edit), and
+  an empty ``Thickness_um`` where the file gives no thickness stays open. An
+  empty ``Method`` or ``Thickness_um`` on a die drawn from the same folder
+  keeps the file's value. A stated port left bare is refused as above, and
+  so is an empty field the file states a value for on a die moved to another
+  folder (a moved die is a new die), or on a die new on the sheet
+  (:mod:`.classic_held`).
 - Passed a previous form, the one that produced the current source, a symbol
   whose ``instance_id`` (its ``key`` on a KiCad form) that form has under
   another reference is ``reference_changed`` (set the reference back). A tool
@@ -129,6 +132,7 @@ from .connectivity import (
     load_form,
     refusal,
 )
+from .classic_held import Port, fill_blanks, held_dies
 from .errors import SystemSpecError
 from .model import PortRef
 from .source.elaborate import Resolver
@@ -156,7 +160,6 @@ from .source.rail_requirement import RailRequirement
 from .source.unplaced import PLACE
 
 Terminal = Tuple[str, str]
-Port = Tuple[str, str]  # (instance, port name)
 #: A thickness as written: a plain decimal of um, checked above 0 apart.
 _THICKNESS = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 #: How a classic sheet edits its project file (:func:`.source.lift.item_edits`):
@@ -242,41 +245,6 @@ def _natural_pair(item: Tuple[str, Any]):
     return natural(item[0])
 
 
-def _stated_ports(source: Source) -> FrozenSet[Port]:
-    """Every die port the file states in a block: a link, a bus, a rail,
-    ``open``, ``alone``, an external edge or ``unplaced.pins``. A port in
-    none of them is one the file leaves unwired."""
-    refs = [r for link in source.links for r in (link.a, link.b)]
-    refs += [PortRef(end, name) for bus in source.buses for name in bus.ports
-             for end in bus.ends]
-    refs += [r for rail in source.rails for r in rail.ports]
-    refs += [r for item in source.alone + source.open for r in item.refs]
-    entries = [e for edge in (source.external.edges if source.external else ())
-               for e in edge.entries]
-    entries += list(source.unplaced.pins) if source.unplaced else []
-    refs += [e for e in entries if isinstance(e, PortRef)]
-    return frozenset((r.instance, r.port) for r in refs)
-
-
-@dataclass(frozen=True)
-class _Held:
-    """What the project file leaves open on a die it already draws under an
-    id, whatever folder the sheet now draws it from: whether its thickness is
-    open, and the ports it states."""
-
-    thickness_open: bool
-    stated: FrozenSet[str]
-
-
-def _held(source: Optional[Source]) -> Dict[str, _Held]:
-    if source is None:
-        return {}
-    stated = _stated_ports(source)
-    return {d.id: _Held(d.thickness is None,
-                        frozenset(port for inst, port in stated if inst == d.id))
-            for d in source.dies}
-
-
 class PadsDiffer(Exception):
     """The contract's terminals and the inventory do not name the same pads,
     or do not give a pad the same port."""
@@ -348,7 +316,7 @@ class _Reader:
                  source: Optional[Source] = None):
         self.form, self.folder, self.given, self.registry = form, folder, given, registry
         #: The dies the project file draws, as it draws them (none without it).
-        self.held = _held(source)
+        self.held = held_dies(source)
         #: instance_id (a KiCad symbol's key) -> the reference the previous form
         #: had it under. Empty when no previous form was given, which is what
         #: makes the check a no-op.
@@ -508,13 +476,13 @@ class _Reader:
             return
         self.dies[ref] = folder
         self.die_path[ref] = die
-        method, thickness = _field(fields, "Method"), _field(fields, "Thickness_um")
+        method, thickness, still_open = fill_blanks(
+            self.held.get(ref), die, _field(fields, "Method"), _field(fields, "Thickness_um"))
         if method is None:
             self.method_missing(ref, folder)
-        held = self.held.get(ref)
-        if thickness is None and held is not None and held.thickness_open:
+        if still_open or isinstance(thickness, Decimal):
             if method is not None:
-                self.fields[ref] = (method, None)
+                self.fields[ref] = (method, thickness)
             return
         if thickness is None:
             self.refuse("thickness_missing",
