@@ -367,8 +367,7 @@ class _Planner:
         # The first walk to name a port sets its line in accounted.
         self.departed = self._departures()
 
-    def finding(self, line: int, message: str, *, note: bool = False,
-                code: Optional[str] = None) -> Finding:
+    def finding(self, line: int, message: str, *, code: str, note: bool = False) -> Finding:
         self.findings.append(Finding(line, message, tier=1, note=note, code=code))
         return self.findings[-1]
 
@@ -382,7 +381,7 @@ class _Planner:
         self.accounted.setdefault((ref.instance, ref.port), line)
         if not folder.has_port(ref.port):
             self.finding(line, f"{where}: {ref_text(ref)}: die {folder.name} serves no port "
-                               f"{ref.port!r}")
+                               f"{ref.port!r}", code="port_unknown")
             return None
         return folder.port(ref.port)
 
@@ -403,11 +402,13 @@ class _Planner:
         for ref, port in ((a, pa), (b, pb)):
             if port.role not in ("SIGNAL", TERMINAL_ROLE):
                 self.finding(line, f"{where}: {ref_text(ref)} is a {port.role} port; "
-                                   "a lane joins two signal ports (a supply goes in rails)")
+                                   "a lane joins two signal ports (a supply goes in rails)",
+                             code="lane_not_signal")
                 ok = False
         if len(pa.pads) != len(pb.pads):
             self.finding(line, f"{where}: {ref_text(a)} has {len(pa.pads)} pad(s) and "
-                               f"{ref_text(b)} has {len(pb.pads)}; the lane counts differ")
+                               f"{ref_text(b)} has {len(pb.pads)}; the lane counts differ",
+                         code="lane_count_mismatch")
             ok = False
         if not ok:
             return None
@@ -419,7 +420,7 @@ class _Planner:
         if da is None and db is None or da is not None and da == db:
             self.finding(line, f"{where}: {ref_text(a)} is {pa.direction or 'undirected'} and "
                                f"{ref_text(b)} is {pb.direction or 'undirected'}; a lane needs "
-                               "one output end and one input end")
+                               "one output end and one input end", code="lane_direction_mismatch")
             return None
         if da is True or db is False:
             return a, pa, b, pb
@@ -496,7 +497,8 @@ class _Planner:
                     continue
                 if len(port.pads) != 1:
                     self.finding(line, f"{where}: {ref_text(entry)} has "
-                                       f"{len(port.pads)} pads; an edge entry is one pad")
+                                       f"{len(port.pads)} pads; an edge entry is one pad",
+                                 code="edge_entry_not_one_pad")
                     continue
                 wanted[(entry.instance, entry.port)] = (line, origin, None)
                 nets.append(tie_net(entry.instance, port.pads[0]))
@@ -527,7 +529,7 @@ class _Planner:
         port = self.port(ref, line, where)
         if port is not None and port.role != "SIGNAL":
             self.finding(line, f"{where}: {ref_text(ref)} is a {port.role} port; it goes "
-                               "in rails")
+                               "in rails", code="port_not_signal")
             return None
         return port
 
@@ -544,7 +546,8 @@ class _Planner:
                 # is the package's (dc_groups), not the rail's.
                 if port.role != TERMINAL_ROLE and port.rail_class != rail.net_class:
                     self.finding(rail.line, f"rails: {ref_text(ref)} is a {port.role} port and "
-                                            f"rail {rail.name!r} is {rail.net_class}")
+                                            f"rail {rail.name!r} is {rail.net_class}",
+                                 code="rail_class_mismatch")
                     continue
                 endpoints.extend((ref.instance, pad) for pad in port.pads)
                 joined.append((ref, port))
@@ -578,16 +581,17 @@ class _Planner:
             hot = {key: volts for key, volts in reached.items() if volts != 0}
             if hot:
                 self.finding(rail.line, f"rails: {rail.name} is a ground rail and reaches "
-                                        f"{said(hot)}")
+                                        f"{said(hot)}", code="ground_rail_reaches_supply")
         elif len(set(reached.values())) > 1:
             self.finding(rail.line, f"rails: {rail.name} joins supply domains of different "
-                                    f"volts: {said(reached)}")
+                                    f"volts: {said(reached)}", code="rail_volts_mixed")
         elif reached and rail.volts is not None and {rail.volts} != set(reached.values()):
             self.finding(rail.line, f"rails: {rail.name} is {rail.volts:g} V and reaches "
-                                    f"{said(reached)}")
+                                    f"{said(reached)}", code="rail_volts_mismatch")
         if missing:
             self.finding(rail.line, f"rails: voltage not checked for {rail.name}: "
-                                    f"{'; '.join(missing)}", note=True)
+                                    f"{'; '.join(missing)}", note=True,
+                         code="rail_volts_not_checked")
 
     def reach(self, joined: Sequence[Tuple[PortRef, InventoryPort]]
               ) -> Tuple[Dict[Tuple[str, str], float], List[str]]:
@@ -627,7 +631,8 @@ class _Planner:
                 self.finding(rail.line, f"rails: {rail.name!r} is on no external edge, so "
                                         "nothing outside the carrier supplies it; name it "
                                         "on an edge in external"
-                                        + (" or in unplaced.pins" if held else ""))
+                                        + (" or in unplaced.pins" if held else ""),
+                             code="rail_not_external")
 
     def nets_unique(self, links, ties, supplies) -> None:
         seen: Dict[str, int] = {}
@@ -640,7 +645,7 @@ class _Planner:
         for net, line in names:
             if net in seen:
                 self.finding(line, f"net {net!r} is also named on line {seen[net]}; "
-                                   "net names are unique")
+                                   "net names are unique", code="net_name_repeated")
             else:
                 seen[net] = line
 
@@ -661,10 +666,11 @@ class _Planner:
                 if box[0] < 0 or box[1] < 0 or box[2] > cw or box[3] > ch:
                     self.finding(die.line, f"dies: {die.id} ({w:g} x {h:g} um at "
                                            f"{die.at[0]:g}, {die.at[1]:g}) leaves the carrier "
-                                           f"(0, 0 to {cw:g}, {ch:g})")
+                                           f"(0, 0 to {cw:g}, {ch:g})", code="die_off_carrier")
             for other_id, other in boxes:
                 if overlaps(box, other):
-                    self.finding(die.line, f"dies: {die.id} overlaps {other_id}")
+                    self.finding(die.line, f"dies: {die.id} overlaps {other_id}",
+                                 code="die_overlap")
             boxes.append((die.id, box))
 
     def unplaced(self, note: bool) -> None:
@@ -694,7 +700,7 @@ class _Planner:
         for die in self.source.dies:
             if die.thickness is None:
                 self.finding(die.line, f"dies: {die.id}: thickness not given; 0.0 used",
-                             note=True)
+                             note=True, code="thickness_not_given")
 
     # --- accounting and suggestions ------------------------------------------
     def edge_lines(self, rail_new, lines: List[str]) -> List[Suggestion]:
@@ -869,7 +875,7 @@ class _Planner:
             why = f"; {s.choice}" if s.choice else ""
             found = self.finding(s.replace_line or self.block_line(s.block),
                                  f"{len(owned)} die port(s) are not accounted for: "
-                                 f"{', '.join(owned)}{why}")
+                                 f"{', '.join(owned)}{why}", code="ports_unaccounted")
             self.unaccounted_ports.append((found, frozenset(owned)))
             if s.block == "buses":
                 self.drawable.append(found)
@@ -878,7 +884,7 @@ class _Planner:
             found = self.finding(
                 self.block_line("rails"),
                 f"{len(rest)} die port(s) are not accounted for: {', '.join(rest)}; "
-                "no line is suggested, so add each to the rail it joins")
+                "no line is suggested, so add each to the rail it joins", code="ports_unaccounted")
             self.unaccounted_ports.append((found, frozenset(rest)))
 
     def block_line(self, block: str) -> int:
@@ -925,7 +931,8 @@ def read_folders(source: Source) -> Tuple[Dict[str, DieFolder], Dict[str, str], 
         got = cache[path]
         if isinstance(got, str):
             broken[die.id] = got
-            findings.append(Finding(die.line, f"dies: {die.id}: {got}", tier=1))
+            findings.append(Finding(die.line, f"dies: {die.id}: {got}", tier=1,
+                                    code="die_folder_refused"))
             continue
         folders[die.id] = got
     return folders, broken, findings

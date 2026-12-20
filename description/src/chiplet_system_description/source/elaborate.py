@@ -272,8 +272,8 @@ def _built(source: Source, topology: Plan, resolver: Resolver) -> System:
     except SystemSpecError as exc:
         # The model's own refusal, after every file rule passed: name the file,
         # since the model knows no line.
-        raise SourceError(source.path, [Finding(0, f"{type(exc).__name__}: {exc}", tier=1)]
-                          ) from exc
+        raise SourceError(source.path, [Finding(0, f"{type(exc).__name__}: {exc}", tier=1,
+                                                code="model_refused")]) from exc
 
 
 def _extras(source: Source, topology: Plan, provisional: Tuple[str, ...] = ()) -> Extras:

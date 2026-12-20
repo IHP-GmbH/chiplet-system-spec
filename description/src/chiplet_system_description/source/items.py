@@ -42,7 +42,8 @@ class Finding:
     #: A note reports and does not refuse (tier 1's "thickness not given").
     note: bool = False
     #: What kind of finding it is, for a caller that maps findings to its own
-    #: codes; None on the findings older than format 1.3, which have none.
+    #: codes. Every tier-1 finding has one (a contract from reader 1.36.0);
+    #: tier 0 gives one only where a caller asked for it.
     code: Optional[str] = None
 
     def render(self, path: Union[str, Path]) -> str:
