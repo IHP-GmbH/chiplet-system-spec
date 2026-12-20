@@ -13,14 +13,18 @@ unaccounted are printed as lines ready to paste, grouped under the block each
 most likely goes in; ``check`` itself never writes the file.
 
 Exit 0: no refusing finding (notes may be printed). Exit 1: findings. Exit 2:
-the command line is wrong. With ``--json`` the same is one document on stdout:
+the command line is wrong. Exit 3 (show --json-out only): the document was made
+and printed, but the record could not be written; a file already at that path
+keeps its bytes. With ``--json`` the same is one document on stdout:
 ``{"format": "chiplet_system.check", "version": 1, "file", "findings",
 "suggestions"}``, each suggestion one record per port
 ``{"port", "block", "line", "replace_line", "choice"}``; records that share a
 ``choice`` sentence are alternatives, of which one is pasted.
 
 ``show --json`` runs the same tiers on the same one read and prints the source as
-the document :mod:`.show` describes, with the same exits.
+the document :mod:`.show` describes, with the same exits. ``--json-out FILE``
+writes the same bytes to FILE as well; :mod:`.record_path` checks the path
+before the source is read, and writes the file whole or not at all.
 """
 from __future__ import annotations
 
@@ -33,6 +37,7 @@ from typing import Dict, List, Optional, Sequence, TextIO, Tuple
 from .checked import finding_row, read_checked, read_package_devices, refuses
 from .document import SYSTEM_KEYS, Finding
 from .plan import Suggestion, unaccounted_ports
+from . import record_path
 from .show import show_document
 
 #: The report's format id and version. The id keeps the package's old name on
@@ -104,7 +109,18 @@ def report(path: Path, findings: Sequence[Finding],
     }
 
 
-def main(argv: Optional[Sequence[str]] = None, out: TextIO = sys.stdout) -> int:
+#: The help of show's ``--json-out``, and the line of exit 3 on stderr.
+JSON_OUT_HELP = ("write the same chiplet_system.show document to FILE as well, whether the source "
+                 "reads clean or is refused; FILE is replaced whole, never left half-written. A "
+                 "usage error (exit 2), or a record that cannot be written (exit 3), writes no "
+                 "record, so read the exit code before the file")
+NOT_WRITTEN = ("chiplet-system-description show: the record {} was not written ({}); the "
+               "document is on stdout only")
+#: show's exit when its document was made and printed but its record was not written.
+EXIT_NOT_RECORDED = 3
+
+
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="chiplet-system-description", description="Read and check a source system.chiplet.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -120,13 +136,16 @@ def main(argv: Optional[Sequence[str]] = None, out: TextIO = sys.stdout) -> int:
     shown = sub.add_parser("show", help=SHOW_HELP, description=SHOW_HELP)
     shown.add_argument("file", type=Path)
     shown.add_argument("--json", action="store_true", required=True)
-    args = parser.parse_args(argv)
+    shown.add_argument("--json-out", metavar="FILE", help=JSON_OUT_HELP)
+    # A refusal of the record path is show's usage error, in show's own prefix.
+    shown.set_defaults(usage_error=shown.error)
+    return parser
 
+
+def main(argv: Optional[Sequence[str]] = None, out: TextIO = sys.stdout) -> int:
+    args = _parser().parse_args(argv)
     if args.command == "show":
-        result = read_checked(args.file, unhandled="show")
-        json.dump(show_document(args.file, result), out, indent=2)
-        out.write("\n")
-        return 1 if result.refused else 0
+        return _show(args, out)
 
     findings, suggestions = run(args.file, tier=args.tier, package=args.package)
     refused = refuses(findings)
@@ -139,6 +158,27 @@ def main(argv: Optional[Sequence[str]] = None, out: TextIO = sys.stdout) -> int:
         for line in paste_block(args.file, suggestions):
             out.write(line + "\n")
     return 1 if refused else 0
+
+
+def _show(args: argparse.Namespace, out: TextIO) -> int:
+    """show: the document on ``out`` and, with --json-out, the same bytes in
+    the record, written first. A path that cannot hold the record is refused
+    before the source is read."""
+    if args.json_out is not None:
+        refused = record_path.refusal(args.json_out, args.file)
+        if refused is not None:
+            args.usage_error(refused)
+    result = read_checked(args.file, unhandled="show")
+    text = json.dumps(show_document(args.file, result), indent=2) + "\n"
+    code = 1 if result.refused else 0
+    if args.json_out is not None:
+        try:
+            record_path.write_text(args.json_out, text)
+        except OSError as exc:
+            print(NOT_WRITTEN.format(args.json_out, exc), file=sys.stderr)
+            code = EXIT_NOT_RECORDED
+    out.write(text)
+    return code
 
 
 if __name__ == "__main__":  # pragma: no cover
