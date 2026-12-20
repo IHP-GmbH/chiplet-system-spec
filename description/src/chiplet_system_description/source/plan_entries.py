@@ -49,7 +49,7 @@ def terminal_port(entry: MacroItem, devices: Optional[Mapping[str, CarrierDevice
         return None
     if ref.port not in device.terminals:
         finding(line, f"{where}: {ref_text(ref)}: macros entry {entry.id} (device "
-                      f"{entry.device}) serves no terminal {ref.port!r}")
+                      f"{entry.device}) serves no terminal {ref.port!r}", code="terminal_unknown")
         return None
     # A terminal on no net is legal here; a later minor may ask that each
     # one be accounted, as a die port is.
@@ -67,7 +67,7 @@ def planned_entries(source: Source, devices: Optional[Mapping[str, CarrierDevice
         finding(source.key_lines.get("macros", source.macros[0].line),
                 "macros: this file has carrier entries, which are checked against the "
                 "technology package's carrier devices; give the package with "
-                "--package <package root>")
+                "--package <package root>", code="package_not_given")
         return []
     out = []
     for entry in source.macros:
@@ -75,12 +75,13 @@ def planned_entries(source: Source, devices: Optional[Mapping[str, CarrierDevice
         if device is None:
             finding(entry.line, f"macros: {entry.id}: the package has no carrier device "
                                 f"{entry.device!r} (its carrier devices: "
-                                f"{', '.join(devices) or 'none'})")
+                                f"{', '.join(devices) or 'none'})", code="device_unknown")
             continue
         unknown = [name for name in entry.params if name not in device.defaults]
         for name in unknown:
             finding(entry.line, f"macros: {entry.id}: device {entry.device} has no parameter "
-                                f"{name!r} (its parameters: {', '.join(device.defaults) or 'none'})")
+                                f"{name!r} (its parameters: {', '.join(device.defaults) or 'none'})",
+                    code="parameter_unknown")
         if unknown:
             continue
         filled = {name: entry.params.get(name, default)

@@ -162,6 +162,21 @@ def test_a_terminal_the_device_lacks_is_refused_in_the_die_form(tmp_path):
         where="rails", ref="C1.GATE", id="C1", device="cap_cmim", terminal="GATE") in out
 
 
+@pytest.mark.parametrize("change, devices, code", [
+    (("C1.MINUS]", "C1.GATE]"), True, "terminal_unknown"),
+    (("{id: C2, device: cap_cmim}", "{id: C2, device: nope}"), True, "device_unknown"),
+    (("params: {w: 10.0}", "params: {ww: 10.0}"), True, "parameter_unknown"),
+    (("", ""), False, "package_not_given"),
+], ids=["terminal", "device", "parameter", "no-package"])
+def test_each_entry_refusal_has_its_code(tmp_path, change, devices, code):
+    from chiplet_system_description.source.checked import read_package_devices
+
+    path = write_source(tmp_path, MACROS.replace(*change))
+    given = read_package_devices(_package(tmp_path))[0] if devices else None
+    topology = plan(read_source(path), unplaced=True, devices=given)
+    assert [f.code for f in topology.refusals] == [code], topology.refusals
+
+
 # J3. An unknown device; an id a die also uses.
 
 def test_an_entry_whose_device_the_package_lacks_is_refused(tmp_path):

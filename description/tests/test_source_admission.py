@@ -130,6 +130,7 @@ def test_tier_1_refuses_an_admission_that_admits_nothing_on_the_die_s_line(tmp_p
     path = _admitted(tmp_path, data)
     refusals = checked(plan(read_source(path)).refusals)
     assert [(f.line, says in f.message) for f in refusals] == [(U1_LINE, True)], refusals
+    assert [f.code for f in refusals] == ["admission_refused"]
     with pytest.raises(SourceError, match=says):
         elaborate_source(path, Resolver())
 
