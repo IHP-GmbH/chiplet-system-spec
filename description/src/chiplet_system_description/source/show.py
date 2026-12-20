@@ -8,7 +8,7 @@ The document is ``{"format": "chiplet_system.show", "version": 1, "file",
 "alone", "open"}``:
 
 - ``source_sha256`` is the digest of the bytes parsed, read once (null when the
-  file cannot be read at all);
+  file cannot be read, or not as UTF-8);
 - ``findings`` are check's rows (:func:`~.check.finding_row`); when one refuses,
   every model key is null and the exit is 1;
 - ``instances`` are the dies in the file's order, each ``{"id", "kind": "die",
@@ -40,7 +40,7 @@ import hashlib
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Tuple
 
-from .check import Checked, checked, finding_row
+from .checked import Checked, finding_row
 from .document import RailItem, ref_text
 from .plan import Plan, PlannedNet, nets_of
 
@@ -53,17 +53,12 @@ MODEL_KEYS = ("instances", "nets", "rails", "buses", "links", "alone", "open")
 #: A rail's optional values, in the order the document gives them.
 RAIL_VALUES = ("volts", "width_um", "amps", "current_density_ma_per_um")
 
-__all__ = ["SHOW_FORMAT", "SHOW_VERSION", "document", "show_document"]
+__all__ = ["SHOW_FORMAT", "SHOW_VERSION", "show_document"]
 
 #: An instance's port by (instance, pad), and each (instance, port)'s place in
 #: the document's instance-then-inventory order.
 PortOf = Mapping[Tuple[str, str], str]
 Order = Mapping[Tuple[str, str], int]
-
-
-def document(path: Path, data: bytes) -> Dict[str, Any]:
-    """The document of ``data``, the bytes read from ``path``."""
-    return show_document(path, checked(path, data))
 
 
 def show_document(path: Path, result: Checked) -> Dict[str, Any]:
@@ -86,6 +81,9 @@ def _model(topology: Plan) -> Dict[str, Any]:
                  for die in source.dies]
     order = {(i["id"], p["terminal"]): n for n, (i, p) in
              enumerate((i, p) for i in instances for p in i["ports"])}
+    # Known limit: a net's ports are found by pad name in the die inventories. A
+    # pad tier 1 lets through always serves one port there; an inventory that
+    # names one pad under two ports is malformed, and the last port wins.
     port_of = {(die, pad): port.name for die, folder in folders.items()
                for port in folder.ports for pad in port.pads}
     nets = nets_of(topology)
