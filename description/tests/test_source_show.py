@@ -318,6 +318,19 @@ def test_a_missing_file_exits_as_check_does(tmp_path):
     assert doc["source_sha256"] is None and [doc[k] for k in MODEL] == [None] * len(MODEL)
 
 
+def test_a_file_that_is_not_utf8_has_no_digest_and_no_model(tmp_path):
+    """A file the reader cannot decode is a file that cannot be read: check's
+    finding, exit 1, and no digest, so no view acts on bytes the engine refused."""
+    path = tmp_path / "system.chiplet"
+    path.write_bytes(SOURCE.encode("utf-8").replace(b"two_die", b"two_\xffdie"))
+    code, doc = _document(path)
+    out = io.StringIO()
+    assert code == main(["check", "--json", str(path)], out=out) == 1
+    assert doc["findings"] == json.loads(out.getvalue())["findings"]
+    assert doc["findings"][0]["message"].startswith("cannot be read: ")
+    assert doc["source_sha256"] is None and [doc[k] for k in MODEL] == [None] * len(MODEL)
+
+
 # 10. Help.
 
 def test_show_help_carries_the_approved_line(capsys, monkeypatch):
