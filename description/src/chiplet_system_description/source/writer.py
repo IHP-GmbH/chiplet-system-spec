@@ -30,6 +30,7 @@ from ..model import PortRef, System
 from .document import (
     Carrier,
     DieItem,
+    MacroItem,
     External,
     Finding,
     Source,
@@ -94,6 +95,22 @@ def die_line(die: DieItem) -> str:
     return "    - {" + ", ".join(fields) + "}"
 
 
+def _macro_line(entry: MacroItem) -> str:
+    """One carrier device entry, its keys in their one order."""
+    fields = [f"id: {scalar(entry.id)}", f"device: {scalar(entry.device)}"]
+    if entry.params:
+        fields.append("params: {" + ", ".join(f"{name}: {number(value)}" for name, value
+                                              in entry.params.items()) + "}")
+    if entry.rotation and entry.at is None:
+        # The reader refuses an entry turned and not placed; the writer never writes one.
+        raise ValueError(f"entry {entry.id} has a rotation and no at; an entry is placed by both")
+    if entry.at is not None:
+        fields.append(f"at: [{number(entry.at[0])}, {number(entry.at[1])}]")
+        if entry.rotation:
+            fields.append(f"rotation: {int(entry.rotation)}")
+    return "    - {" + ", ".join(fields) + "}"
+
+
 def dumps_source(*, name: str, carrier: Carrier, dies: Sequence[DieItem],
                  description: str = "", registry: Optional[str] = None,
                  buses: Sequence[Tuple[Tuple[str, str], Sequence[str], str, str]] = (),
@@ -105,7 +122,8 @@ def dumps_source(*, name: str, carrier: Carrier, dies: Sequence[DieItem],
                  interposer_adapter: Optional[str] = None,
                  flow_text: Optional[str] = None, comment: Optional[str] = None,
                  finalizer: str = "packaging-flow run",
-                 unplaced: Sequence[Union[PortRef, str]] = ()) -> str:
+                 unplaced: Sequence[Union[PortRef, str]] = (),
+                 macros: Sequence[MacroItem] = ()) -> str:
     """A source file from its items, read back through tier 0 before it is returned.
 
     ``buses`` are (ends, port names, net_prefix, net_suffix); ``links`` are
@@ -114,12 +132,18 @@ def dumps_source(*, name: str, carrier: Carrier, dies: Sequence[DieItem],
     placement has not reached yet (format 1.3) gives dies with ``at`` None, a
     carrier with ``size`` None, no dies, an external with no edges, and in
     ``unplaced`` the external entries (refs or rail names) no edge carries.
+    ``macros`` are carrier device entries (format 1.6); with one the file
+    carries ``requires_reader`` at the minor entries need, so an older reader
+    refuses it, and is stamped at least that minor.
     """
     out: List[str] = []
     if comment:
         out.extend(f"# {line}".rstrip() for line in comment.splitlines())
     stamp_at = len(out)
-    out += [f'format_version: "{cfio.SOURCE_FORMAT_VERSION}"', "_metadata:",
+    out.append(f'format_version: "{cfio.SOURCE_FORMAT_VERSION}"')
+    if macros:
+        out.append(f'requires_reader: "{cfio.SOURCE_KEY_SINCE["system.macros"]}"')
+    out += ["_metadata:",
             "  finalize_required: true",
             f"  finalizer: {scalar(finalizer)}", "assembly:", f"  name: {scalar(name)}"]
     if description:
@@ -137,6 +161,9 @@ def dumps_source(*, name: str, carrier: Carrier, dies: Sequence[DieItem],
     if dies:
         out.append("  dies:")
         out.extend(die_line(d) for d in dies)
+    if macros:
+        out.append("  macros:")
+        out.extend(_macro_line(entry) for entry in macros)
     if buses:
         out.append("  buses:")
         for ends, ports, prefix, suffix in buses:

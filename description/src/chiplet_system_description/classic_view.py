@@ -59,6 +59,7 @@ from .errors import SystemSpecError
 from .model import PortRef
 from .source.document import EDGES, Source, SourceError, check_text, ref_text
 from .source.inventory import DieFolder
+from .source.macros import refuse_entries
 from .source.plan import Plan, PlanRefused, external_net, link_net, plan
 from .source.scalars import exact
 from .source.sheet_digest import sheet_digest
@@ -94,6 +95,7 @@ def classic_view(source_path: Union[str, Path]) -> Dict[str, Any]:
     source, findings = check_text(path.read_text(encoding="utf-8"), path)
     if source is None or findings:
         raise SourceError(path, findings)
+    refuse_entries(source, "classic view")
     _refuse_alone(path.name, source)
     topology = plan(source, unplaced=True)
     folders = topology.folders

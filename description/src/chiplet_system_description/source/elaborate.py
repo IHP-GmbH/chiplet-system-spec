@@ -77,6 +77,7 @@ from ..model import (
     Technology,
 )
 from .document import Finding, Source, SourceError, read_source
+from .macros import refuse_entries
 from .rail_requirement import RequiredRail
 from .geometry import _grid_extent, die_box, turned
 from .plan import NO_DIES, Plan, plan
@@ -255,6 +256,7 @@ def elaborate_source(path: Union[str, Path], resolver: Resolver, *,
     a run never places by itself.
     """
     source = read_source(path)
+    refuse_entries(source, "elaborate")
     topology = plan(source)
     refusals = topology.sheet_base_refusals if sheet_base else topology.refusals
     if refusals:
@@ -439,6 +441,7 @@ def elaborate_provisional(path: Union[str, Path], resolver: Resolver
     re-placement reads it too.
     """
     source = read_source(path)
+    refuse_entries(source, "elaborate")
     topology = plan(source, unplaced=True)
     refusals = list(topology.refusals)
     if not source.dies:

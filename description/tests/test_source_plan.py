@@ -649,12 +649,12 @@ def test_the_source_elaborates_to_the_bytes_the_builder_gives(tmp_path):
 
 @pytest.mark.filterwarnings("ignore:format_version")
 def test_a_key_the_reader_skipped_reaches_the_elaboration_s_notes(tmp_path):
-    newer = SOURCE.replace('format_version: "1.1"', 'format_version: "1.6"').replace(
+    newer = SOURCE.replace('format_version: "1.1"', 'format_version: "1.7"').replace(
         "{name: VSS, class: ground,", "{name: VSS, class: ground, tolerance: 0.05,")
     path = write_source(tmp_path, newer)
     _, extras = elaborate_source(path, Resolver())
     assert checked(extras.notes) == (f"{path}:21: note: rails: key 'tolerance' is not in "
-                                     "format 1.5, which this reader implements; skipped",)
+                                     "format 1.6, which this reader implements; skipped",)
 
 
 def test_a_build_binding_in_the_flow_block_changes_nothing_the_source_says(tmp_path, monkeypatch):

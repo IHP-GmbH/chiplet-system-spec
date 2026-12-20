@@ -27,7 +27,8 @@ from typing import Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from ..errors import SystemSpecError
 from ..model import Link, PortRef, System
-from .document import Carrier, DieItem, EdgeItem, External
+from .document import Carrier, DieItem, EdgeItem, External, read_source
+from .macros import refuse_entries
 from .inventory import DieFolder, read_die_folder
 from .plan import natural, nearest_edge
 from .writer import _bus_affixes, dumps_source
@@ -227,6 +228,7 @@ def same_design(system: System, path: Union[str, Path], resolver) -> Optional[st
     from ..elaborate import elaborate
     from .elaborate import elaborate_source
 
+    refuse_entries(read_source(path), "convert")
     written, _ = elaborate_source(path, resolver)
     want, got = cfio.dumps(elaborate(system)), cfio.dumps(elaborate(written))
     if want == got:

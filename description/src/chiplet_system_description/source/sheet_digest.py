@@ -30,6 +30,7 @@ from typing import Any, Dict, Iterable, List, Literal, Optional, Sequence
 
 from ..model import PortRef
 from .document import RefItem, Source, entry_text
+from .macros import refuse_entries
 from .scalars import exact
 
 __all__ = ["SHEET_DIGEST_VERSION", "lanes", "number", "read_stamp", "refs",
@@ -123,6 +124,7 @@ def sheet_digest(source: Source) -> str:
     """``sheet-digest/1:`` and the SHA-256 of :func:`sheet_items` as compact
     JSON with sorted keys. It reads nothing but the source's fields: no path,
     host or time."""
+    refuse_entries(source, "sheet digest")
     body = json.dumps(sheet_items(source), sort_keys=True, separators=(",", ":"))
     return f"{_PREFIX}{SHEET_DIGEST_VERSION}:" + hashlib.sha256(body.encode("ascii")).hexdigest()
 

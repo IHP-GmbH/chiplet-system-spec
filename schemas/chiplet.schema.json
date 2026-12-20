@@ -61,6 +61,12 @@
       "$ref": "#/definitions/metadata",
       "description": "Intermediate-file marker. Canonical .chiplet files carry no _metadata block."
     },
+    "requires_reader": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "x-since": "1.6",
+      "description": "Format 1.6, sources only. The lowest reader minor that reads this file: a writer stamps it when the source holds a system.macros entry, so a reader before 1.6, whose root key set is closed, refuses the file rather than reading a carrier with its devices left out; a reader below the value refuses it too. See docs/CHIPLET_FORMAT_SPEC.md, Format 1.6: carrier device entries."
+    },
     "unplaced": {
       "type": "object",
       "required": ["pins"],
@@ -119,6 +125,21 @@
       "then": {"properties": {"system": {"properties": {"rails": {"items": {"not": {"anyOf": [
         {"required": ["width_um"]}, {"required": ["amps"]}, {"required": ["current_density_ma_per_um"]}
       ]}}}}}}}
+    },
+    {
+      "$comment": "Format 1.6 lets a source hold carrier device entries and the root requires_reader that comes with them. A source stamped below 1.6 holds neither.",
+      "if": {"required": ["format_version", "system"], "properties": {"format_version": {"pattern": "^(0\\.[0-9]+|1\\.[0-5])(?![\\s\\S])"}}},
+      "then": {"not": {"anyOf": [
+        {"required": ["requires_reader"]},
+        {"properties": {"system": {"required": ["macros"], "properties": {"macros": {"minItems": 1}}}}}
+      ]}}
+    },
+    {
+      "$comment": "From format 1.6 a source that holds a carrier device entry states requires_reader, so a reader before 1.6 refuses it rather than reading the carrier without its entries.",
+      "if": {"required": ["format_version", "system"], "properties": {
+        "format_version": {"pattern": "^(1\\.([6-9]|[1-9][0-9]+)|[2-9][0-9]*\\.[0-9]+)(?![\\s\\S])"},
+        "system": {"required": ["macros"], "properties": {"macros": {"minItems": 1}}}}},
+      "then": {"required": ["requires_reader"]}
     }
   ],
   "definitions": {
@@ -440,11 +461,12 @@
       "type": "object",
       "required": ["carrier"],
       "additionalProperties": false,
-      "description": "Format 1.1. Closed key set, written in this order: carrier, registry, dies, buses, links, rails, alone, open, external, fill_keepout. Every die port appears exactly once across buses, links, rails, alone, open and external; that rule, the [a..b] range shorthand and the one-item-per-line grammar are checked by the source reader, not by this schema. From format 1.3 dies may be absent or empty (a project before its first sheet import); below 1.3 the root allOf requires at least one.",
+      "description": "Format 1.1. Closed key set, written in this order: carrier, registry, dies, macros (format 1.6), buses, links, rails, alone, open, external, fill_keepout. Every die port appears exactly once across buses, links, rails, alone, open and external; that rule, the [a..b] range shorthand and the one-item-per-line grammar are checked by the source reader, not by this schema. From format 1.3 dies may be absent or empty (a project before its first sheet import); below 1.3 the root allOf requires at least one.",
       "properties": {
         "carrier": {"$ref": "#/definitions/system_carrier"},
         "registry": {"$ref": "#/definitions/system_relative_path", "description": "Interconnect registry root the dies' methods resolve against, relative to the file. Absent: the consuming flow's own registry."},
         "dies": {"type": "array", "items": {"$ref": "#/definitions/system_die"}},
+        "macros": {"type": "array", "items": {"$ref": "#/definitions/system_macro"}, "x-since": "1.6", "description": "Format 1.6. The carrier's device entries, each a device of the technology package's carrier_devices with its parameters, written after dies. An entry's id shares the instance ids with the dies, and its terminals are port references <id>.<terminal> in links and rails. See docs/CHIPLET_FORMAT_SPEC.md, Format 1.6: carrier device entries. The name is meant in the LEF sense: a macro is anything placed on the carrier that is not a die; today that is a device entry, and the reserved macro kind comes in a later minor."},
         "buses": {"type": "array", "items": {"$ref": "#/definitions/system_bus"}},
         "links": {"type": "array", "items": {"$ref": "#/definitions/system_link"}},
         "rails": {"type": "array", "items": {"$ref": "#/definitions/system_rail"}},
@@ -479,6 +501,21 @@
         "technology": {"type": "string", "minLength": 1, "description": "Technology id of the carrier, e.g. intm4tm2."},
         "top_cell": {"type": "string", "minLength": 1},
         "size": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 2, "maxItems": 2, "description": "Width and height, um. Absent (format 1.3): placement chooses it."}
+      }
+    },
+    "system_macro": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "dependencies": {"rotation": ["at"]},
+      "description": "Format 1.6. One carrier device entry, written in this key order: id, device, params, at, rotation. device names a row of the technology package's carrier_devices; params gives a value for any of its parameters (a parameter left out takes the package default); at and rotation may be absent before placement. The macro key is reserved for a later minor, and a 1.6 reader refuses it.",
+      "properties": {
+        "id": {"$ref": "#/definitions/system_instance_id"},
+        "device": {"type": "string", "minLength": 1},
+        "macro": {"type": "string", "minLength": 1},
+        "params": {"type": "object", "additionalProperties": {"type": "number"}},
+        "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "Entry centre x, y in the carrier's canonical frame, um."},
+        "rotation": {"enum": [0, 90, 180, 270]}
       }
     },
     "system_die": {

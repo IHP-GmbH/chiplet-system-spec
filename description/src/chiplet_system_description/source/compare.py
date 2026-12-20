@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Callable, Dict, FrozenSet, List, Mapping, Opti
 
 from ..elaborate import elaborate
 from .document import Source, check_text, read_source
+from .macros import refuse_entries
 from .elaborate import Resolver, build
 from .plan import Plan, planned_nets
 from .rail_requirement import RailRequirement
@@ -203,6 +204,8 @@ def compare_nets(path: Union[str, Path], reference: Union[str, Path],
     its ``resolver`` may be None."""
     if scope not in SCOPES:
         raise ValueError(f"scope {scope!r} is not one of {', '.join(SCOPES)}")
+    for named in (path, reference):
+        refuse_entries(read_source(named), "compare")
     if scope == "connections":
         got, ref = _connections(path, sheet_base=True), _connections(reference)
     else:

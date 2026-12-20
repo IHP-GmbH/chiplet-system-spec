@@ -1549,12 +1549,12 @@ void test_an_assembly_never_carries_unplaced() {
 }
 
 void test_higher_minor_warns_and_accepts() {
-    const std::string text = "format_version: \"1.6\"\nassembly:\n  name: a\n";
+    const std::string text = "format_version: \"1.7\"\nassembly:\n  name: a\n";
     std::vector<std::string> sink;
     cfio::LoadOptions opts;
     opts.on_warn = [&sink](const std::string& m) { sink.push_back(m); };
     cfio::ChipletDocument doc = cfio::loads(text, opts);
-    check(doc.format_version == "1.6",
+    check(doc.format_version == "1.7",
           "same-major higher minor is accepted");
     check(!doc.warnings.empty(),
           "higher minor records a per-document warning");
@@ -1581,10 +1581,10 @@ void test_malformed_version_rejected() {
 
 void test_typed_writer_stamps_supported_for_higher_minor() {
     // The C++ struct writer is lossy (unknown top-level keys are not carried),
-    // so a "1.6" input is written back as the supported "1.0" -- the OPPOSITE of
+    // so a "1.7" input is written back as the supported "1.0" -- the OPPOSITE of
     // the Python passthrough writer, and the impl-class distinction the
     // conformance manifest encodes.
-    const std::string text = "format_version: \"1.6\"\nassembly:\n  name: a\n";
+    const std::string text = "format_version: \"1.7\"\nassembly:\n  name: a\n";
     cfio::LoadOptions opts;
     opts.allow_intermediate = true;
     cfio::ChipletDocument doc = cfio::loads(text, opts);

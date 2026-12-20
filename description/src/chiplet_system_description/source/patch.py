@@ -56,6 +56,7 @@ from .._cfio import cfio
 from ..errors import SystemSpecError
 from ..model import PortRef
 from .document import (
+    Source,
     ITEM_KEYS,
     REQUIRED_KEYS,
     ROTATIONS,
@@ -66,6 +67,7 @@ from .document import (
     expand,
     parse_ref,
 )
+from .macros import entries_not_handled
 from .plan import collapse
 from .rail_requirement import RAIL_REQUIREMENT_KEYS
 from .rows import _ExternalRows, flow_list, inserted_at_end, last_row
@@ -218,6 +220,16 @@ def decode(data: bytes) -> Tuple[str, bool]:
 
 def _encode(text: str, crlf: bool) -> bytes:
     return (text.replace("\n", "\r\n") if crlf else text).encode("utf-8")
+
+
+def refuse_unhandled_entries(source: Source, command: str) -> None:
+    """:class:`EditRefused` when ``command`` does not handle ``source``'s
+    carrier device entries yet, in the one sentence the guard gives
+    (:func:`.macros.entries_not_handled`): the file reads as a source, so no
+    "fix it with check" goes before it."""
+    found = entries_not_handled(source, command)
+    if found is not None:
+        raise EditRefused([EditFinding("entries_not_handled", found.line, None, found.message)])
 
 
 def not_a_source(findings: Sequence[Finding]) -> EditRefused:

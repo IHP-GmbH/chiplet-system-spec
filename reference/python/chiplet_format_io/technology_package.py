@@ -68,6 +68,7 @@ from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Se
 from . import (ChipletFormatError, ContractVersionError, ContractVersionWarning,
                _parse_contract_version, check_contract_version)
 from .die_contract import _read_packaged_schema
+from .technology_package_devices import check_devices
 from .technology_package_routing import (RoutingChecks, _Unreadable, _Variant, _by_identity,
                                          _dig, _positive)
 
@@ -97,7 +98,7 @@ __all__ = [
 MANIFEST_PATH = PurePosixPath("libs.tech/adk/technology.json")
 
 TECHNOLOGY_PACKAGE_SCHEMA = "technology-package"
-SUPPORTED_TECHNOLOGY_PACKAGE_VERSION = "1.1"
+SUPPORTED_TECHNOLOGY_PACKAGE_VERSION = "1.2"
 
 #: The interconnect method registry minor this reader reads a method's pitch and
 #: pad parameters from.
@@ -134,7 +135,7 @@ SET_MEMBERS: Dict[str, Tuple[str, ...]] = {
 #: notes, because the flow still writes a KiCad board.
 OPTIONAL_MEMBERS: Dict[str, str] = {"pcells": "B", "escape_capacity": "A",
                                     "kicad_template": "B", "adapters": "B",
-                                    "default_top_cell": "B"}
+                                    "default_top_cell": "B", "carrier_devices": "B"}
 
 #: Every message id this module emits, its kind and what it means. A GUI or a
 #: log reader keys on these, so an id is added here before it is used, and
@@ -175,6 +176,13 @@ MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_ESCAPE_MEASURE": ("finding", "an entry's depths or derived edge load do not agree"),
     "PACKAGE_ESCAPE_AXIS": ("finding", "an entry's descriptor is not one multi-layer variant with a route layer on the axis"),
     "PACKAGE_ESCAPE_PITCH": ("finding", "an entry's pitch is not its method's pitch in the registry"),
+    "PACKAGE_DEVICE_LAYER": ("finding", "a carrier device's terminal layer is not a metal of the stack file"),
+    "PACKAGE_DEVICE_DEFAULT": ("finding", "a carrier device parameter's default is outside its range"),
+    "PACKAGE_DEVICE_ARG": ("finding", "a carrier device's refusal names a parameter the device does not have"),
+    "PACKAGE_DEVICE_DC_GROUPS_FORM": ("finding", "a carrier device's dc_groups is not a list of terminal lists"),
+    "PACKAGE_DEVICE_DC_GROUPS_TERMINAL": ("finding", "a carrier device's dc_groups names a terminal it does not have"),
+    "PACKAGE_DEVICE_DC_GROUPS_OVERLAP": ("finding", "a carrier device terminal is in two dc_groups"),
+    "PACKAGE_DEVICE_DC_GROUPS_SIZE": ("finding", "a carrier device dc_group has fewer than two terminals"),
     "PACKAGE_PITCH_NOT_CHECKED": ("note", "no registry was given, so an entry's pitch was not checked"),
     "PACKAGE_NO_KICAD_VIEW": ("note", "the package has no KiCad view; the flow cannot run on it yet"),
 }
@@ -555,6 +563,8 @@ class _Checker(RoutingChecks):
         self.manifest = manifest
         self.findings: Dict[str, List[Finding]] = {name: [] for name in SET_MEMBERS}
         self.files: Dict[str, Path] = {}
+        #: The stack file as the stack check read it, None until then or when unreadable.
+        self.stack: Optional[Dict[str, Any]] = None
 
     def add(self, message_id: str, set_name: str, where: str, text: str) -> None:
         self.findings[set_name].append(Finding(message_id, set_name, where, text))
@@ -577,6 +587,7 @@ class _Checker(RoutingChecks):
         self.check_escape(variants, names)
         self.check_em_limits()
         self.check_kicad_view(variants)
+        check_devices(self.manifest.get("carrier_devices"), self.stack, self.add)
 
     def check_absent(self) -> None:
         for set_name, members in SET_MEMBERS.items():
@@ -683,6 +694,7 @@ class _Checker(RoutingChecks):
 
     def check_stack(self) -> None:
         stack = self.json_file("stack", "stack.path")
+        self.stack = stack
         if stack is None:
             return
         for keys in _STACK_KEYS:
