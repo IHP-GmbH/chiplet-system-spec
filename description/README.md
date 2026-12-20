@@ -144,6 +144,7 @@ pip install -e ".[test]"                # the line a runner uses
 pip install -e ../../interposer-pnr     # optional sibling: without it its cases skip
 chiplet-system-description check path/to/system.chiplet   # tiers 0 and 1 over a source
 chiplet-system-description show --json path/to/system.chiplet   # then the source as one JSON document
+chiplet-system-description show --json --json-out show.json path/to/system.chiplet   # the same document in a file too
 INTERPOSER_PDK_ROOT=../../interposer python examples/two_die_ihp.py --out build/two_die_ihp.chiplet
 python -m pytest -q                     # Tier 1: hermetic, starts no tool
 HCDP_STRICT_LIVE=1 python -m pytest -m live_openroad   # the live cases alone
