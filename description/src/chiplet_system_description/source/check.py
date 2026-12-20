@@ -18,6 +18,9 @@ the command line is wrong. With ``--json`` the same is one document on stdout:
 "suggestions"}``, each suggestion one record per port
 ``{"port", "block", "line", "replace_line", "choice"}``; records that share a
 ``choice`` sentence are alternatives, of which one is pasted.
+
+``show --json`` runs the same tiers on the same one read and prints the source as
+the document :mod:`.show` describes, with the same exits.
 """
 from __future__ import annotations
 
@@ -27,8 +30,10 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, TextIO, Tuple
 
-from .document import SYSTEM_KEYS, Finding, check_text
-from .plan import Plan, Suggestion, plan, unaccounted_ports
+from .checked import finding_row, read_checked, refuses
+from .document import SYSTEM_KEYS, Finding
+from .plan import Suggestion, unaccounted_ports
+from .show import show_document
 
 #: The report's format id and version. The id keeps the package's old name on
 #: purpose: it is a format identifier, and renaming it is a format change. A
@@ -36,20 +41,17 @@ from .plan import Plan, Suggestion, plan, unaccounted_ports
 REPORT_FORMAT = "chiplet_system.check"
 REPORT_VERSION = 1
 
+#: The help line of ``show``.
+SHOW_HELP = ("check the source file, then print its instances, nets and ports as one JSON "
+             "document (chiplet_system.show)")
+
 __all__ = ["REPORT_FORMAT", "REPORT_VERSION", "main", "paste_block", "report", "run"]
 
 
 def run(path: Path, *, tier: int = 1) -> Tuple[List[Finding], Tuple[Suggestion, ...]]:
     """Every finding of ``path`` up to ``tier``, and the suggested lines."""
-    try:
-        text = path.read_bytes().decode("utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        return [Finding(0, f"cannot be read: {exc}")], ()
-    source, findings = check_text(text, path)
-    if source is None or tier < 1 or any(not f.note for f in findings):
-        return findings, ()
-    topology: Plan = plan(source, unplaced=True)
-    return [*findings, *topology.findings], topology.suggestions
+    result = read_checked(path, tier=tier)
+    return result.findings, result.suggestions
 
 
 def paste_block(path: Path, suggestions: Sequence[Suggestion]) -> List[str]:
@@ -88,8 +90,7 @@ def report(path: Path, findings: Sequence[Finding],
            suggestions: Sequence[Suggestion]) -> Dict[str, object]:
     return {
         "format": REPORT_FORMAT, "version": REPORT_VERSION, "file": str(path),
-        "findings": [{"line": f.line, "tier": f.tier, "note": f.note, "message": f.message}
-                     for f in findings],
+        "findings": [finding_row(f) for f in findings],
         "suggestions": [record for s in suggestions for record in s.records()],
     }
 
@@ -103,10 +104,19 @@ def main(argv: Optional[Sequence[str]] = None, out: TextIO = sys.stdout) -> int:
     check.add_argument("--json", action="store_true", help="one JSON report on stdout")
     check.add_argument("--tier", type=int, choices=(0, 1), default=1,
                        help="stop after this tier (default 1)")
+    shown = sub.add_parser("show", help=SHOW_HELP, description=SHOW_HELP)
+    shown.add_argument("file", type=Path)
+    shown.add_argument("--json", action="store_true", required=True)
     args = parser.parse_args(argv)
 
+    if args.command == "show":
+        result = read_checked(args.file)
+        json.dump(show_document(args.file, result), out, indent=2)
+        out.write("\n")
+        return 1 if result.refused else 0
+
     findings, suggestions = run(args.file, tier=args.tier)
-    refused = any(not f.note for f in findings)
+    refused = refuses(findings)
     if args.json:
         json.dump(report(args.file, findings, suggestions), out, indent=2)
         out.write("\n")
