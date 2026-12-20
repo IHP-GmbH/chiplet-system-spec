@@ -9,6 +9,7 @@ and lines, never messages.
 from __future__ import annotations
 
 import json
+import shutil
 
 import pytest
 
@@ -156,8 +157,11 @@ def test_an_edge_that_is_none(tmp_path, edge):
 def test_refusals_land_on_the_die_line_on_a_re_import(tmp_path):
     d = two_die(tmp_path)
     text = d.write()
-    d.fields("U2", method=None)
-    d.fields("U1", thickness=None)
+    # A blank on a held die keeps the file's value, so the method is missing
+    # on a die the sheet moves to another folder, and the thickness unusable.
+    shutil.copytree(tmp_path / "dies" / "ECHO", tmp_path / "dies" / "ECHO_B")
+    d.fields("U2", die="dies/ECHO_B", method=None)
+    d.fields("U1", thickness="0")
     lines = {f.code: f.line for f in d.refused()}
     numbered = text.splitlines()
     assert numbered[lines["method_missing"] - 1].startswith("    - {id: U2,")
