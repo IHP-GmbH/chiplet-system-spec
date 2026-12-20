@@ -32,6 +32,7 @@ FIXTURE = ROOT / "conformance" / "fixtures" / "technology_package" / "synthetic_
 SCHEMA = ROOT / "schemas" / "technology_package.schema.json"
 MODULE = ROOT / "reference" / "python" / "chiplet_format_io" / "technology_package.py"
 ROUTING_MODULE = MODULE.with_name("technology_package_routing.py")
+DEVICES_MODULE = MODULE.with_name("technology_package_devices.py")
 DESCRIPTOR = "libs.tech/adk/routing/synthetic_carrier.routing_tech.json"
 BASE = "routing.variants.base"
 
@@ -110,13 +111,14 @@ def test_schema_sets_are_the_module_sets():
 
 
 def _emitted_ids():
-    """The ids the package check's code uses, in both its modules, outside
+    """The ids the package check's code uses, in its three modules, outside
     the MESSAGE_IDS table itself."""
     tree = ast.parse(MODULE.read_text())
     table = next(node for node in tree.body if isinstance(node, ast.AnnAssign)
                  and getattr(node.target, "id", None) == "MESSAGE_IDS")
     listed = {id(node) for node in ast.walk(table)}
-    nodes = list(ast.walk(tree)) + list(ast.walk(ast.parse(ROUTING_MODULE.read_text())))
+    nodes = (list(ast.walk(tree)) + list(ast.walk(ast.parse(ROUTING_MODULE.read_text())))
+             + list(ast.walk(ast.parse(DEVICES_MODULE.read_text()))))
     return {node.value for node in nodes
             if id(node) not in listed and isinstance(node, ast.Constant)
             and isinstance(node.value, str) and re.fullmatch(r"PACKAGE_[A-Z_]+", node.value)}

@@ -24,7 +24,8 @@ from decimal import Decimal
 from typing import Any, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from .document import BusItem, LinkItem, Source, ref_text
-from .patch import Delete, Edit, EditFinding, EditRefused, Insert, Replace, item_names, ref_list
+from .patch import (Delete, Edit, EditFinding, EditRefused, Insert, Replace, item_names,
+                    ref_list, refuse_unhandled_entries)
 from .scalars import KEPT_AS_WRITTEN, same_exact, same_number
 from .writer import _bus_affixes
 
@@ -283,6 +284,7 @@ def item_edits(source: Source, wanted: Wanted, policy: Policy) -> Tuple[Edit, ..
     """The edits that make ``source``'s items what ``wanted`` asks, as
     ``policy`` edits them, or :class:`EditRefused` with every reason a line
     cannot be edited so."""
+    refuse_unhandled_entries(source, "lift")
     if policy.dies == "sheet" and wanted.dies is None:
         raise ValueError("Policy.dies is 'sheet', so Wanted.dies must be given")
     return _Edits(source, wanted, policy).run()

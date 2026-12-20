@@ -88,9 +88,9 @@ second source of truth for placement (see the interop appendix).
 ## File Structure
 
 A `.chiplet` file always carries `format_version` and an `assembly` block; every
-other top-level block is optional. The format defines thirteen top-level keys in
-total: the reference reader recognizes twelve, and a source reader the
-thirteenth, `unplaced` (format 1.3). The full list, with required/optional
+other top-level block is optional. The format defines fourteen top-level keys in
+total: the reference reader recognizes twelve, and a source reader the other
+two, `unplaced` (format 1.3) and `requires_reader` (format 1.6). The full list, with required/optional
 status, is the [Root Level Keys](#root-level-keys) table below. The most common skeleton is:
 
 ```yaml
@@ -125,6 +125,7 @@ components:              # optional
 | `system` | NO | Object | Format 1.1. Makes the document a SOURCE, not an assembly (see [System](#system-format-11)) |
 | `_metadata` | NO | Object | Intermediate-file marker (see [Intermediate files](#intermediate-files-_metadata)) |
 | `unplaced` | NO | Object | Format 1.3, sources only, written after `system`: the external entries no edge carries yet (see [Format 1.3: the unplaced source](#format-13-the-unplaced-source)) |
+| `requires_reader` | NO | String | Format 1.6, sources only: the lowest reader minor that reads the file, stamped with a carrier device entry (see [Format 1.6: carrier device entries](#format-16-carrier-device-entries)) |
 
 Key order is not significant: readers are key-driven and accept the sections in
 any order. (The reference writer emits them in the order `format_version`,
@@ -840,8 +841,8 @@ on the higher minor and carries an undeclared root key additively, so without th
 the marker, any caller that allows intermediate files still would.
 
 **Keys.** `system` is a closed mapping, written in this order: `carrier`,
-`registry`, `dies`, `buses`, `links`, `rails`, `alone`, `open`, `external`,
-`fill_keepout`. Only `carrier` and `dies` are required, and from format 1.3
+`registry`, `dies`, `macros` (format 1.6), `buses`, `links`, `rails`, `alone`,
+`open`, `external`, `fill_keepout`. Only `carrier` and `dies` are required, and from format 1.3
 `dies` may be absent or empty (see [Format 1.3](#format-13-the-unplaced-source)).
 
 | Key | Holds |
@@ -849,6 +850,7 @@ the marker, any caller that allows intermediate files still would.
 | `carrier` | `technology`, `top_cell`, `size: [w, h]` in um (optional from 1.3) |
 | `registry` | interconnect registry root, relative to the file; absent means the consuming flow's own |
 | `dies` | one item per instance: `id`, `die` (the folder holding its contract, relative), `at: [x, y]` (die centre, canonical frame, um; optional from 1.3), `rotation` (0, 90, 180 or 270, default 0; never written without `at`), `method` (interconnect method id), `thickness` (um, as written; absent is 0.0), `admission` (optional, format 1.4: a relative `.json` holding the die's admission, see [Format 1.4](#format-14-a-dies-admission)) |
+| `macros` | format 1.6: one carrier device entry per line, `id`, `device`, `params`, `at`, `rotation` (see [Format 1.6](#format-16-carrier-device-entries)) |
 | `buses` | `ends: [inst, inst]`, `ports`, optional `net_prefix`, `net_suffix` |
 | `links` | `a`, `b` (port refs), optional `net` |
 | `rails` | `name`, `class` (`power` or `ground`), `volts` (optional, format 1.2: the rail's nominal supply in volts, a positive number, on a `power` rail only), `width_um`, `amps`, `current_density_ma_per_um` (optional, format 1.5, on a rail of either class: the width it is routed at in um, or the current in A with the density in mA/um it is drawn at, never both forms, see [Format 1.5](#format-15-a-rails-routing-requirement)), `ports` |
@@ -1088,6 +1090,69 @@ carry the three keys, and refuses a reading that skipped any `rails` key, before
 it builds anything. A root key would restate every rail name in a second place
 that can drift from the first. See VERSION_POLICY.md, "Stamps per document
 kind".
+
+## Format 1.6: carrier device entries
+
+From format 1.6 a source may place devices on the carrier itself, beside the
+dies: a capacitor, a resistor or any other device the carrier's technology
+package lists under `carrier_devices`. They are the `system.macros` list,
+written after `dies` and before `buses`, one entry per line.
+The name is meant in the LEF sense: a macro is anything placed on the carrier
+that is not a die; today that is a device entry, and the reserved macro kind
+comes in a later minor.
+
+| Key | Holds |
+|-----|-------|
+| `id` | the entry's id; it shares the instance ids with the dies |
+| `device` | a device name of the package's `carrier_devices` |
+| `params` | a value for any of the device's parameters; one left out takes the package default |
+| `at` | the entry's centre x, y in the carrier frame, um; absent before placement |
+| `rotation` | 0, 90, 180 or 270; absent before placement |
+
+A device parameter's unit is `um` or `count`; a new unit comes in a minor
+version of the technology package format.
+
+An entry's terminals are port references `<id>.<terminal>`, written in `links`
+and `rails` as a die's ports are. A terminal has no direction, so a link with an
+entry end pairs it with one pad and checks no direction, and a terminal may sit
+on a rail of either class. Buses, `alone`, `external` and `unplaced` take die
+ports only. A terminal on no net is legal. The key `macro` is reserved for a
+later minor; a 1.6 reader refuses an entry that uses it.
+
+```yaml
+format_version: "1.6"
+requires_reader: "1.6"
+# _metadata and assembly as in any source
+system:
+  # carrier and dies as in any source
+  macros:
+    - {id: C1, device: cap_cmim, params: {w: 10.0}, at: [500, 1600]}
+  links:
+    - {a: U1.CLK, b: C1.PLUS}
+  rails:
+    - {name: VSS, class: ground, ports: [U1.VSS, U2.VSS, C1.MINUS]}
+```
+
+**The reader guard.** A source reader skips an unknown `system` key of a newer
+minor with a note, so a reader before 1.6 would read a carrier with its devices
+left out. The root key set, though, is closed at every minor. So a writer stamps
+the root key `requires_reader: "1.6"` on a source that holds an entry, and only
+then: every reader before 1.6 refuses that file at the root key, and a reader
+below the value of `requires_reader` refuses it in its own words. A reader
+checks the value too: a file with entries that states one below 1.6 is
+refused, and so is a value above the file's own `format_version`, which no
+writer stamps. A source with no entry keeps its bytes, its stamp and its keys.
+
+**Who reads it.** The source reader checks entries at tier 1 against the
+package's `carrier_devices`, which `chiplet-system-description check
+--package <package root>` gives it from the package's manifest: the device
+exists, each terminal named in a link or rail is one of the device's, and the
+plan holds each entry with its parameters filled from the package defaults. An entry parameter the device does not have
+is refused, and so is a file with entries that does not state
+`requires_reader`. A file with entries and no package is refused at tier 1.
+Until each command handles entries, a command that does not (elaborate,
+convert, place, show, lift, the sheet digest, compare, edit, supply pins, the
+classic view) refuses a file with one rather than leaving them out.
 
 ## Top-level block grammar (normative)
 
@@ -1843,3 +1908,4 @@ components:
 | 1.3 | 2026-10-26 | Added the unplaced source, so a source drawn on a schematic sheet is a `.chiplet` before anything is placed: a die may omit `at` and `rotation` (together; `rotation` alone is refused at every minor), the carrier may omit `size`, `external` may omit `edges`, `system.dies` may be absent or empty, and the new root key `unplaced: {pins: [...]}`, written after `system`, holds the external entries no edge carries yet. Each is refused in a source stamped below 1.3. A writer stamps `"1.3"` only when the content needs it, and drops back once placement has filled everything in. The source reader reads it; tier 1 refuses it unless the caller opts in, `check` opts in, and the elaborator always refuses it. `unplaced` is a root key so that a reader before 1.3 refuses the file rather than reading on without those externals. The schema relaxes the four requirements from 1.3 on and keeps them below. No assembly key changed. Both reference readers implement 1.3, so a `"1.3"` document reads without a warning and `"1.4"` is the first that warns; the Python reference holds what a source may leave open by its stamp (`SOURCE_KEY_SINCE` gains `unplaced`). Reader release 1.16.0. |
 | 1.4 | 2026-10-29 | Added the optional `admission` key to a `dies` item of the `system` block: a relative `.json` naming the die's admission, for a die the run does not build. The file holds `reason`, `scope` and `not_verified` (see [Format 1.4](#format-14-a-dies-admission)); the format has no key for who admits the die. The key carries its minor as schema data (`x-since` on the property, `SOURCE_KEY_SINCE`), so a source stamped below 1.4 that writes it is refused, and a writer stamps a source that writes it `"1.4"`; the schema states the same as an `allOf` branch on the stamp. Tier 1 of the source reader reads the file and refuses an absent or malformed one on the die's line. A source reader before 1.4 skips the key with a note, which fails closed: the die is not admitted. Readers implement 1.4, so a `"1.4"` document reads without a warning and `"1.5"` is the first that warns. No assembly key changed; an assembly is still stamped `"1.0"`. Reader release 1.18.0. |
 | 1.5 | 2026-10-30 | Added the optional routing requirement of a rail of the `system` block, on either class: `width_um`, or `amps` with `current_density_ma_per_um` (see [Format 1.5](#format-15-a-rails-routing-requirement)), written after `volts` and before `ports`. `amps` without the density, the density without `amps`, `width_um` beside either, and a value that is not a positive finite number are refused at every minor that has the keys. Each key carries its minor as schema data (`x-since` on the property, `SOURCE_KEY_SINCE`), so a source stamped below 1.5 that writes one is refused, and a writer stamps a source that writes one `"1.5"`; the schema states the same as an `allOf` branch on the stamp. The width a rail is routed at, its rounding and the cap of each layer are the router's; the format holds none of them. A source reader before 1.5 skips the keys with a note, which would route the rail narrow, so the consumer that routes from the source refuses such a reading. Readers implement 1.5, so a `"1.5"` document reads without a warning and `"1.6"` is the first that warns. No assembly key changed; an assembly is still stamped `"1.0"`. Reader release 1.20.0. |
+| 1.6 | 2026-12-20 | Added carrier device entries, `system.macros`, written after `dies` (see [Format 1.6](#format-16-carrier-device-entries)): each entry is a device of the technology package's `carrier_devices` (technology package 1.2), with its parameters, `at` and `rotation`; its terminals are port references in `links` and `rails`. A writer stamps the root key `requires_reader` on a source that holds an entry, so a reader before 1.6, whose root keys are closed, refuses the file rather than reading the carrier with its devices left out; a reader below the value refuses it too. Both keys carry their minor as schema data (`x-since`, `SOURCE_KEY_SINCE`) and the schema's `allOf` branch on the stamp. A source with no entry keeps its bytes, its stamp and its keys. Readers implement 1.6, so `"1.7"` is the first minor that warns. No assembly key changed. Reader release 1.34.0. |

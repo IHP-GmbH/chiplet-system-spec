@@ -94,7 +94,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple, Union
 
 from ..errors import SystemSpecError
-from .document import EDGES, ROTATIONS, Source, check_text, entry_text, is_number
+from .document import (EDGES, ROTATIONS, Source, check_text, entry_text,
+                       is_number)
 from .geometry import _grid_extent, die_box, overlaps
 from .inventory import DieFolder
 from .patch import (
@@ -109,6 +110,7 @@ from .patch import (
     decode,
     not_a_source,
     patch_system,
+    refuse_unhandled_entries,
 )
 from .plan import Plan, nearest_edge, plan
 from .scalars import number, quantized
@@ -662,6 +664,7 @@ def placement_edits(source: Union[bytes, str, Path], placement: Mapping,
     src, findings = check_text(text, path)
     if findings or src is None:
         raise not_a_source(findings)
+    refuse_unhandled_entries(src, "place")
     topology = plan(src, unplaced=True)
     if topology.refusals:
         raise not_a_source(topology.refusals)

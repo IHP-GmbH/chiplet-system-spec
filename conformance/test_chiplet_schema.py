@@ -59,12 +59,19 @@ SCHEMA_NEGATIVE = {
     "v1_0_face_down_orientation.chiplet":
         "a component orientation outside the closed enum (face_down)",
     "v1_3_unplaced_assembly.chiplet": "the root unplaced without a system block",
+    "v1_7_higher_minor.chiplet": "an undeclared root key, carried by a higher minor",
 }
 
 #: The ONLY documents where the structural schema and the reference reader
 #: disagree, each with the reason it is deliberate. schema/reader are the two
 #: verdicts: True == accepts.
 DIVERGENCES = {
+    "v1_7_higher_minor.chiplet": {
+        "schema": False, "reader": True,
+        "why": "A higher minor's undeclared ROOT key: the reader warns on the stamp and "
+               "carries the key additively, as it does v1_0_additive_unknown_key's; the "
+               "schema closes the root, so it refuses the key at any stamp.",
+    },
     "v1_0_additive_unknown_key.chiplet": {
         "schema": False, "reader": True,
         "why": "An undeclared ROOT key. The reader is a passthrough and carries "
@@ -192,14 +199,14 @@ def test_chiplet_schema_is_wellformed_draft07():
     cls.check_schema(CHIPLET_SCHEMA)
 
 
-def test_root_is_closed_and_declares_the_thirteen_spec_keys():
+def test_root_is_closed_and_declares_the_fourteen_spec_keys():
     # The root key table in docs/CHIPLET_FORMAT_SPEC.md is the contract; this is
     # that table, executable. A key added to one and not the other fails here.
     assert CHIPLET_SCHEMA["additionalProperties"] is False
     assert set(CHIPLET_SCHEMA["properties"]) == {
         "format_version", "assembly", "technologies", "connection_stacks",
         "components", "interconnect", "interposer", "interfaces", "netlist",
-        "flow", "system", "unplaced", "_metadata",
+        "flow", "system", "unplaced", "requires_reader", "_metadata",
     }
     assert set(CHIPLET_SCHEMA["required"]) == {"format_version", "assembly"}
 
@@ -234,12 +241,14 @@ def test_every_committed_chiplet_validates_except_pinned_divergences():
 def test_all_blocks_fixture_exercises_every_root_key():
     # A coverage fixture that stops covering is worse than none: it reports green
     # over blocks nothing validates any more.
-    # `system` and `unplaced` are the root keys it cannot carry: they are a
-    # source document's, which holds no derived block, so the system block has
-    # its own coverage fixture.
+    # `system`, `unplaced` and `requires_reader` are the root keys it cannot
+    # carry: they are a source document's, which holds no derived block, so the
+    # system block has its own coverage fixture.
     present = set(ALL_BLOCKS) | {"_metadata"}
-    assert present == set(CHIPLET_SCHEMA["properties"]) - {"system", "unplaced"}
-    system_keys = set(CHIPLET_SCHEMA["definitions"]["system"]["properties"])
+    assert present == set(CHIPLET_SCHEMA["properties"]) - {"system", "unplaced", "requires_reader"}
+    # `macros` (format 1.6) needs a 1.6 stamp, which this 1.1 fixture cannot
+    # carry; description/tests/test_source_macros.py covers it.
+    system_keys = set(CHIPLET_SCHEMA["definitions"]["system"]["properties"]) - {"macros"}
     assert set(SYSTEM_SOURCE["system"]) == system_keys
 
 
@@ -787,3 +796,43 @@ def test_schema_and_reader_agree_on_a_rail_s_requirement(rail, requirement, shap
     expected = shaped and \
         cfio.parse_format_version(stamp) >= cfio.parse_format_version("1.5")
     assert (_valid(doc), _reader_accepts(doc)) == (expected, expected)
+
+
+def test_below_1_6_a_source_writes_no_entry_and_no_requires_reader():
+    """Format 1.6 adds system.macros and the root requires_reader; the schema
+    holds a source stamped below it to neither, as the reader does."""
+    import copy
+
+    from jsonschema.validators import validator_for
+
+    check = validator_for(CHIPLET_SCHEMA)(CHIPLET_SCHEMA)
+    entry = copy.deepcopy(SYSTEM_SOURCE)
+    entry["system"]["macros"] = [{"id": "C1", "device": "cap"}]
+    entry["requires_reader"] = "1.6"
+    reader = copy.deepcopy(SYSTEM_SOURCE)
+    reader["requires_reader"] = "1.6"
+    for doc in (entry, reader):
+        for stamp, valid in (("1.5", False), ("1.6", True)):
+            doc["format_version"] = stamp
+            assert check.is_valid(doc) is valid, (stamp, sorted(doc))
+
+
+def test_from_1_6_entries_come_with_requires_reader_and_a_turned_entry_is_placed():
+    """The schema holds what the reader refuses at 1.6: entries with no
+    requires_reader, and an entry with a rotation and no at."""
+    import copy
+
+    from jsonschema.validators import validator_for
+
+    check = validator_for(CHIPLET_SCHEMA)(CHIPLET_SCHEMA)
+    doc = copy.deepcopy(SYSTEM_SOURCE)
+    doc["format_version"] = "1.6"
+    doc["requires_reader"] = "1.6"
+    doc["system"]["macros"] = [{"id": "C1", "device": "cap", "at": [1, 2], "rotation": 90}]
+    assert check.is_valid(doc)
+    no_reader = copy.deepcopy(doc)
+    del no_reader["requires_reader"]
+    assert not check.is_valid(no_reader)
+    turned = copy.deepcopy(doc)
+    del turned["system"]["macros"][0]["at"]
+    assert not check.is_valid(turned)

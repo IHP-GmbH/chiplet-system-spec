@@ -30,7 +30,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, TextIO, Tuple
 
-from .checked import finding_row, read_checked, refuses
+from .checked import finding_row, read_checked, read_package_devices, refuses
 from .document import SYSTEM_KEYS, Finding
 from .plan import Suggestion, unaccounted_ports
 from .show import show_document
@@ -48,9 +48,18 @@ SHOW_HELP = ("check the source file, then print its instances, nets and ports as
 __all__ = ["REPORT_FORMAT", "REPORT_VERSION", "main", "paste_block", "report", "run"]
 
 
-def run(path: Path, *, tier: int = 1) -> Tuple[List[Finding], Tuple[Suggestion, ...]]:
-    """Every finding of ``path`` up to ``tier``, and the suggested lines."""
-    result = read_checked(path, tier=tier)
+def run(path: Path, *, tier: int = 1, package: Optional[Path] = None
+        ) -> Tuple[List[Finding], Tuple[Suggestion, ...]]:
+    """Every finding of ``path`` up to ``tier``, and the suggested lines;
+    ``package`` is the technology package root whose manifest's
+    ``carrier_devices`` a source's carrier device entries are checked
+    against."""
+    devices = None
+    if package is not None:
+        devices, refused = read_package_devices(package)
+        if refused is not None:
+            return [refused], ()
+    result = read_checked(path, tier=tier, devices=devices)
     return result.findings, result.suggestions
 
 
@@ -104,18 +113,22 @@ def main(argv: Optional[Sequence[str]] = None, out: TextIO = sys.stdout) -> int:
     check.add_argument("--json", action="store_true", help="one JSON report on stdout")
     check.add_argument("--tier", type=int, choices=(0, 1), default=1,
                        help="stop after this tier (default 1)")
+    check.add_argument("--package", type=Path, metavar="PACKAGE_ROOT",
+                       help=("the technology package root, the folder that holds "
+                             "libs.tech/adk/technology.json, whose carrier devices the file's "
+                             "entries are checked against"))
     shown = sub.add_parser("show", help=SHOW_HELP, description=SHOW_HELP)
     shown.add_argument("file", type=Path)
     shown.add_argument("--json", action="store_true", required=True)
     args = parser.parse_args(argv)
 
     if args.command == "show":
-        result = read_checked(args.file)
+        result = read_checked(args.file, unhandled="show")
         json.dump(show_document(args.file, result), out, indent=2)
         out.write("\n")
         return 1 if result.refused else 0
 
-    findings, suggestions = run(args.file, tier=args.tier)
+    findings, suggestions = run(args.file, tier=args.tier, package=args.package)
     refused = refuses(findings)
     if args.json:
         json.dump(report(args.file, findings, suggestions), out, indent=2)

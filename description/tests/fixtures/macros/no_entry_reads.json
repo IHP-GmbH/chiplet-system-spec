@@ -1,0 +1,1016 @@
+{
+ "conformance/fixtures/mount_plane/explicit_z.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/mount_plane/explicit_z_off_stackup.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/mount_plane/explicit_z_on_stackup_plane.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/mount_plane/file_wins.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/mount_plane/file_wins_off_stackup.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/mount_plane/no_dies.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/mount_plane/no_plane.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v0_9_lower_major.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "unsupported format_version '0.9'; this reader supports major 1 (e.g. '<implemented>')",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_additive_unknown_key.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_all_blocks.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 19,
+    "message": "assembly.assembly_gds: bare './gds/assembly.gds' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: assembly_gds: \"./gds/assembly.gds\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 29,
+    "message": "interconnect.technology.layer_properties: bare './tech/ihp_cupillar.lyp' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layer_properties: \"./tech/ihp_cupillar.lyp\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 35,
+    "message": "technologies.intm4tm2.layer_properties: bare './tech/intm4tm2.lyp' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layer_properties: \"./tech/intm4tm2.lyp\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 36,
+    "message": "technologies.intm4tm2.stackup: bare './tech/intm4tm2.stackup.yaml' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: stackup: \"./tech/intm4tm2.stackup.yaml\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 40,
+    "message": "technologies.sg13g2.layer_properties: bare './tech/sg13g2.lyp' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layer_properties: \"./tech/sg13g2.lyp\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 55,
+    "message": "components.layout: bare './gds/interposer.gds' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layout: \"./gds/interposer.gds\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 86,
+    "message": "components.layout: bare './gds/u1.gds' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layout: \"./gds/u1.gds\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 96,
+    "message": "components.cdxml_ref.uri: bare './parts/acme_phy.cdxml' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: uri: \"./parts/acme_phy.cdxml\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 99,
+    "message": "components.3dblox_ref.uri: bare './views/u1_die.3dbv' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: uri: \"./views/u1_die.3dbv\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 116,
+    "message": "components.layout: bare './gds/mem.gds' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layout: \"./gds/mem.gds\"",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_assembly_two_die.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 11,
+    "message": "assembly.description: bare 'Two SG13G2 dies on an IntM4TM2 interposer; cupillar_opt1; routable netlist' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write \"Two SG13G2 dies on an IntM4TM2 interposer; cupillar_opt1; routable netlist\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 16,
+    "message": "technologies.intm4tm2.description: bare 'IHP 130nm IntM4TM2 aluminium BEOL interposer' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: description: \"IHP 130nm IntM4TM2 aluminium BEOL interposer\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 19,
+    "message": "technologies.sg13g2.description: bare 'IHP SG13G2 130nm BiCMOS die' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: description: \"IHP SG13G2 130nm BiCMOS die\"",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_baseline.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_face_down_orientation.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_flow_not_delimitable.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_interface_inconsistent_binding.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_interface_pad_mismatch.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "interface 'link0' of type 'copper_pillar' meets pad 'J1' (io_class 'wire_bond') on layer 'TopMetal2' of component 'interposer': io_class 'wire_bond' allows only wire_bond (docs/CHIPLET_FORMAT_SPEC.md, validation rule 8)",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_interface_pad_other_layer.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_malformed_version.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "malformed format_version '1'; expected a quoted \"MAJOR.MINOR\" string",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_missing_version.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "missing required key: format_version",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_quoted_key_at_column_zero.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_repeated_top_level_key.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "line 8: repeated top-level key 'flow'. A document names each top-level key once. PyYAML resolves a repeat to the LAST value and yaml-cpp to the FIRST, so two conforming readers read different documents from these bytes, and neither the schema nor a parsed node tree can see that it happened (docs/CHIPLET_FORMAT_SPEC.md, top-level block grammar).",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_system_block.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "the 'system' block is format 1.1; this document is stamped '1.0'",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_unknown_interface_type.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_unknown_type_meets_known_io_class.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_0_unquoted_numeric.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 2,
+    "message": "format_version: bare '1.0' reads as a number, not a string; write the line as: format_version: \"1.0\"",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_1_baseline.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_1_system_source.chiplet": [
+  1,
+  [
+   {
+    "line": 17,
+    "message": "dies: U1: <spec>/conformance/fixtures/dies/CF_DRIVER/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 18,
+    "message": "dies: U2: <spec>/conformance/fixtures/dies/CF_ECHO/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 18,
+    "message": "dies: U2: thickness not given; 0.0 used",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 25,
+    "message": "rails: voltage not checked for VDD: the rail declares no volts",
+    "note": true,
+    "tier": 1
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_1_units_other.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "assembly.units is 'mm'; every length in a .chiplet is in um (the default when the key is absent), and a reader does not convert, so it refuses another unit rather than read the geometry wrong (docs/CHIPLET_FORMAT_SPEC.md, Assembly Section)",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_2_baseline.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_3_baseline.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_3_unplaced_assembly.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "the root key unplaced belongs to a source (format 1.3), beside its system block; this document has no system block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_3_unplaced_source.chiplet": [
+  1,
+  [
+   {
+    "line": 12,
+    "message": "carrier: no size yet; run packaging-flow place, which chooses it, or state size",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 14,
+    "message": "dies: U1: <spec>/conformance/fixtures/dies/CF_DRIVER/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 14,
+    "message": "dies: U1 is not placed; run packaging-flow place",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 14,
+    "message": "dies: U1: thickness not given; 0.0 used",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 15,
+    "message": "dies: U2: <spec>/conformance/fixtures/dies/CF_ECHO/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 15,
+    "message": "dies: U2: thickness not given; 0.0 used",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 18,
+    "message": "rails: voltage not checked for VDD: the rail declares no volts",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 22,
+    "message": "unplaced: 4 external pin(s) are on no edge yet: U1.CLK, U2.STATUS, VDD, GND; run packaging-flow place, which puts each on the carrier edge nearest its die",
+    "note": true,
+    "tier": 1
+   }
+  ],
+  "1.3"
+ ],
+ "conformance/fixtures/v1_4_baseline.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_5_baseline.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v1_6_higher_minor.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/v2_0_higher_major.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "unsupported format_version '2.0'; this reader supports major 1 (e.g. '<implemented>')",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "description/tests/fixtures/classic/example8/project.chiplet": [
+  0,
+  [
+   {
+    "line": 13,
+    "message": "system: no dies yet; import the sheet (packaging-flow edit FILE --sheet SHEET)",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 13,
+    "message": "carrier: no size yet; run packaging-flow place, which chooses it, or state size",
+    "note": true,
+    "tier": 1
+   }
+  ],
+  "1.3"
+ ],
+ "description/tests/fixtures/classic/example8/system.chiplet": [
+  0,
+  [
+   {
+    "line": 21,
+    "message": "rails: voltage not checked for GND: U1, U2 declare no supply_domains",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 22,
+    "message": "rails: voltage not checked for V12: the rail declares no volts; U1 declares no supply_domains",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 23,
+    "message": "rails: voltage not checked for V33: the rail declares no volts; U1, U2 declare no supply_domains",
+    "note": true,
+    "tier": 1
+   }
+  ],
+  null
+ ],
+ "description/tests/fixtures/classic_view/system.chiplet": [
+  1,
+  [
+   {
+    "line": 13,
+    "message": "carrier: no size yet; run packaging-flow place, which chooses it, or state size",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 14,
+    "message": "1 die port(s) are not accounted for: U1.DBG",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 15,
+    "message": "dies: U1 is not placed; run packaging-flow place",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 16,
+    "message": "dies: U2 is not placed; run packaging-flow place",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 16,
+    "message": "dies: U2: thickness not given; 0.0 used",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 21,
+    "message": "rails: voltage not checked for VDD: U1, U2 declare no supply_domains",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 22,
+    "message": "rails: voltage not checked for VIO: U1 declares no supply_domains",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 23,
+    "message": "rails: voltage not checked for GND: U1, U2 declare no supply_domains",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 32,
+    "message": "unplaced: 1 external pin(s) are on no edge yet: VIO; run packaging-flow place, which puts each on the carrier edge nearest its die",
+    "note": true,
+    "tier": 1
+   }
+  ],
+  "1.3"
+ ],
+ "description/tests/fixtures/edit/echo_shifted.chiplet": [
+  1,
+  [
+   {
+    "line": 20,
+    "message": "dies: U1: <spec>/description/tests/fixtures/edit/inputs/dies/CF_DRIVER_LS/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 21,
+    "message": "dies: U2: <spec>/description/tests/fixtures/edit/inputs/dies/CF_ECHO_CX_BONDPAD/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 28,
+    "message": "rails: voltage not checked for V12: the rail declares no volts",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 29,
+    "message": "rails: voltage not checked for V33: the rail declares no volts",
+    "note": true,
+    "tier": 1
+   }
+  ],
+  null
+ ],
+ "description/tests/fixtures/edit/echo_shifted.golden.chiplet": [
+  1,
+  [
+   {
+    "line": 20,
+    "message": "dies: U1: <spec>/description/tests/fixtures/edit/inputs/dies/CF_DRIVER_LS/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 21,
+    "message": "dies: U2: <spec>/description/tests/fixtures/edit/inputs/dies/CF_ECHO_CX_BONDPAD/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 28,
+    "message": "rails: voltage not checked for V12: the rail declares no volts",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 29,
+    "message": "rails: voltage not checked for V33: the rail declares no volts",
+    "note": true,
+    "tier": 1
+   }
+  ],
+  null
+ ],
+ "description/tests/fixtures/edit/mixed_gf180.chiplet": [
+  1,
+  [
+   {
+    "line": 16,
+    "message": "dies: U1: <spec>/description/tests/fixtures/edit/inputs/dies/CF_DRIVER_BONDPAD/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 17,
+    "message": "dies: U2: <spec>/description/tests/fixtures/edit/inputs/dies/chip_top/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 17,
+    "message": "dies: U2: thickness not given; 0.0 used",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 22,
+    "message": "rails: voltage not checked for U1_VDD: the rail declares no volts",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 24,
+    "message": "rails: voltage not checked for U2_VDD: the rail declares no volts",
+    "note": true,
+    "tier": 1
+   }
+  ],
+  null
+ ],
+ "description/tests/fixtures/edit/mixed_gf180.golden.chiplet": [
+  1,
+  [
+   {
+    "line": 16,
+    "message": "dies: U1: <spec>/description/tests/fixtures/edit/inputs/dies/CF_DRIVER_BONDPAD/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 17,
+    "message": "dies: U2: <spec>/description/tests/fixtures/edit/inputs/dies/chip_top/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 17,
+    "message": "dies: U2: thickness not given; 0.0 used",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 23,
+    "message": "rails: voltage not checked for U1_VDD: the rail declares no volts",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 25,
+    "message": "rails: voltage not checked for U2_VDD: the rail declares no volts",
+    "note": true,
+    "tier": 1
+   }
+  ],
+  null
+ ],
+ "description/tests/fixtures/ihp_two_die_route.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "description/tests/fixtures/kicad_form/two_die_ready/base/cf_two_die_bondpad.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 4,
+    "message": "assembly.description: bare 'DRIVER/ECHO bondpad pair placed from emitted die contracts on a plain IntM4TM2 carrier' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write \"DRIVER/ECHO bondpad pair placed from emitted die contracts on a plain IntM4TM2 carrier\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 9,
+    "message": "technologies.intm4tm2.description: bare 'IHP 130nm IntM4TM2 aluminium BEOL interposer' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: description: \"IHP 130nm IntM4TM2 aluminium BEOL interposer\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 10,
+    "message": "technologies.intm4tm2.layer_properties: bare '${INTERPOSER_PDK_ROOT}/libs.tech/klayout/tech/intm4tm2.lyp' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layer_properties: \"${INTERPOSER_PDK_ROOT}/libs.tech/klayout/tech/intm4tm2.lyp\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 11,
+    "message": "technologies.intm4tm2.stackup: bare '${CHIPLET_STUDIO_ROOT}/configs/stackups/intm4tm2.yaml' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: stackup: \"${CHIPLET_STUDIO_ROOT}/configs/stackups/intm4tm2.yaml\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 14,
+    "message": "technologies.sg13g2.description: bare 'IHP SG13G2 130nm BiCMOS die' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: description: \"IHP SG13G2 130nm BiCMOS die\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 15,
+    "message": "technologies.sg13g2.layer_properties: bare '${PDK_ROOT}/ihp-sg13g2/libs.tech/klayout/tech/sg13g2.lyp' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layer_properties: \"${PDK_ROOT}/ihp-sg13g2/libs.tech/klayout/tech/sg13g2.lyp\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 16,
+    "message": "technologies.sg13g2.stackup: bare '${CHIPLET_STUDIO_ROOT}/configs/stackups/ihp-sg13g2.yaml' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: stackup: \"${CHIPLET_STUDIO_ROOT}/configs/stackups/ihp-sg13g2.yaml\"",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "description/tests/fixtures/kicad_form/two_die_wire_bond/base/cf_two_die_wire_bond.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 4,
+    "message": "assembly.description: bare 'DRIVER/ECHO bondpad pair placed from emitted die contracts on an IntM4TM2 carrier with eight wire-bond pads' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write \"DRIVER/ECHO bondpad pair placed from emitted die contracts on an IntM4TM2 carrier with eight wire-bond pads\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 9,
+    "message": "technologies.intm4tm2.description: bare 'IHP 130nm IntM4TM2 aluminium BEOL interposer' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: description: \"IHP 130nm IntM4TM2 aluminium BEOL interposer\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 10,
+    "message": "technologies.intm4tm2.layer_properties: bare '${INTERPOSER_PDK_ROOT}/libs.tech/klayout/tech/intm4tm2.lyp' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layer_properties: \"${INTERPOSER_PDK_ROOT}/libs.tech/klayout/tech/intm4tm2.lyp\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 11,
+    "message": "technologies.intm4tm2.stackup: bare '${CHIPLET_STUDIO_ROOT}/configs/stackups/intm4tm2.yaml' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: stackup: \"${CHIPLET_STUDIO_ROOT}/configs/stackups/intm4tm2.yaml\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 14,
+    "message": "technologies.sg13g2.description: bare 'IHP SG13G2 130nm BiCMOS die' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: description: \"IHP SG13G2 130nm BiCMOS die\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 15,
+    "message": "technologies.sg13g2.layer_properties: bare '${PDK_ROOT}/ihp-sg13g2/libs.tech/klayout/tech/sg13g2.lyp' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layer_properties: \"${PDK_ROOT}/ihp-sg13g2/libs.tech/klayout/tech/sg13g2.lyp\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 16,
+    "message": "technologies.sg13g2.stackup: bare '${CHIPLET_STUDIO_ROOT}/configs/stackups/ihp-sg13g2.yaml' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: stackup: \"${CHIPLET_STUDIO_ROOT}/configs/stackups/ihp-sg13g2.yaml\"",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "description/tests/fixtures/sheet_digest/two_die_echo_shifted_gf180.chiplet": [
+  1,
+  [
+   {
+    "line": 16,
+    "message": "dies: U1: <spec>/description/tests/fixtures/sheet_digest/inputs/dies/CF_DRIVER_LS/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 17,
+    "message": "dies: U2: <spec>/description/tests/fixtures/sheet_digest/inputs/dies/CF_ECHO_CX_BONDPAD/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 22,
+    "message": "rails: voltage not checked for V12: the rail declares no volts",
+    "note": true,
+    "tier": 1
+   },
+   {
+    "line": 23,
+    "message": "rails: voltage not checked for V33: the rail declares no volts",
+    "note": true,
+    "tier": 1
+   }
+  ],
+  null
+ ],
+ "description/tests/fixtures/wrong_6v4.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ],
+ "examples/interposer_demo_design.chiplet": [
+  1,
+  [
+   {
+    "line": 0,
+    "message": "this is an assembly, not a source: it has no top-level 'system' block",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 28,
+    "message": "technologies.intm4tm2.layer_properties: bare './tech/intm4tm2.lyp' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layer_properties: \"./tech/intm4tm2.lyp\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 32,
+    "message": "technologies.sg13g2.layer_properties: bare './tech/sg13g2.lyp' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layer_properties: \"./tech/sg13g2.lyp\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 55,
+    "message": "components.layout: bare './gds/interposer.gds' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layout: \"./gds/interposer.gds\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 84,
+    "message": "components.layout: bare './gds/Metal_Test.gds' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layout: \"./gds/Metal_Test.gds\"",
+    "note": false,
+    "tier": 0
+   },
+   {
+    "line": 96,
+    "message": "components.layout: bare './gds/vendor_die.gds' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layout: \"./gds/vendor_die.gds\"",
+    "note": false,
+    "tier": 0
+   }
+  ],
+  null
+ ]
+}

@@ -48,6 +48,7 @@ SCHEMA_PATHS = {
 #: is in SCHEMA_PATHS or here, so a new one has to be classified.
 NO_SINCE_MAP = {
     ("system_die", "rotation"): "the system block is format 1.1 as a whole",
+    ("system_macro", "rotation"): "system.macros is format 1.6 as a whole (SOURCE_KEY_SINCE)",
     ("system_rail", "class"): "the system block is format 1.1 as a whole",
 }
 
@@ -204,7 +205,9 @@ SOURCE_KEY_PATHS = {"system.rails[].volts": ("system_rail", "volts"),
                     "system.rails[].width_um": ("system_rail", "width_um"),
                     "system.rails[].amps": ("system_rail", "amps"),
                     "system.rails[].current_density_ma_per_um":
-                        ("system_rail", "current_density_ma_per_um")}
+                        ("system_rail", "current_density_ma_per_um"),
+                    "system.macros": ("system", "macros"),
+                    "requires_reader": (None, "requires_reader")}
 
 
 def test_the_source_key_since_map_is_the_schema_s():

@@ -76,6 +76,7 @@ from .patch import (
     item_names,
     not_a_source,
     patch_system,
+    refuse_unhandled_entries,
 )
 from .lanes import read_lanes
 from .lift import Policy, Rail, Wanted, item_edits
@@ -219,6 +220,7 @@ def _read(text: str, path: Union[str, Path], *, sheet_base: bool = False,
     source, findings = check_text(text, path)
     if findings or source is None:
         raise not_a_source(findings)
+    refuse_unhandled_entries(source, "edit")
     topology = plan(source, unplaced=unplaced)
     refusals = topology.sheet_base_refusals if sheet_base else topology.refusals
     if refusals:

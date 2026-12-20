@@ -14,6 +14,7 @@ from __future__ import annotations
 from .document import (
     Carrier,
     DieItem,
+    MacroItem,
     BusItem,
     EdgeItem,
     External,
@@ -39,6 +40,7 @@ from .supply import supply_pins
 __all__ = [
     "Carrier",
     "DieItem",
+    "MacroItem",
     "BusItem",
     "EdgeItem",
     "External",

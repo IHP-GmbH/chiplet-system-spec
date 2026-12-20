@@ -47,12 +47,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import (AbstractSet, Dict, FrozenSet, Iterator, List, Literal, Mapping,
+from typing import (AbstractSet, Any, Dict, FrozenSet, Iterator, List, Literal, Mapping,
                     Optional, Sequence, Tuple, Union)
 
 from ..model import PortRef
 from .document import (
     Finding,
+    MacroItem,
     RailItem,
     Source,
     SourceError,
@@ -64,6 +65,7 @@ from .admission import read_admissions
 from .geometry import die_box, overlaps, turned
 from .inventory import DieFolder, InventoryError, InventoryPort, read_die_folder
 from .scalars import scalar
+from .plan_entries import TERMINAL_ROLE, CarrierDevice, planned_entries, terminal_port
 from .unplaced import PLACE
 
 #: The note a source with no dies carries. Elaboration promotes it to a refusal.
@@ -196,6 +198,9 @@ class Plan:
     #: Each finding that says die ports are unaccounted, with those ports
     #: (``U1.CLK``).
     unaccounted: Tuple[Tuple[Finding, FrozenSet[str]], ...] = ()
+    #: The carrier device entries (format 1.6) the package knows, with every
+    #: parameter filled.
+    macros: Tuple[MacroItem, ...] = ()
 
     @property
     def refusals(self) -> Tuple[Finding, ...]:
@@ -348,9 +353,12 @@ class _Departures:
 
 class _Planner:
     def __init__(self, source: Source, folders: Dict[str, DieFolder],
-                 broken: Dict[str, str]):
+                 broken: Dict[str, str], devices: Optional[Mapping[str, CarrierDevice]] = None):
         self.source = source
         self.folders = folders
+        #: The package's carrier devices, as ``--package`` gave them, or None.
+        self.devices = devices
+        self.entries = {entry.id: entry for entry in source.macros}
         self.broken = broken  # instance -> why its folder could not be read
         self.findings: List[Finding] = []
         self.accounted: Dict[Tuple[str, str], int] = {}
@@ -366,6 +374,8 @@ class _Planner:
 
     def port(self, ref: PortRef, line: int, where: str) -> Optional[InventoryPort]:
         """The inventory port ``ref`` names, or a finding and None."""
+        if ref.instance in self.entries:
+            return self.terminal(ref, line, where)
         if ref.instance in self.broken:
             return None
         folder = self.folders[ref.instance]
@@ -376,12 +386,22 @@ class _Planner:
             return None
         return folder.port(ref.port)
 
+    def terminal(self, ref: PortRef, line: int, where: str) -> Optional[InventoryPort]:
+        return terminal_port(self.entries[ref.instance], self.devices, ref, line, where,
+                             self.finding, self.accounted)
+
+    def macros(self) -> List[MacroItem]:
+        return planned_entries(self.source, self.devices, self.finding)
+
     # --- signal pairs -------------------------------------------------------
     def orient(self, a: PortRef, pa: InventoryPort, b: PortRef, pb: InventoryPort,
                line: int, where: str) -> Optional[Tuple[PortRef, InventoryPort, PortRef, InventoryPort]]:
+        """The lane written output end first, or a finding and None. A carrier
+        device terminal at either end has no direction, so the pair keeps the
+        order the file writes; each die end is still a signal port."""
         ok = True
         for ref, port in ((a, pa), (b, pb)):
-            if port.role != "SIGNAL":
+            if port.role not in ("SIGNAL", TERMINAL_ROLE):
                 self.finding(line, f"{where}: {ref_text(ref)} is a {port.role} port; "
                                    "a lane joins two signal ports (a supply goes in rails)")
                 ok = False
@@ -391,6 +411,8 @@ class _Planner:
             ok = False
         if not ok:
             return None
+        if TERMINAL_ROLE in (pa.role, pb.role):
+            return a, pa, b, pb
         da, db = _DRIVES.get(pa.direction), _DRIVES.get(pb.direction)
         # INOUT may be either end, but not both: the pair must still say which
         # end drives, since a lane is written output end first.
@@ -518,13 +540,15 @@ class _Planner:
                 port = self.port(ref, rail.line, "rails")
                 if port is None:
                     continue
-                if port.rail_class != rail.net_class:
+                # A device terminal takes a rail of either class; its DC meaning
+                # is the package's (dc_groups), not the rail's.
+                if port.role != TERMINAL_ROLE and port.rail_class != rail.net_class:
                     self.finding(rail.line, f"rails: {ref_text(ref)} is a {port.role} port and "
                                             f"rail {rail.name!r} is {rail.net_class}")
                     continue
                 endpoints.extend((ref.instance, pad) for pad in port.pads)
                 joined.append((ref, port))
-            self.volts(rail, joined)
+            self.volts(rail, [(r, p) for r, p in joined if p.role != TERMINAL_ROLE])
             origin = self.departed.rail_at.get(rail.name)
             if len(endpoints) == 1:
                 ref, inv = joined[0]
@@ -907,18 +931,24 @@ def read_folders(source: Source) -> Tuple[Dict[str, DieFolder], Dict[str, str], 
     return folders, broken, findings
 
 
-def plan(source: Source, *, unplaced: bool = False) -> Plan:
+def plan(source: Source, *, unplaced: bool = False,
+         devices: Optional[Mapping[str, CarrierDevice]] = None) -> Plan:
     """Tier 1 over ``source``: its topology and every finding, in line order.
 
     ``unplaced`` reads a source that leaves its placement to ``packaging-flow
     place`` (format 1.3): each unplaced thing is a note instead of a refusal.
     Only a reader that never elaborates passes it (``check``, validate, place);
     such a plan's topology is not one to elaborate.
+
+    ``devices`` is the technology package's ``carrier_devices``, which a source
+    with carrier device entries (format 1.6) is checked against; without it
+    such a source is refused.
     """
     folders, broken, findings = read_folders(source)
-    planner = _Planner(source, folders, broken)
+    planner = _Planner(source, folders, broken, devices)
     planner.findings.extend(findings)
     planner.findings.extend(read_admissions(source))
+    macros = planner.macros()
     links = planner.buses() + planner.links()
     ties, edges = planner.singles()
     rail_ties, supplies = planner.rails()
@@ -937,4 +967,4 @@ def plan(source: Source, *, unplaced: bool = False) -> Plan:
                 findings=tuple(sorted(planner.findings, key=lambda f: f.line)),
                 suggestions=tuple(suggestions), accounted=dict(planner.accounted),
                 drawable=tuple(planner.drawable),
-                unaccounted=tuple(planner.unaccounted_ports))
+                unaccounted=tuple(planner.unaccounted_ports), macros=tuple(macros))

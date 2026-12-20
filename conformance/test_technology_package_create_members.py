@@ -118,7 +118,8 @@ def test_the_synthetic_profile_is_wired_to_this_package():
 
 
 def test_this_reader_reads_the_minor_that_adds_the_create_members():
-    assert tp.SUPPORTED_TECHNOLOGY_PACKAGE_VERSION == "1.1"
+    major, minor = map(int, tp.SUPPORTED_TECHNOLOGY_PACKAGE_VERSION.split("."))
+    assert (major, minor) >= (1, 1)
 
 
 def test_a_package_stating_the_create_members_passes_every_set_with_no_warning(package):

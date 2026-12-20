@@ -56,6 +56,7 @@ NOT_VENDORED = frozenset({
     "ready_die_names.py",  # the file names and build-record words of a ready die
     "technology_package.py",  # a carrier package's validator; nothing here reads a package
     "technology_package_routing.py",  # the same validator's routing checks
+    "technology_package_devices.py",  # the same validator's carrier device checks
     "transistor_view.py",  # imports eda_views, so a vendored copy could not load
     "verilog_closure.py",  # the Verilog closure a die's views are read with
 })
