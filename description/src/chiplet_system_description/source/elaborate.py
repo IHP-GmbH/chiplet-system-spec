@@ -57,7 +57,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Optional, Protocol, Sequence, Tuple, Union
+from typing import (Any, Dict, List, Mapping, NamedTuple, Optional, Protocol, Sequence, Tuple,
+                    Union)
 
 from ..builder import SystemBuilder
 from ..elaborate import elaborate
@@ -80,7 +81,8 @@ from .document import Finding, Source, SourceError, read_source
 from .macros import refuse_entries
 from .rail_requirement import RequiredRail
 from .geometry import _grid_extent, die_box, turned
-from .plan import NO_DIES, Plan, plan
+from .plan import NO_DIES, Plan, PlannedTie, plan
+from .plan_entries import CarrierDevice, unplaced_entries
 from .scalars import number, quantized
 from .unplaced import PLACE
 
@@ -402,6 +404,33 @@ def _drop_unplaced_ties(source: Source, topology: Plan, placed: Source) -> Plan:
     return replace(topology, source=placed, ties=ties)
 
 
+def _without_entries(topology: Plan) -> Plan:
+    """``topology`` with no carrier entry and no link, tie or supply end at
+    one: what the placer, which knows no entry, is handed. Every field that
+    names an instance is filtered here, so a field added to :class:`Plan` that
+    does must be too. A rail left with one pad is a tie, as :func:`.plan.plan`
+    makes one, and a rail left with none is gone."""
+    entries = {entry.id for entry in topology.macros}
+    if not entries:
+        return topology
+    ties = [tie for tie in topology.ties if tie.instance not in entries]
+    supplies = []
+    for supply in topology.supplies:
+        ends = tuple(end for end in supply.endpoints if end[0] not in entries)
+        if len(ends) == 1:
+            ((instance, pad),) = ends
+            port = next(p.name for p in topology.folders[instance].ports if pad in p.pads)
+            ties.append(PlannedTie(instance, pad, supply.net, supply.net_class, supply.line, port,
+                                   supply.origin, item=supply.item))
+        elif ends:
+            supplies.append(replace(supply, endpoints=ends))
+    return replace(
+        topology, macros=(),
+        links=tuple(link for link in topology.links
+                    if link.a.instance not in entries and link.b.instance not in entries),
+        ties=tuple(ties), supplies=tuple(supplies))
+
+
 def _placed(source: Source, topology: Plan) -> Tuple[Source, Tuple[str, ...]]:
     """``source`` with its dies and carrier where the provisional row puts them
     (the module docstring), and the dies it moved. No dies at all is refused."""
@@ -428,7 +457,8 @@ def laid_out(source: Source, topology: Plan) -> Tuple[Source, Plan]:
     return placed, replace(topology, source=placed)
 
 
-def elaborate_provisional(path: Union[str, Path], resolver: Resolver
+def elaborate_provisional(path: Union[str, Path], resolver: Resolver,
+                          devices: Optional[Mapping[str, CarrierDevice]] = None
                           ) -> Tuple[Dict[str, Any], Extras]:
     """The ``.chiplet`` mapping of the source at ``path`` elaborated
     provisionally, for interposer-pnr's ``place`` (the module docstring), with
@@ -439,17 +469,21 @@ def elaborate_provisional(path: Union[str, Path], resolver: Resolver
     placement is a note, and any other finding refuses, as do no dies at all.
     A placed source elaborates the same way, with no die provisional, so a
     re-placement reads it too.
+
+    Carrier device entries (format 1.6) are checked against ``devices``, the
+    package's ``carrier_devices``, and are never placed: an entry with no
+    ``at`` is refused, and the placer is handed no entry and no tie that ends
+    at one, since it cannot see an entry until its cell is drawn.
     """
     source = read_source(path)
-    refuse_entries(source, "elaborate")
-    topology = plan(source, unplaced=True)
-    refusals = list(topology.refusals)
+    topology = plan(source, unplaced=True, devices=devices)
+    refusals = sorted([*topology.refusals, *unplaced_entries(source)], key=lambda f: f.line)
     if not source.dies:
         refusals += [replace(f, note=False) for f in topology.notes if f.code == NO_DIES]
     if refusals:
         raise SourceError(source.path, refusals)
     placed, moved = _placed(source, topology)
-    provisional = _drop_unplaced_ties(source, topology, placed)
+    provisional = _without_entries(_drop_unplaced_ties(source, topology, placed))
     document = elaborate(_built(placed, provisional, resolver))
     document = {"format_version": document.pop("format_version"),
                 "_metadata": dict(PROVISIONAL_METADATA), **document}

@@ -65,7 +65,8 @@ from .admission import read_admissions
 from .geometry import die_box, overlaps, turned
 from .inventory import DieFolder, InventoryError, InventoryPort, read_die_folder
 from .scalars import scalar
-from .plan_entries import TERMINAL_ROLE, CarrierDevice, planned_entries, terminal_port
+from .plan_entries import (TERMINAL_ROLE, CarrierDevice, anchored_entries, planned_entries,
+                           terminal_port)
 from .unplaced import PLACE
 
 #: The note a source with no dies carries. Elaboration promotes it to a refusal.
@@ -956,6 +957,7 @@ def plan(source: Source, *, unplaced: bool = False,
     planner.findings.extend(findings)
     planner.findings.extend(read_admissions(source))
     macros = planner.macros()
+    anchored_entries(source, planner.finding)
     links = planner.buses() + planner.links()
     ties, edges = planner.singles()
     rail_ties, supplies = planner.rails()

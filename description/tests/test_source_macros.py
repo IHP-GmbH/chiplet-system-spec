@@ -87,7 +87,9 @@ MACROS = (SOURCE.replace('format_version: "1.1"', 'format_version: "1.6"\nrequir
           .replace("    - U1.CLK\n", ""))
 #: The minor this reader implements, as its messages print it.
 IMPLEMENTED = cfio.ACCEPTED_FORMAT_VERSIONS[0]
-COMMANDS = ("elaborate", "convert", "place", "show", "lift", "sheet digest", "compare", "edit",
+#: The commands that do not handle entries yet; place does since 1.38.0, judged on
+#: each entry's anchor (tests/test_source_entries_placed.py).
+COMMANDS = ("elaborate", "convert", "show", "lift", "sheet digest", "compare", "edit",
             "supply pins", "classic view")
 UNKNOWN_PARAM = "macros: {id}: device {device} has no parameter {name!r} (its parameters: {names})"
 NO_REQUIRES_READER = ('macros: this file has carrier entries and no requires_reader; write '
@@ -416,7 +418,6 @@ def _refusal_of(command: str, path: Path, tmp_path: Path) -> str:
     from chiplet_system_description.source.edit import table_edits
     from chiplet_system_description.source.elaborate import elaborate_source
     from chiplet_system_description.source.lift import item_edits
-    from chiplet_system_description.source.place import placement_edits
     from chiplet_system_description.source.sheet_digest import sheet_digest
 
     if command == "show":
@@ -431,7 +432,6 @@ def _refusal_of(command: str, path: Path, tmp_path: Path) -> str:
         "classic view": lambda: classic_view(path),
         "elaborate": lambda: elaborate_source(path, Resolver()),
         "convert": lambda: same_design(None, path, Resolver()),
-        "place": lambda: placement_edits(path, {}, None, path=path),
         "lift": lambda: item_edits(read_source(path), None, None),
         "sheet digest": lambda: sheet_digest(read_source(path)),
         "compare": lambda: compare_nets(path, path, Resolver()),

@@ -104,7 +104,9 @@ TIER_1_CODES = {
     "terminal_unknown", "package_not_given", "device_unknown", "parameter_unknown",
     # admission.py and elaborate.py
     "admission_refused", "model_refused", "carrier_unsupported_technology",
-    "carrier_too_small", "kept_outside"}
+    "carrier_too_small", "kept_outside",
+    # where an entry sits: plan_entries.py and the provisional read
+    "entry_unplaced", "entry_off_carrier", "entry_carrier_unsized"}
 #: The modules whose ``finding(...)`` calls make tier-1 findings (the
 #: planner's method, and the callback it hands to the entry checks).
 TIER_1_FINDERS = ("plan.py", "plan_entries.py")

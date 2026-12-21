@@ -110,9 +110,9 @@ from .patch import (
     decode,
     not_a_source,
     patch_system,
-    refuse_unhandled_entries,
 )
 from .plan import Plan, nearest_edge, plan
+from .plan_entries import CarrierDevice, unplaced_entries
 from .scalars import number, quantized
 from .unplaced import PLACE
 
@@ -649,7 +649,8 @@ def _reasons(dies: Sequence[_Die], layout: _Layout, shift, rules: Optional[_Prof
 # ----------------------------------------------------------------------
 def placement_edits(source: Union[bytes, str, Path], placement: Mapping,
                     profile: Optional[Mapping], *, again: bool = False,
-                    path: Union[str, Path, None] = None) -> Placed:
+                    path: Union[str, Path, None] = None,
+                    devices: Optional[Mapping[str, CarrierDevice]] = None) -> Placed:
     """The edits that write ``placement`` into the source, and the placed bytes.
 
     ``source`` is the file's bytes, with ``path`` naming where they were read
@@ -657,17 +658,21 @@ def placement_edits(source: Union[bytes, str, Path], placement: Mapping,
     ``placement`` is the parsed ``interposer_pnr.placement`` 1.0 document;
     ``profile`` the resolved external profile's numbers (:data:`PROFILE_KEYS`),
     None for a file with no external block. ``again`` re-places the dies the
-    file already places. Raises :class:`EditRefused`.
+    file already places. ``devices`` is the package's ``carrier_devices``,
+    which a file with carrier device entries is checked against; the entries
+    are never placed, so one with no ``at`` is refused, and their ``at`` and
+    ``rotation`` stay as written.
+    Raises :class:`EditRefused`.
     """
     data, path = _read_bytes(source, path)
     text, _ = decode(data)
     src, findings = check_text(text, path)
     if findings or src is None:
         raise not_a_source(findings)
-    refuse_unhandled_entries(src, "place")
-    topology = plan(src, unplaced=True)
-    if topology.refusals:
-        raise not_a_source(topology.refusals)
+    topology = plan(src, unplaced=True, devices=devices)
+    refusals = sorted([*topology.refusals, *unplaced_entries(src)], key=lambda f: f.line)
+    if refusals:
+        raise not_a_source(refusals)
     if not src.dies:
         raise _refuse("not_a_source", "The file has no dies yet; import the sheet before "
                                       f"{PLACE}.", src.key_lines.get("carrier", 0))
@@ -703,19 +708,19 @@ def placement_edits(source: Union[bytes, str, Path], placement: Mapping,
     if entries.new:
         edits.append(SetEntries("unplaced", ()))
     patch = patch_system(data, edits, name=Path(str(path)).name)
-    _prove(patch.text, path)
+    _prove(patch.text, path, devices)
     return Placed(text=patch.text, edits=tuple(edits), patch=patch,
                   size=(float(layout.size[0]), float(layout.size[1])),
                   reasons=tuple(_reasons(dies, layout, shift, rules, stated)),
                   placer_reasons=placement.get("reasons"))
 
 
-def _prove(data: bytes, path) -> None:
+def _prove(data: bytes, path, devices: Optional[Mapping[str, CarrierDevice]]) -> None:
     """The placed file passes tiers 0 and 1 as a placed file, or this module
     has a defect and nothing is returned."""
     src, findings = check_text(decode(data)[0], path)
     refusals = list(findings) if src is None else [
-        *findings, *plan(src).refusals]
+        *findings, *plan(src, devices=devices).refusals]
     if refusals:
         raise SystemSpecError(f"{path}: the placed file does not pass tier 1 "
                               f"({refusals[0].message}); this is a defect of placement_edits, "
