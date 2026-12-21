@@ -8,7 +8,8 @@ table equal to its form gives the same edits, or the same refusals with a
 missing symbol read as its missing pins and a lone label as a lone net. The
 form layer is never entered: every table here is read with ``load_form``,
 ``parse_form`` and ``classic_edits`` patched to raise.
-Tests assert codes, subjects and lines, never messages.
+Tests assert codes, subjects and lines, never messages, except the tests of a
+table read for a file made from it, whose only change is a message's words.
 """
 from __future__ import annotations
 
@@ -629,3 +630,32 @@ def test_an_unreadable_base_is_refused(tmp_path):
         read_table_sheet(Table(tmp_path / "table").data(), NAME, "system.chiplet",
                          b"\xff not a design", dies)
     assert info.value.codes == ["base_unreadable"]
+
+
+# --- a table read for a file made from it -------------------------------------------------------
+
+def _lane_on_a_rail(tmp_path, made_from_table):
+    from chiplet_system_description.source.edit import table_edits
+
+    table = Table(tmp_path)
+    table.net("U1", "PAD_d2d_f0_0", "VSS")
+    table.net("U2", "PAD_d2d_f0_0", "")         # no lone net on the other end
+    with _no_form_layer(), pytest.raises(EditRefused) as info:
+        table_edits(table.path.read_bytes(), path=table.path, resolver=Resolver(),
+                    table=table.data(), table_name=NAME, made_from_table=made_from_table)
+    return [f for f in info.value.findings if f.code == "held_pin_changed"]
+
+
+def test_a_pin_put_on_a_rail_of_a_new_file_is_refused_as_the_tables_own_rail(tmp_path):
+    [found] = _lane_on_a_rail(tmp_path, made_from_table=True)
+    assert found.port == "U1.d2d_f0"
+    assert found.message == (
+        "VSS is a rail the table's supply pins make, so U1.d2d_f0, which is not a POWER or "
+        "GROUND pin, cannot join it; put it on a net of its own or leave its net empty")
+
+
+def test_the_same_pin_in_an_edit_keeps_the_edits_words_code_and_line(tmp_path):
+    [edit] = _lane_on_a_rail(tmp_path / "edit", made_from_table=False)
+    [new] = _lane_on_a_rail(tmp_path / "new", made_from_table=True)
+    assert (edit.code, edit.line, edit.port) == (new.code, new.line, new.port)
+    assert edit.message == "VSS is fixed by system.chiplet, so U1.d2d_f0 cannot join it in the table"

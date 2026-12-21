@@ -610,7 +610,7 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
 
 
 def table_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver, table: bytes,
-                table_name: str) -> Tuple[Edit, ...]:
+                table_name: str, made_from_table: bool = False) -> Tuple[Edit, ...]:
     """The edits that write a pin table into the source ``data``.
 
     ``path`` is where ``data`` was read from. ``table`` is the bytes of a CSV
@@ -618,7 +618,11 @@ def table_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver, tabl
     ``table_name`` names it in the findings. The table is read as a blank sheet
     is, against ``data`` elaborated as a sheet base: it sets the nets between
     dies, and the rails, external pins and carrier nets stay as the file has
-    them. No connectivity form is read or written.
+    them. No connectivity form is read or written. ``made_from_table`` says
+    ``data`` is a file being made from this table, holding only its dies, the
+    rails the table's supply rows make and every other port open: a pin put
+    on one of those rails is then refused as joining the table's own rail
+    (:func:`~chiplet_system_description.schematic_import.read_table_sheet`).
     """
     text, _ = decode(data)
     from ..schematic_import import SchematicImportRefused, read_table_sheet
@@ -628,7 +632,8 @@ def table_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver, tabl
     try:
         sheet = read_table_sheet(table, table_name, Path(path).name,
                                  cfio.dumps(old_design).encode("utf-8"),
-                                 _given_dies(source, topology))
+                                 _given_dies(source, topology),
+                                 made_from_table=made_from_table)
     except SchematicImportRefused as exc:
         raise EditRefused([_from_import(r, topology, source, _TABLE_WORDS)
                            for r in exc.refusals]) from exc
