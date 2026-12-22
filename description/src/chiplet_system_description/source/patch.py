@@ -8,7 +8,8 @@ consults no clock or environment, so a caller can show the diff, check the
 file's digest and write the result itself. The edits, each naming its item as
 the input file names it:
 
-- :class:`Replace` rewrites one field of an item, or adds it when absent;
+- :class:`Replace` rewrites one field of an item, or adds it when absent, or one
+  number in a carrier device entry's ``params``;
 - :class:`Insert` adds an item line at the end of its block, writing the block
   key too when the block is absent;
 - :class:`Delete` removes an item line, and the block key with its last item;
@@ -48,7 +49,7 @@ import difflib
 import hashlib
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import yaml
 
@@ -71,7 +72,8 @@ from .macros import entries_not_handled
 from .plan import collapse
 from .rail_requirement import RAIL_REQUIREMENT_KEYS
 from .rows import _ExternalRows, flow_list, inserted_at_end, last_row
-from .scalars import KEPT_AS_WRITTEN, exact, number, quantized, quote, same_exact, scalar
+from .scalars import (KEPT_AS_WRITTEN, exact, is_number, number, quantized, quote, same_exact,
+                      scalar)
 from .unplaced import content_minor
 from .versions import choose_stamp
 
@@ -84,6 +86,10 @@ FIELDS = {
     "links": ("net",),
     "rails": ("name", "class", "volts", "ports"),
 }
+#: What the one field of a carrier device entry (``macros``, format 1.6) a
+#: Replace may set begins with: ``params.<name>``, a parameter by the name its
+#: device states. No other edit touches an entry.
+ENTRY_PARAM = "params."
 
 
 @dataclass(frozen=True)
@@ -93,7 +99,9 @@ class Replace:
     and ``volts`` a number (compared as the system holds them:
     :mod:`.scalars`), ``ports`` the refs (rails) or port names (buses) in
     order, any other field a string, or None to drop an optional one (``at``
-    included: the die is unplaced again)."""
+    included: the die is unplaced again). On ``macros`` (carrier device
+    entries), ``field`` is ``params.<name>`` and ``value`` a number: an entry's
+    id, device, at and rotation are not this edit's to write."""
 
     block: str
     item: str
@@ -293,6 +301,9 @@ class Composed:
         self.system = self.roots["system"][1]
         self.keys: Dict[str, Tuple[yaml.Node, yaml.Node]] = {}
         self.items: Dict[Tuple[str, str], yaml.Node] = {}
+        #: Carrier device entries by id, under ``macros``: apart from
+        #: :attr:`items`, since no edit inserts, deletes or names one.
+        self.entries: Dict[Tuple[str, str], yaml.Node] = {}
         self.edges: List[yaml.Node] = []
         #: Each edge row by its edge, and the ``edges`` mapping (None: absent).
         self.rows: Dict[str, yaml.Node] = {}
@@ -302,6 +313,9 @@ class Composed:
             if key.value in BLOCKS:
                 for item in value.value:
                     self.items[(key.value, identity(key.value, item))] = item
+            elif key.value == "macros":
+                for item in value.value:
+                    self.entries[("macros", _get(item, "id").value)] = item
             elif key.value == "external":
                 edges = _get(value, "edges")
                 if edges is not None:
@@ -314,7 +328,7 @@ class Composed:
 
     def item(self, block: str, name: str) -> yaml.Node:
         try:
-            return self.items[(block, name)]
+            return self.entries[(block, name)] if block == "macros" else self.items[(block, name)]
         except KeyError:
             raise ValueError(f"{block} has no item {name!r}") from None
 
@@ -444,12 +458,66 @@ class _Patcher(_ExternalRows):
         self.inserts: Dict[str, List[Tuple[str, str]]] = {}
         #: External rows written whole, by row (:class:`SetEntries`).
         self.whole_rows: Dict[str, Tuple[str, ...]] = {}
+        #: Parameters added to an entry that did not state them, by entry id.
+        self.added_params: Dict[str, Dict[str, str]] = {}
+        #: Each parameter an edit set, by (entry id, name).
+        self.set_params: Set[Tuple[str, str]] = set()
 
     def change(self, block, item, field, old, new, line):
         self.changes.append(Change(block, item, field, old, new, line))
 
     # --- replace ------------------------------------------------------------
+    def entry_param(self, edit: Replace) -> None:
+        """Set one number in an entry's ``params``, written as :func:`exact`
+        writes it: in place when the entry states it, else added after the ones
+        it states."""
+        name = edit.field.removeprefix(ENTRY_PARAM)
+        if not edit.field.startswith(ENTRY_PARAM) or not name:
+            raise ValueError(f"macros: field {edit.field!r} cannot be replaced")
+        value = edit.value
+        if not is_number(float(value) if isinstance(value, Decimal) else value):
+            raise ValueError(f"macros: {edit.field} takes a number, not {value!r}")
+        entry = self.doc.item("macros", edit.item)
+        if any(isinstance(token, yaml.AliasToken) for token in yaml.scan(self.text)):
+            # A value held by reference is another entry's too, so writing it here
+            # would change both, or land on the entry that holds it.
+            raise ValueError(f"macros: {edit.item} {edit.field} cannot be written in a file that "
+                             "uses YAML aliases (*name); write each value out where it is used")
+        if (edit.item, name) in self.set_params:
+            raise ValueError(f"macros: {edit.item} {edit.field} is set twice")
+        self.set_params.add((edit.item, name))
+        new, params = exact(value), _get(entry, "params")
+        held = None if params is None else _get(params, name)
+        if held is not None:
+            # Compared as the reader reads it: YAML 1.1 takes 010 for 8.
+            if exact(yaml.safe_load(held.value)) == new:
+                return
+            self.token(held, new)
+        else:
+            self.added_params.setdefault(edit.item, {})[name] = new
+        self.change("macros", edit.item, edit.field, None if held is None else held.value, new,
+                    entry.start_mark.line + 1)
+
+    def place_params(self) -> None:
+        """Write the parameters :meth:`entry_param` adds, together per entry."""
+        for item, added in self.added_params.items():
+            entry = self.doc.item("macros", item)
+            text = ", ".join(f"{scalar(name)}: {value}" for name, value in added.items())
+            params = _get(entry, "params")
+            if params is None:
+                at = _get(entry, "device").end_mark.index
+                text = f", params: {{{text}}}"
+            elif params.value:
+                at = params.value[-1][1].end_mark.index
+                text = f", {text}"
+            else:
+                at = params.start_mark.index + 1
+            self.spans.put(at, at, text)
+
     def replace(self, edit: Replace) -> None:
+        if edit.block == "macros":
+            self.entry_param(edit)
+            return
         if edit.field not in FIELDS.get(edit.block, ()):
             raise ValueError(f"{edit.block}: field {edit.field!r} cannot be replaced")
         item = self.doc.item(edit.block, edit.item)
@@ -694,6 +762,7 @@ def patch_system(data: bytes, edits: Sequence[Edit], *, name: str = "system.chip
         else:
             raise TypeError(f"not an edit: {edit!r}")
     patcher.check()
+    patcher.place_params()
     patcher.place_inserts()
     patcher.place_entries()
     patcher.drop_empty_blocks()
