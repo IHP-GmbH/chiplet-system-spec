@@ -329,6 +329,26 @@ ignores and reports the two new top-level members, but refuses a manifest that
 states the keys added inside `attach` or `external`, so a package writes them only
 once its readers carry this minor.
 
+Minor `"1.3"` adds the optional `pcell.fixed` to a row of `carrier_devices`: arguments
+of the cell, by the cell's own names, that every device of the row is drawn with. It
+is for a cell that, left at its defaults, does not draw the parameters it is given.
+A resistor cell that recomputes its length from a target resistance unless its `mode`
+is `size` has the row `"pcell": {"library": "L", "cell": "res", "fixed": {"mode": "size"}}`.
+A value is a string, a finite number or a boolean, and whoever draws the cell passes it
+on as it stands. An entry cannot set a fixed argument, so a name in both `fixed` and
+`params` fails set B (`PACKAGE_DEVICE_FIXED`). A package that states the key and a format below
+`"1.3"` is refused. A parameter that changes nothing in the drawing, such as a
+multiplier, does not belong in `params`: a tool that draws the devices may refuse a
+cell that ignores one.
+A reader at `"1.2"` refuses a package that states the key, and an older one ignores
+`carrier_devices` as a whole with a warning, so a package writes the key only once its
+readers carry this minor.
+
+From `"1.3"` on, a package with `carrier_devices` states `manufacturing_grid_um`, a
+finite number above 0, so that a tool can check the positions of its devices against
+that grid; one without it is refused. A package at `"1.2"` without it is read as
+before, and so is a `"1.3"` package that lists no device.
+
 ## Reader releases
 
 `chiplet_format_io.__version__` / the C++ `READER_RELEASE` is the release of the
@@ -340,6 +360,7 @@ each move is written down here with what a consumer gets by taking it.
 
 | Release | What moved, and why it is a READER minor rather than a format one |
 |---|---|
+| 1.40.0 | Implements technology package 1.3: `SUPPORTED_TECHNOLOGY_PACKAGE_VERSION` moves to `"1.3"`. A row of `carrier_devices` may state `pcell.fixed`, arguments its cell is always drawn with; a name in both `fixed` and `params` is the new set B finding `PACKAGE_DEVICE_FIXED`, and the key in a package below 1.3 is refused (`PACKAGE_SCHEMA_VERSION`). From 1.3 on a package that lists devices and states no finite `manufacturing_grid_um` above 0 is refused (`PACKAGE_SCHEMA_INVALID`), as is a number in `fixed` that is not finite. A 1.2 package reads as before. The validator's command names the manifest before the place in each finding and note it prints, so those lines on stdout change form; `Finding.line()` without an argument, the JSON report and every message id keep their form. No `.chiplet` changes shape. The C++ reader gains nothing; its release label and CMake VERSION move with the Python release. IMPACT ON CONSUMERS: readers 1.34.0 to 1.39.0 refuse a package that states `pcell.fixed`, and older ones ignore `carrier_devices` as a whole with a warning, so a consumer moves its pin before its carrier package writes the key; a consumer that vendors this package's bytes re-vendors at its next pin and moves its release tripwire to 1.40.0. |
 | 1.39.0 | `patch_system` writes a number into a carrier device entry's parameter: a `Replace` on `macros` with the field `params.<name>`. A parameter the entry states is replaced in place, one it leaves to the device's default is added after those it states, and the same number changes no byte. An entry's id, device, at and rotation are not this edit's to write and are refused, as are a value that is not a finite number, a parameter set twice in one patch, an entry the file lacks, and a file that uses YAML aliases, where one value may be two entries'; no edit inserts or deletes an entry. Whether the device has the parameter, and whether its value is one the device takes, is the caller's to check against the package. A file with no entry is patched as before. No format, schema or fixture moves. IMPACT ON CONSUMERS: none on any document; packaging-flow's edit --param uses it; a consumer that vendors this package's bytes re-vendors at its next pin and moves its release tripwire to 1.39.0. |
 | 1.38.0 | Carrier device entries reach placement, judged on their anchor, since an entry has no extent until its cell is drawn. Three tier-1 findings, each with its code: an entry whose `at` is outside a stated carrier (`entry_off_carrier`); an entry placed by hand on a carrier that states no size (`entry_carrier_unsized`), since place would move the dies under it; and, where a file is placed, an entry with no `at` (`entry_unplaced`). `elaborate_provisional` and `placement_edits` take the package's `carrier_devices` (`devices=`), never place an entry and keep its `at` and `rotation` as written, and the provisional handed to the placer holds no entry and no tie that ends at one. Without `devices`, a file with entries is refused as before (`package_not_given`); a file with no entry reads and places as before. `place` no longer refuses a file for holding entries; the other commands that do not handle them still do. The reference package gains `technology_package_refusal`: `carrier_refusal(package_root, row, params, timeout)` runs a carrier device row's check, the code the package ships, in an isolated `python -I` child with a timeout and no stdin, and returns None or the package's message whole; a check that hangs, raises or answers with anything else is a `CarrierCheckFault` naming which. It is not vendored into the description package. No format, schema or fixture moves. IMPACT ON CONSUMERS: none on any document; packaging-flow passes its carrier package's devices to the provisional read and to placement, and calls the check for an entry's values; a consumer that vendors this package's bytes re-vendors at its next pin and moves its release tripwire to 1.38.0. |
 | 1.37.0 | `table_edits` takes `made_from_table=True` for a file made from the table itself, which holds only its dies, the rails the table's supply rows make and every other port open. Only the words of `held_pin_changed` for a pin put on one of those rails change: the rail is named as one the table's supply pins make, not as fixed by a file that does not exist yet. The code, the line and the port are unchanged, and so is every finding without the keyword. IMPACT ON CONSUMERS: none until a consumer passes the keyword; packaging-flow's create from a pin table does, at its next pin, and re-vendors and moves its reader tripwire then. |

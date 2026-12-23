@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 IHP GmbH
 """The carrier device list checks of the technology package validator
-(``carrier_devices``, package format 1.2): plain functions its checker
+(``carrier_devices``, package formats 1.2 and 1.3): plain functions its checker
 calls with the member, the stack it read and its way to record a finding."""
 
 from __future__ import annotations
@@ -18,7 +18,8 @@ def check_devices(devices: Optional[Dict[str, Any]], stack: Optional[Dict[str, A
                   add: Add) -> None:
     """Each carrier device row against the package: its terminals on metals
     the stack file names (``stack`` as the stack check read it; None, when it
-    could not, judges no terminal), its defaults in their ranges, its
+    could not, judges no terminal), its defaults in their ranges, its cell's
+    fixed arguments apart from its parameters, its
     refusal's arguments among its parameters (the refusal file is a member
     path, resolved with the others and never run), and its dc_groups as sets
     of its own terminals. ``add`` records a finding as the checker does."""
@@ -38,6 +39,10 @@ def check_devices(devices: Optional[Dict[str, Any]], stack: Optional[Dict[str, A
             if not low <= spec["default"] <= high:
                 add("PACKAGE_DEVICE_DEFAULT", "B", f"{where}.params.{param}.default",
                          f"the default {spec['default']} is outside [{low}, {high}]")
+        for argument in sorted(set(row["pcell"].get("fixed", ())) & set(row["params"])):
+            add("PACKAGE_DEVICE_FIXED", "B", f"{where}.pcell.fixed",
+                     f"{argument!r} is in both fixed and params. Keep it in only one of them: "
+                     "an entry cannot set a fixed value.")
         for arg in (row.get("refusal") or {}).get("args", ()):
             if arg not in row["params"]:
                 add("PACKAGE_DEVICE_ARG", "B", f"{where}.refusal.args",

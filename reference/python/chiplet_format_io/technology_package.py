@@ -12,8 +12,9 @@ offered only for the sets its package passes.
 Two kinds of outcome, kept apart on purpose:
 
 * **A refusal** stops the read: no manifest, a manifest that is not JSON, a
-  schema major this reader does not accept, a manifest the schema rejects, or a
-  role this version does not model. Nothing about the sets can be said then.
+  schema major this reader does not accept, a manifest the schema rejects or that
+  breaks a rule of the format it states, or a role this version does not model.
+  Nothing about the sets can be said then.
 * **A finding** fails a set and names the missing or wrong fact, where it is
   and a stable message id. Findings are collected, not raised one at a time, so
   a package author sees every gap in one run.
@@ -57,6 +58,7 @@ from __future__ import annotations
 import argparse
 import functools
 import json
+import math
 import re
 import sys
 import traceback
@@ -98,7 +100,11 @@ __all__ = [
 MANIFEST_PATH = PurePosixPath("libs.tech/adk/technology.json")
 
 TECHNOLOGY_PACKAGE_SCHEMA = "technology-package"
-SUPPORTED_TECHNOLOGY_PACKAGE_VERSION = "1.2"
+SUPPORTED_TECHNOLOGY_PACKAGE_VERSION = "1.3"
+
+#: The package format that adds a device row's ``pcell.fixed`` and requires
+#: ``manufacturing_grid_um`` beside ``carrier_devices``.
+_FIXED_AND_GRID_SINCE = "1.3"
 
 #: The interconnect method registry minor this reader reads a method's pitch and
 #: pad parameters from.
@@ -145,8 +151,8 @@ OPTIONAL_MEMBERS: Dict[str, str] = {"pcells": "B", "escape_capacity": "A",
 MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_MANIFEST_MISSING": ("refusal", "no manifest at libs.tech/adk/technology.json inside the root"),
     "PACKAGE_MANIFEST_UNREADABLE": ("refusal", "the manifest is not a JSON object"),
-    "PACKAGE_SCHEMA_VERSION": ("refusal", "the manifest's schema_version is malformed or of another major"),
-    "PACKAGE_SCHEMA_INVALID": ("refusal", "the manifest does not match the schema"),
+    "PACKAGE_SCHEMA_VERSION": ("refusal", "the manifest's schema_version is malformed, of another major, or older than a key it states"),
+    "PACKAGE_SCHEMA_INVALID": ("refusal", "the manifest does not match the schema, or lacks what its format requires"),
     "PACKAGE_SCHEMA_ABSENT": ("refusal", "this installation cannot validate (schema or jsonschema missing)"),
     "PACKAGE_ROLE_NOT_MODELLED": ("refusal", "the manifest names a role this version does not model"),
     "PACKAGE_METHODS_UNREADABLE": ("refusal", "the interconnect method registry given cannot be read"),
@@ -178,6 +184,7 @@ MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_ESCAPE_PITCH": ("finding", "an entry's pitch is not its method's pitch in the registry"),
     "PACKAGE_DEVICE_LAYER": ("finding", "a carrier device's terminal layer is not a metal of the stack file"),
     "PACKAGE_DEVICE_DEFAULT": ("finding", "a carrier device parameter's default is outside its range"),
+    "PACKAGE_DEVICE_FIXED": ("finding", "a carrier device both fixes a cell argument and lets an entry set it"),
     "PACKAGE_DEVICE_ARG": ("finding", "a carrier device's refusal names a parameter the device does not have"),
     "PACKAGE_DEVICE_DC_GROUPS_FORM": ("finding", "a carrier device's dc_groups is not a list of terminal lists"),
     "PACKAGE_DEVICE_DC_GROUPS_TERMINAL": ("finding", "a carrier device's dc_groups names a terminal it does not have"),
@@ -245,9 +252,11 @@ class Finding(NamedTuple):
     where: str
     text: str
 
-    def line(self) -> str:
+    def line(self, path: Optional[Path] = None) -> str:
+        """The finding on one line; ``path``, the manifest's, goes before its place."""
         kind = "note, " if MESSAGE_IDS[self.message_id][0] == "note" else ""
-        return f"{self.message_id}: {kind}set {self.capability_set}, {self.where}: {self.text}"
+        where = self.where if path is None else f"{path}: {self.where}"
+        return f"{self.message_id}: {kind}set {self.capability_set}, {where}: {self.text}"
 
 
 class PackageReport(NamedTuple):
@@ -405,6 +414,8 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
             f"{path}: {where}: {errors[0].message}"
             + (f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""))
 
+    _check_carrier_devices_format(path, manifest)
+
     unmodelled = sorted(set(manifest["roles"]) - MODELLED_ROLES)
     if unmodelled:
         raise TechnologyPackageError(
@@ -413,6 +424,47 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
             f"package {SUPPORTED_TECHNOLOGY_PACKAGE_VERSION}; only "
             f"{', '.join(sorted(MODELLED_ROLES))} is")
     return manifest
+
+
+def _check_carrier_devices_format(path: Path, manifest: Dict[str, Any]) -> None:
+    """What package format 1.3 changes for ``carrier_devices``: a row may state
+    ``pcell.fixed`` only from it on, and from it on a package with devices
+    states the grid their positions are checked against. JSON as Python reads
+    it may hold NaN or Infinity, which the schema lets through."""
+    devices = manifest.get("carrier_devices")
+    if not devices:
+        return
+    version = manifest["schema_version"]
+    if _parse_contract_version(version) < _parse_contract_version(_FIXED_AND_GRID_SINCE):
+        # Readers of format 1.2 refuse the key by its schema, so a package that
+        # states one would be read here and refused there.
+        for name, row in sorted(devices.items()):
+            if "fixed" in row["pcell"]:
+                raise TechnologyPackageError(
+                    "PACKAGE_SCHEMA_VERSION",
+                    f"{path}: carrier_devices.{name}.pcell.fixed needs package format "
+                    f"{_FIXED_AND_GRID_SINCE}, and this package states {version}. Set its "
+                    f'schema_version to "{_FIXED_AND_GRID_SINCE}".')
+        return
+    if not _finite(manifest.get("manufacturing_grid_um", math.nan)):
+        raise TechnologyPackageError(
+            "PACKAGE_SCHEMA_INVALID",
+            f"{path}: from package format {_FIXED_AND_GRID_SINCE} on, a package with "
+            "carrier_devices needs a manufacturing_grid_um above 0. The positions of the "
+            "devices are checked against that grid. Set it to the manufacturing grid of the "
+            "process, such as 0.005.")
+    for name, row in sorted(devices.items()):
+        for argument, value in sorted(row["pcell"].get("fixed", {}).items()):
+            if isinstance(value, float) and not _finite(value):
+                raise TechnologyPackageError(
+                    "PACKAGE_SCHEMA_INVALID",
+                    f"{path}: carrier_devices.{name}.pcell.fixed.{argument} is {value}. "
+                    "Set it to a finite number.")
+
+
+def _finite(number: float) -> bool:
+    """False for NaN and the infinities; an integer of any size is finite."""
+    return -math.inf < number < math.inf
 
 
 def package_value(manifest: Dict[str, Any], key: str, *, root) -> str:
@@ -821,11 +873,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"PACKAGE_VALIDATOR_FAILED: {text}", file=sys.stderr)
         write(_refused_report(args.root, "PACKAGE_VALIDATOR_FAILED", text))
         return 3
+    path = manifest_path(args.root)
     for note in report.notes:
-        print(note.line())
+        print(note.line(path))
     for name in SET_MEMBERS:
         for finding in report.findings[name]:
-            print(finding.line())
+            print(finding.line(path))
         print(report.verdict(name))
     write(report.as_dict())
     return 1 if report.failing(require) else 0
