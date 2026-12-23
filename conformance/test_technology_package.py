@@ -785,7 +785,8 @@ def test_command_exit_codes_and_report(package, tmp_path, capsys):
     _edit_manifest(package, lambda m: m.pop("drc"))
     assert tp.main([str(package)]) == 1
     assert tp.main([str(package), "--require", "A"]) == 0
-    assert "PACKAGE_MEMBER_ABSENT: set B, drc" in capsys.readouterr().out
+    assert (f"PACKAGE_MEMBER_ABSENT: set B, {tp.manifest_path(package)}: drc:"
+            in capsys.readouterr().out)
 
     _edit_manifest(package, lambda m: m.update(schema_version="2.0"))
     assert tp.main([str(package), "--report", str(out)]) == 2
@@ -812,7 +813,8 @@ def test_command_counts_what_it_did_not_check(measured, tmp_path, capsys):
     out = tmp_path / "report.json"
     assert tp.main([str(package), "--require", "A", "--report", str(out)]) == 0
     printed = capsys.readouterr().out
-    assert "PACKAGE_PITCH_NOT_CHECKED: note, set A, escape_capacity[0]" in printed
+    assert (f"PACKAGE_PITCH_NOT_CHECKED: note, set A, {tp.manifest_path(package)}: escape_capacity[0]"
+            in printed)
     assert "set A: pass, 1 not checked" in printed
     report = json.loads(out.read_text())
     assert report["sets"]["A"]["not_checked"] == 1 and report["refused"] is None

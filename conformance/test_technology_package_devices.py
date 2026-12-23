@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 IHP GmbH
-"""The package's carrier device list (``carrier_devices``, package format 1.2).
+"""The package's carrier device list (``carrier_devices``, package formats 1.2 and 1.3).
 
 The synthetic carrier gains three rows: ``cap_cmim`` (two terminals, no DC
 path), ``tst_shunt`` (another name, terminals ``A`` and ``B``, ``A`` on the
@@ -33,8 +33,7 @@ DEVICES = {
         "pcell": {"library": "Synthetic", "cell": "cmim"},
         "terminals": {"PLUS": {"layer": "R2"}, "MINUS": {"layer": "R1"}},
         "params": {"w": {"unit": "um", "default": 6.99, "min": 1.14},
-                   "l": {"unit": "um", "default": 6.99, "min": 1.14},
-                   "m": {"unit": "count", "default": 1, "min": 1}},
+                   "l": {"unit": "um", "default": 6.99, "min": 1.14}},
         "refusal": {"file": REFUSAL, "function": "cmim_refusal", "args": ["w", "l"]},
         "dc_groups": [],
     },
@@ -129,7 +128,7 @@ def test_a_refusal_argument_the_device_has_no_parameter_for(package):
     _device(package, "cap_cmim", lambda d: d["refusal"].update(args=["w", "x"]))
     assert _found(package) == (
         "PACKAGE_DEVICE_ARG", "carrier_devices.cap_cmim.refusal.args",
-        "'x' is not one of the device's params (w, l, m)")
+        "'x' is not one of the device's params (w, l)")
 
 
 @pytest.mark.parametrize("raw, message_id", [
@@ -158,6 +157,97 @@ def test_a_refusal_file_is_a_member_path(package, raw, message_id):
 def test_dc_groups_are_sets_of_the_device_s_own_terminals(package, value, message_id, text):
     _device(package, "tst_tap", lambda d: d.update(dc_groups=value))
     assert _found(package) == (message_id, "carrier_devices.tst_tap.dc_groups", text)
+
+
+def _fixed(root, fixed, version="1.3"):
+    _edit(root, lambda m: m.update(schema_version=version))
+    _device(root, "cap_cmim", lambda d: d["pcell"].update(fixed=fixed))
+
+
+def _refused(root):
+    with pytest.raises(tp.TechnologyPackageError) as refused:
+        tp.load_manifest(root)
+    return refused.value.message_id, str(refused.value)
+
+
+def test_a_cell_s_fixed_arguments_are_read_as_they_stand(package):
+    fixed = {"mode": "size", "fingers": 2, "guard": False}
+    _fixed(package, fixed)
+    seen = []
+    report = tp.check_package(package, on_warn=seen.append)
+    assert seen == [] and [name for name in tp.SET_MEMBERS if not report.passes(name)] == []
+    assert tp.load_manifest(package)["carrier_devices"]["cap_cmim"]["pcell"]["fixed"] == fixed
+
+
+@pytest.mark.parametrize("fixed", [{}, {"": 1}, {"mode": None}, {"mode": ["size"]}, "size"],
+                         ids=["empty", "no-name", "null", "list", "not-an-object"])
+def test_fixed_arguments_are_named_strings_numbers_or_booleans(package, fixed):
+    _fixed(package, fixed)
+    message_id, text = _refused(package)
+    assert message_id == "PACKAGE_SCHEMA_INVALID" and "carrier_devices/cap_cmim/pcell/fixed" in text
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.2", "1.2.7"])
+def test_fixed_arguments_need_the_format_that_adds_them(package, version):
+    _fixed(package, {"mode": "size"}, version)
+    message_id, text = _refused(package)
+    assert message_id == "PACKAGE_SCHEMA_VERSION"
+    assert text.endswith(
+        "technology.json: carrier_devices.cap_cmim.pcell.fixed needs package format 1.3, and this "
+        f'package states {version}. Set its schema_version to "1.3".')
+
+
+GRID_REFUSED = (
+    "technology.json: from package format 1.3 on, a package with carrier_devices needs a "
+    "manufacturing_grid_um above 0. The positions of the devices are checked against that "
+    "grid. Set it to the manufacturing grid of the process, such as 0.005.")
+
+
+@pytest.mark.parametrize("grid", [None, float("nan"), float("inf")], ids=["absent", "nan", "inf"])
+@pytest.mark.parametrize("version", ["1.3", "1.10"])
+def test_from_1_3_on_a_package_with_devices_states_its_grid(package, grid, version):
+    _edit(package, lambda m: m.pop("manufacturing_grid_um") if grid is None
+          else m.update(manufacturing_grid_um=grid))
+    before = tp.load_manifest(package)
+    assert before["schema_version"] == "1.2" and before["carrier_devices"] == DEVICES
+    _edit(package, lambda m: m.update(schema_version=version))
+    message_id, text = _refused(package)
+    assert message_id == "PACKAGE_SCHEMA_INVALID" and text.endswith(GRID_REFUSED)
+    _edit(package, lambda m: m.update(carrier_devices={}))
+    assert tp.load_manifest(package)["schema_version"] == version
+
+
+def test_a_grid_too_large_for_a_float_is_read_not_a_crash(package):
+    _edit(package, lambda m: m.update(schema_version="1.3", manufacturing_grid_um=10 ** 400))
+    assert tp.load_manifest(package)["manufacturing_grid_um"] == 10 ** 400
+
+
+@pytest.mark.parametrize("value, shown", [(float("nan"), "nan"), (float("-inf"), "-inf")])
+def test_a_fixed_number_is_finite(package, value, shown):
+    _fixed(package, {"mode": "size", "guard": True, "turns": 10 ** 400})
+    assert tp.check_package(package).passes("B")
+    _fixed(package, {"mode": "size", "length": value})
+    message_id, text = _refused(package)
+    assert message_id == "PACKAGE_SCHEMA_INVALID" and text.endswith(
+        f"carrier_devices.cap_cmim.pcell.fixed.length is {shown}. Set it to a finite number.")
+
+
+def test_the_two_rules_of_1_3_are_told_one_after_the_other(package):
+    _fixed(package, {"mode": "size"}, "1.2")
+    _edit(package, lambda m: m.pop("manufacturing_grid_um"))
+    assert _refused(package)[1].endswith('Set its schema_version to "1.3".')
+    _edit(package, lambda m: m.update(schema_version="1.3"))
+    assert _refused(package)[1].endswith(GRID_REFUSED)
+    _edit(package, lambda m: m.update(manufacturing_grid_um=0.005))
+    assert tp.check_package(package).passes("B")
+
+
+def test_a_name_is_fixed_or_a_parameter_never_both(package):
+    _fixed(package, {"mode": "size", "w": 5})
+    assert _found(package) == (
+        "PACKAGE_DEVICE_FIXED", "carrier_devices.cap_cmim.pcell.fixed",
+        "'w' is in both fixed and params. Keep it in only one of them: an entry cannot "
+        "set a fixed value.")
 
 
 def test_a_device_that_does_not_say_its_dc_groups_passes(package):

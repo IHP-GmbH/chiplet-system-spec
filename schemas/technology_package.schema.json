@@ -32,7 +32,7 @@
     },
     "description": {"type": "string"},
     "dbu_um": {"$ref": "#/$defs/positive_um", "x-capability-set": ["A"]},
-    "manufacturing_grid_um": {"$ref": "#/$defs/positive_um", "x-capability-set": ["A"]},
+    "manufacturing_grid_um": {"$ref": "#/$defs/positive_um", "x-capability-set": ["A"], "description": "Set A. From 1.3 on, required beside carrier_devices, and finite; the reader checks both."},
     "layer_properties": {
       "type": "object",
       "additionalProperties": false,
@@ -337,7 +337,7 @@
       "type": "object",
       "x-capability-set": ["B"],
       "x-capability-optional": true,
-      "description": "Since 1.2. Set B, optional: the devices a source may place on the carrier as system.macros entries, keyed by device name. Each row states the device's PCell, its terminals and the metal each surfaces on, its parameters with their units and defaults, optionally the PDK's own refusal function (named, never run by this validator), its DC-connected terminal sets, and its views. The validator checks terminal layers against the stack file, defaults against their ranges, the refusal's arguments against the parameters, the refusal file as a member path, and dc_groups as sets of the device's own terminals.",
+      "description": "Since 1.2. Set B, optional: the devices a source may place on the carrier as system.macros entries, keyed by device name. Each row states the device's PCell, its terminals and the metal each surfaces on, its parameters with their units and defaults, optionally the PDK's own refusal function (named, never run by this validator), its DC-connected terminal sets, and its views. The validator checks terminal layers against the stack file, defaults against their ranges, that no pcell.fixed name is also a parameter, the refusal's arguments against the parameters, the refusal file as a member path, and dc_groups as sets of the device's own terminals.",
       "additionalProperties": {"$ref": "#/$defs/carrier_device"}
     }
   },
@@ -351,7 +351,17 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["library", "cell"],
-          "properties": {"library": {"type": "string", "minLength": 1}, "cell": {"type": "string", "minLength": 1}}
+          "properties": {
+            "library": {"type": "string", "minLength": 1},
+            "cell": {"type": "string", "minLength": 1},
+            "fixed": {
+              "type": "object",
+              "description": "Since 1.3. Arguments of the cell that every device of this row is drawn with, by the cell's own names. They are passed to the cell as they stand; an entry cannot set them, so no name is also in params.",
+              "minProperties": 1,
+              "propertyNames": {"minLength": 1},
+              "additionalProperties": {"type": ["string", "number", "boolean"]}
+            }
+          }
         },
         "terminals": {
           "type": "object",
