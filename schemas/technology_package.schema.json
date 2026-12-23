@@ -401,7 +401,7 @@
         "views": {"type": "object", "additionalProperties": {"type": "string"}},
         "derived": {
           "type": "object",
-          "description": "Since 1.4. Values a tool may show for a device, by name, such as capacitance: each is what a function of the package returns for the parameters named in args, in their order and in the row's units. It returns one finite number in unit. This validator never runs it, and cannot tell a number in another unit.",
+          "description": "Since 1.4. Values a tool may show for a device, by name, such as capacitance: each is what a function of the package returns for the parameters named in args, in their order and in the row's units. It returns one finite number in unit. This validator never runs it, and cannot tell a number in another unit. A tool that shows the value shows its assumed and backside with it.",
           "minProperties": 1,
           "propertyNames": {"minLength": 1},
           "additionalProperties": {
@@ -412,7 +412,9 @@
               "file": {"$ref": "#/$defs/member_path"},
               "function": {"type": "string", "minLength": 1},
               "args": {"type": "array", "items": {"type": "string", "minLength": 1}},
-              "unit": {"enum": ["F", "H", "ohm"]}
+              "unit": {"enum": ["F", "H", "ohm"]},
+              "assumed": {"type": "boolean", "description": "Since 1.5. True when the value rests on a number that nobody has confirmed for this process, such as one taken from another process."},
+              "backside": {"enum": ["none", "grounded", "not_connected"], "description": "Since 1.5. The one case of the carrier's backside the value holds for: none, no metal there; grounded, metal connected to ground; not_connected, metal that is connected to nothing. Absent when the package names no case. The value for another case is a value of its own, with its own name."}
             }
           }
         },

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 IHP GmbH
 """The carrier device list checks of the technology package validator
-(``carrier_devices``, package formats 1.2 to 1.4): plain functions its checker
+(``carrier_devices``, package formats 1.2 to 1.5): plain functions its checker
 calls with the member, the stack it read, the member files it found and its
 way to record a finding."""
 

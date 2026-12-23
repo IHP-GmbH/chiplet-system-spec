@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 IHP GmbH
-"""The package's carrier device list (``carrier_devices``, package formats 1.2 to 1.4).
+"""The package's carrier device list (``carrier_devices``, package formats 1.2 to 1.5).
 
 The synthetic carrier gains three rows: ``cap_cmim`` (two terminals, no DC
 path), ``tst_shunt`` (another name, terminals ``A`` and ``B``, ``A`` on the
@@ -439,3 +439,102 @@ def test_another_device_takes_the_members_with_its_own_names(package_1_4):
         xschem={"symbol": symbol, "pins": {"P[1]": "B", "N": "A"}, "params": {"len": "l"}}))
     report = tp.check_package(package_1_4)
     assert [name for name in tp.SET_MEMBERS if not report.passes(name)] == []
+
+
+@pytest.fixture
+def package_1_5(package_1_4):
+    """``capacitance`` marked with both keys of 1.5; the control of every refusal below."""
+    _edit(package_1_4, lambda m: m.update(schema_version="1.5"))
+    _mark(package_1_4, assumed=True, backside="none")
+    return package_1_4
+
+
+def _mark(root, **keys):
+    _device(root, "cap_cmim", lambda d: d["derived"]["capacitance"].update(keys))
+
+
+def _capacitance(root, seen):
+    manifest = tp.load_manifest(root, on_warn=seen.append)
+    return manifest["carrier_devices"]["cap_cmim"]["derived"]["capacitance"]
+
+
+@pytest.mark.parametrize("backside", ["none", "grounded", "not_connected"])
+@pytest.mark.parametrize("assumed", [True, False])
+def test_a_derived_value_says_if_it_is_assumed_and_for_which_backside(
+        package_1_5, assumed, backside):
+    _mark(package_1_5, assumed=assumed, backside=backside)
+    seen = []
+    stated = _capacitance(package_1_5, seen)
+    assert (stated["assumed"], stated["backside"]) == (assumed, backside)
+    assert seen == []
+    assert tp.check_package(package_1_5).passes("B")
+
+
+def test_an_unmarked_package_reads_the_same_at_1_5(package_1_4):
+    before = report_text(tp.check_package(package_1_4))
+    _edit(package_1_4, lambda m: m.update(schema_version="1.5"))
+    assert report_text(tp.check_package(package_1_4)) == before
+
+
+@pytest.mark.parametrize("key, word", [("assumed", True), ("assumed", False),
+                                       ("backside", "none")])
+def test_a_mark_needs_its_format(package_1_4, key, word):
+    _mark(package_1_4, **{key: word})
+    message_id, text = _refused(package_1_4)
+    assert message_id == "PACKAGE_SCHEMA_VERSION" and text.endswith(
+        f"technology.json: carrier_devices.cap_cmim.derived.capacitance.{key} needs package "
+        'format 1.5, and this package states 1.4. Set its schema_version to "1.5".')
+
+
+def _higher_minor():
+    major, minor = tp.SUPPORTED_TECHNOLOGY_PACKAGE_VERSION.split(".")
+    return f"{major}.{int(minor) + 1}"
+
+
+BAD_MARKS = {"another-word": {"backside": "floating"}, "null": {"backside": None},
+             "text": {"assumed": "yes"}, "number": {"assumed": 1}, "another-key": {"asumed": True}}
+
+
+@pytest.mark.parametrize("keys", BAD_MARKS.values(), ids=BAD_MARKS)
+def test_the_marks_are_closed_at_the_reader_s_own_format(package_1_5, keys):
+    _mark(package_1_5, **keys)
+    message_id, text = _refused(package_1_5)
+    assert message_id == "PACKAGE_SCHEMA_INVALID"
+    assert "carrier_devices/cap_cmim/derived/capacitance" in text
+
+
+@pytest.mark.parametrize("keys, named", [
+    ({"holds_up_to_ghz": 5}, ["holds_up_to_ghz"]),
+    ({"backside": "thinned"}, ["backside 'thinned'"]),
+    ({"backside": "thinned", "corner": "typ"}, ["backside 'thinned'", "corner"]),
+], ids=["key", "word", "both"])
+def test_a_newer_package_s_mark_is_passed_on_and_named(package_1_5, keys, named):
+    _edit(package_1_5, lambda m: m.update(schema_version=_higher_minor()))
+    _mark(package_1_5, **keys)
+    seen = []
+    stated = _capacitance(package_1_5, seen)
+    assert {key: stated[key] for key in keys} == keys and stated["assumed"] is True
+    assert [text.split("derived.capacitance.")[1] for text in seen
+            if "derived.capacitance." in text] == [
+        f"{each} is not known to technology package {tp.SUPPORTED_TECHNOLOGY_PACKAGE_VERSION}"
+        for each in named]
+
+
+@pytest.mark.parametrize("change", [
+    lambda d: d["derived"]["capacitance"].update(backside=None),
+    lambda d: d["derived"]["capacitance"].update(assumed="yes"),
+    lambda d: d["derived"]["capacitance"].update(unit="fF"),
+    lambda d: d["derived"]["capacitance"].pop("function"),
+    lambda d: d["derived"].update(capacitance="1 fF"),
+    lambda d: d.update(derived=[]),
+    lambda d: d["xschem"].update(units="um"),
+    lambda d: d["refusal"].update(assumed=True),
+    lambda d: d["params"]["w"].update(assumed=True),
+    lambda d: d.update(assumed=True),
+], ids=["word-null", "not-a-boolean", "unit", "no-function", "not-an-object", "derived-is-a-list",
+        "in-xschem", "in-refusal", "in-a-parameter", "in-the-row"])
+def test_a_newer_package_is_open_only_for_what_a_derived_value_adds(package_1_5, change):
+    _edit(package_1_5, lambda m: m.update(schema_version=_higher_minor()))
+    assert tp.check_package(package_1_5).passes("B")
+    _device(package_1_5, "cap_cmim", change)
+    assert _refused(package_1_5)[0] == "PACKAGE_SCHEMA_INVALID"

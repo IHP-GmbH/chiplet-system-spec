@@ -100,14 +100,15 @@ __all__ = [
 MANIFEST_PATH = PurePosixPath("libs.tech/adk/technology.json")
 
 TECHNOLOGY_PACKAGE_SCHEMA = "technology-package"
-SUPPORTED_TECHNOLOGY_PACKAGE_VERSION = "1.4"
+SUPPORTED_TECHNOLOGY_PACKAGE_VERSION = "1.5"
 
 #: The package format from which ``carrier_devices`` needs ``manufacturing_grid_um``.
 _GRID_SINCE = "1.3"
 
 #: The keys a ``carrier_devices`` row gained after 1.2, by their path in the
-#: row, with the package format that adds each.
-_DEVICE_KEY_SINCE = {"pcell.fixed": "1.3", "derived": "1.4", "xschem": "1.4"}
+#: row, with the package format that adds each. ``*`` is every name there.
+_DEVICE_KEY_SINCE = {"pcell.fixed": "1.3", "derived": "1.4", "xschem": "1.4",
+                     "derived.*.assumed": "1.5", "derived.*.backside": "1.5"}
 
 #: The interconnect method registry minor this reader reads a method's pitch and
 #: pad parameters from.
@@ -371,7 +372,8 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
     version policy reports them for every governed document. Only the top level
     is opened: the members are closed objects, so a key added inside one needs
     this reader's next minor. A die contract's per-node rules would be
-    machinery a manifest of a dozen members does not need.
+    machinery a manifest of a dozen members does not need. The one exception is
+    a derived value of a carrier device (:func:`_open_derived`).
     """
     path = manifest_path(root)
     if not path.is_file():
@@ -403,15 +405,17 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
         raise TechnologyPackageError("PACKAGE_SCHEMA_VERSION", str(exc)) from exc
 
     schema = _schema()
+    newer = _parse_contract_version(version) > _parse_contract_version(
+        SUPPORTED_TECHNOLOGY_PACKAGE_VERSION)
     # Only a higher minor may carry members this reader does not know; an
     # older minor is read by this minor's schema, whose additions are optional.
-    if _parse_contract_version(version) > _parse_contract_version(
-            SUPPORTED_TECHNOLOGY_PACKAGE_VERSION):
+    if newer:
         known = schema["properties"]
         for key in sorted(set(manifest) - set(known)):
             _warn(f"{path}: member {key!r} is not known to technology package "
                   f"{SUPPORTED_TECHNOLOGY_PACKAGE_VERSION} and is ignored", on_warn)
         manifest = {k: v for k, v in manifest.items() if k in known}
+        _open_derived(schema)
     errors = sorted(_jsonschema().Draft202012Validator(schema).iter_errors(manifest),
                     key=lambda e: list(map(str, e.absolute_path)))
     if errors:
@@ -421,6 +425,8 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
             f"{path}: {where}: {errors[0].message}"
             + (f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""))
 
+    if newer:
+        _report_new_derived(path, manifest, on_warn)
     _check_carrier_devices_format(path, manifest)
 
     unmodelled = sorted(set(manifest["roles"]) - MODELLED_ROLES)
@@ -431,6 +437,50 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
             f"package {SUPPORTED_TECHNOLOGY_PACKAGE_VERSION}; only "
             f"{', '.join(sorted(MODELLED_ROLES))} is")
     return manifest
+
+
+def _derived_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
+    """The node of ``schema`` that one entry of a device's ``derived`` meets."""
+    return schema["$defs"]["carrier_device"]["properties"]["derived"]["additionalProperties"]
+
+
+def _open_derived(schema: Dict[str, Any]) -> None:
+    """Let ``schema`` take what a newer format adds to a derived value: another
+    key, and another word for ``backside``."""
+    value = _derived_schema(schema)
+    value["additionalProperties"] = True
+    value["properties"]["backside"] = {"type": "string"}
+
+
+def _report_new_derived(path: Path, manifest: Dict[str, Any],
+                        on_warn: Optional[Callable[[str], None]]) -> None:
+    """Report each key of a derived value, and each word for ``backside``, that
+    only a newer format has. They stay in ``manifest``, for the tool that shows
+    the value: they may say when it holds."""
+    known = _derived_schema(_schema())["properties"]
+    for name, row in sorted((manifest.get("carrier_devices") or {}).items()):
+        for value, stated in sorted(row.get("derived", {}).items()):
+            new = {key: key for key in stated if key not in known}
+            word = stated.get("backside")
+            if word is not None and word not in known["backside"]["enum"]:
+                new["backside"] = f"backside {word!r}"
+            for key in sorted(new):
+                _warn(f"{path}: carrier_devices.{name}.derived.{value}.{new[key]} is not known "
+                      f"to technology package {SUPPORTED_TECHNOLOGY_PACKAGE_VERSION}", on_warn)
+
+
+def _stated_at(row: Any, keys: Sequence[str]) -> Optional[str]:
+    """The path in ``row`` where ``keys`` leads to a value, or None. A ``*``
+    stands for every name at its place, and the first in order answers."""
+    if not keys:
+        return None if row is None else ""
+    if not isinstance(row, dict):
+        return None
+    for name in sorted(row) if keys[0] == "*" else keys[:1]:
+        rest = _stated_at(row.get(name), keys[1:])
+        if rest is not None:
+            return f"{name}.{rest}" if rest else name
+    return None
 
 
 def _check_carrier_devices_format(path: Path, manifest: Dict[str, Any]) -> None:
@@ -451,10 +501,11 @@ def _check_carrier_devices_format(path: Path, manifest: Dict[str, Any]) -> None:
         if stated >= _parse_contract_version(since):
             continue
         for name, row in sorted(devices.items()):
-            if _dig(row, key.split(".")) is not None:
+            stated_at = _stated_at(row, key.split("."))
+            if stated_at is not None:
                 raise TechnologyPackageError(
                     "PACKAGE_SCHEMA_VERSION",
-                    f"{path}: carrier_devices.{name}.{key} needs package format "
+                    f"{path}: carrier_devices.{name}.{stated_at} needs package format "
                     f"{since}, and this package states {version}. Set its "
                     f'schema_version to "{since}".')
     if stated < _parse_contract_version(_GRID_SINCE):
