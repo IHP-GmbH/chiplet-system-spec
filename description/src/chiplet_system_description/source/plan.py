@@ -65,8 +65,8 @@ from .admission import read_admissions
 from .geometry import die_box, overlaps, turned
 from .inventory import DieFolder, InventoryError, InventoryPort, read_die_folder
 from .scalars import scalar
-from .plan_entries import (TERMINAL_ROLE, CarrierDevice, anchored_entries, planned_entries,
-                           terminal_port)
+from .plan_entries import (TERMINAL_ROLE, PackageDevices, anchored_entries, carriers_package,
+                           package_grid, planned_entries, terminal_port)
 from .unplaced import PLACE
 
 #: The note a source with no dies carries. Elaboration promotes it to a refusal.
@@ -202,6 +202,10 @@ class Plan:
     #: The carrier device entries (format 1.6) the package knows, with every
     #: parameter filled.
     macros: Tuple[MacroItem, ...] = ()
+    #: Each of those entries' terminals, by its id, in its device's order.
+    terminals: Mapping[str, Tuple[str, ...]] = field(default_factory=dict)
+    #: The package those entries were read from; None with no entry or none given.
+    package: Optional[PackageDevices] = None
 
     @property
     def refusals(self) -> Tuple[Finding, ...]:
@@ -267,16 +271,18 @@ class PlanRefused(SourceError):
 
 
 def planned_nets(source: Source, *, unplaced: bool = False, sheet_base: bool = False,
-                 unwired: AbstractSet[str] = frozenset()
+                 unwired: AbstractSet[str] = frozenset(),
+                 devices: Optional[PackageDevices] = None
                  ) -> Tuple[Plan, Tuple[PlannedNet, ...]]:
     """The nets :func:`plan` names, or :class:`PlanRefused` when it refuses.
 
     ``sheet_base`` keeps the refusals a blank sheet may leave undrawn out of
     the check (:attr:`Plan.sheet_base_refusals`), and ``unwired`` the ports
     the file leaves unaccounted on purpose (:meth:`Plan.refusals_leaving`).
+    ``devices`` is the package's carrier devices, as :func:`plan` takes them.
     Nothing of the connectivity form is read here.
     """
-    topology = plan(source, unplaced=unplaced)
+    topology = plan(source, unplaced=unplaced, devices=devices)
     refusals = topology.sheet_base_refusals if sheet_base else topology.refusals
     if unwired:
         refusals = tuple(f for f in refusals if f in topology.refusals_leaving(unwired))
@@ -354,11 +360,11 @@ class _Departures:
 
 class _Planner:
     def __init__(self, source: Source, folders: Dict[str, DieFolder],
-                 broken: Dict[str, str], devices: Optional[Mapping[str, CarrierDevice]] = None):
+                 broken: Dict[str, str], package: Optional[PackageDevices]):
         self.source = source
         self.folders = folders
-        #: The package's carrier devices, as ``--package`` gave them, or None.
-        self.devices = devices
+        #: The package the entries are read from; None when there is none to read.
+        self.package = package
         self.entries = {entry.id: entry for entry in source.macros}
         self.broken = broken  # instance -> why its folder could not be read
         self.findings: List[Finding] = []
@@ -387,11 +393,8 @@ class _Planner:
         return folder.port(ref.port)
 
     def terminal(self, ref: PortRef, line: int, where: str) -> Optional[InventoryPort]:
-        return terminal_port(self.entries[ref.instance], self.devices, ref, line, where,
+        return terminal_port(self.entries[ref.instance], self.package, ref, line, where,
                              self.finding, self.accounted)
-
-    def macros(self) -> List[MacroItem]:
-        return planned_entries(self.source, self.devices, self.finding)
 
     # --- signal pairs -------------------------------------------------------
     def orient(self, a: PortRef, pa: InventoryPort, b: PortRef, pb: InventoryPort,
@@ -940,7 +943,7 @@ def read_folders(source: Source) -> Tuple[Dict[str, DieFolder], Dict[str, str], 
 
 
 def plan(source: Source, *, unplaced: bool = False,
-         devices: Optional[Mapping[str, CarrierDevice]] = None) -> Plan:
+         devices: Optional[PackageDevices] = None) -> Plan:
     """Tier 1 over ``source``: its topology and every finding, in line order.
 
     ``unplaced`` reads a source that leaves its placement to ``packaging-flow
@@ -949,15 +952,25 @@ def plan(source: Source, *, unplaced: bool = False,
     such a plan's topology is not one to elaborate.
 
     ``devices`` is the technology package's ``carrier_devices``, which a source
-    with carrier device entries (format 1.6) is checked against; without it
-    such a source is refused.
+    with carrier device entries (format 1.6) is checked against, as
+    :func:`~.checked.read_package_devices` returned it, with the package's
+    manufacturing grid; without it such a source is refused, and for such a
+    source any other mapping is a TypeError.
     """
     folders, broken, findings = read_folders(source)
-    planner = _Planner(source, folders, broken, devices)
+    findings.extend(read_admissions(source))
+
+    def finding(line: int, message: str, *, code: str) -> None:
+        findings.append(Finding(line, message, tier=1, code=code))
+
+    package = carriers_package(source, devices, finding)
+    planner = _Planner(source, folders, broken, package)
     planner.findings.extend(findings)
-    planner.findings.extend(read_admissions(source))
-    macros = planner.macros()
-    anchored_entries(source, planner.finding)
+    macros, grid = [], None
+    if package is not None:
+        macros = planned_entries(source, package, planner.finding)
+        grid = package_grid(package, planner.finding)
+    anchored_entries(source, grid, planner.finding)
     links = planner.buses() + planner.links()
     ties, edges = planner.singles()
     rail_ties, supplies = planner.rails()
@@ -976,4 +989,6 @@ def plan(source: Source, *, unplaced: bool = False,
                 findings=tuple(sorted(planner.findings, key=lambda f: f.line)),
                 suggestions=tuple(suggestions), accounted=dict(planner.accounted),
                 drawable=tuple(planner.drawable),
-                unaccounted=tuple(planner.unaccounted_ports), macros=tuple(macros))
+                unaccounted=tuple(planner.unaccounted_ports), macros=tuple(macros),
+                terminals={entry.id: tuple(package[entry.device].terminals) for entry in macros},
+                package=package)

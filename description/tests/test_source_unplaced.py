@@ -128,10 +128,10 @@ def test_an_unplaced_entry_is_written_once_across_the_edges_and_the_ports():
 def test_a_newer_minor_s_key_inside_unplaced_is_a_note_and_a_root_key_is_refused():
     inside = PINS_ONLY.replace("unplaced:\n", "unplaced:\n  zone: north\n")
     assert [(f.note, f.code) for f in check_text(inside)[1]] == [(False, None)]
-    newer = _stamped(inside, "1.7")
+    newer = _stamped(inside, "1.8")
     assert [f.note for f in check_text(newer)[1]] == [True]
     assert loads_source(newer).unplaced.pins == (PortRef("U2", "STATUS"),)
-    root = _stamped(PINS_ONLY, "1.7").replace("flow:\n  packaging", "probes: 2\nflow:\n  packaging")
+    root = _stamped(PINS_ONLY, "1.8").replace("flow:\n  packaging", "probes: 2\nflow:\n  packaging")
     assert [f.note for f in check_text(root)[1]] == [False]
 
 

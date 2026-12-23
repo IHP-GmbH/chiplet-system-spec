@@ -44,14 +44,14 @@ def test_a_note_does_not_refuse(tmp_path):
 
 @pytest.mark.filterwarnings("ignore:format_version")
 def test_a_key_from_a_newer_minor_is_a_note_and_tier_1_still_runs(tmp_path):
-    newer = DECLARED.replace('format_version: "1.2"', 'format_version: "1.7"').replace(
+    newer = DECLARED.replace('format_version: "1.2"', 'format_version: "1.8"').replace(
         'volts: 1.2,', 'volts: 1.2, tolerance: 0.05,')
     path = write_source(tmp_path, newer.replace(', thickness: 750}\n  buses', '}\n  buses'),
                         supply=SUPPLY)
     code, text = _run(["check", str(path)])
     assert code == 0
     assert text.splitlines() == [
-        f"{path}:20: note: rails: key 'tolerance' is not in format 1.6, which this reader "
+        f"{path}:20: note: rails: key 'tolerance' is not in format 1.7, which this reader "
         "implements; skipped",
         f"{path}:16: note: dies: U2: thickness not given; 0.0 used"]
 

@@ -7,8 +7,9 @@ goes through the vendored ``chiplet_format_io.dump`` (which validates). A
 repo-local grep lint in the test suite fails on any raw YAML write outside
 ``_vendor/`` (the write side of the raw-load lint).
 
-``format_version`` is never a literal here: it is read from the vendored
-``cfio.SUPPORTED_FORMAT_VERSION``, so the reader owns the one constant. Key
+``format_version`` is never a literal here: it is the vendored reader's
+``SUPPORTED_FORMAT_VERSION``, or the minor its ``content_format_floor`` gives a
+system with a carrier device, so the reader owns every constant. Key
 order follows the golden fixture; equivalence to the golden is semantic, not byte-exact
 (the shared loader's own doctrine).
 """
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from ._cfio import cfio
-from .model import Interposer, System, link_net_name, resolve_port
+from .model import PlacedDevice, Interposer, System, link_net_name, resolve_port
 
 
 def _interposer_component(interp: Interposer) -> Dict[str, Any]:
@@ -80,8 +81,30 @@ def _die_component(inst) -> Dict[str, Any]:
     }
 
 
+def _device_component(device: PlacedDevice) -> Dict[str, Any]:
+    return {
+        "id": device.id,
+        "type": cfio.CARRIER_DEVICE_TYPE,
+        "device": device.device,
+        "params": dict(device.params),
+        "anchor": "bbox_center",
+        "position": {
+            "x": device.position.x,
+            "y": device.position.y,
+            "z": device.position.z,
+        },
+        "rotation": {"z": device.rotation_z},
+    }
+
+
 def _nets(system: System) -> List[Dict[str, Any]]:
-    by_id = system.instances_by_id()
+    by_id = system.net_ends()
+
+    def end(instance: str, pin: str, layer: str = "") -> Dict[str, Any]:
+        # A device's terminal is where its cell draws it, whatever the net says.
+        return {"component": instance, "pin": pin,
+                "layer": by_id[instance].metal(pin) or layer or system.routing_layer}
+
     nets: List[Dict[str, Any]] = []
     # links first: link order, lane order within each link, manager endpoint first
     for link in system.links:
@@ -92,18 +115,8 @@ def _nets(system: System) -> List[Dict[str, Any]]:
             nets.append(
                 {
                     "name": link_net_name(link, lane_count, i),
-                    "connections": [
-                        {
-                            "component": link.a.instance,
-                            "pin": a_port.lanes[i],
-                            "layer": system.routing_layer,
-                        },
-                        {
-                            "component": link.b.instance,
-                            "pin": b_port.lanes[i],
-                            "layer": system.routing_layer,
-                        },
-                    ],
+                    "connections": [end(link.a.instance, a_port.lanes[i]),
+                                    end(link.b.instance, b_port.lanes[i])],
                 }
             )
     # ties, in declaration order
@@ -111,13 +124,7 @@ def _nets(system: System) -> List[Dict[str, Any]]:
         net: Dict[str, Any] = {"name": tie.net}
         if tie.net_class != "signal":
             net["class"] = tie.net_class
-        net["connections"] = [
-            {
-                "component": tie.instance,
-                "pin": tie.pin,
-                "layer": tie.layer or system.routing_layer,
-            }
-        ]
+        net["connections"] = [end(tie.instance, tie.pin, tie.layer)]
         nets.append(net)
     # supply nets, in declaration order; class always written, endpoints in order
     for supply in system.supplies:
@@ -125,14 +132,8 @@ def _nets(system: System) -> List[Dict[str, Any]]:
             {
                 "name": supply.net,
                 "class": supply.net_class,
-                "connections": [
-                    {
-                        "component": ep.instance,
-                        "pin": ep.pin,
-                        "layer": supply.layer or system.routing_layer,
-                    }
-                    for ep in supply.endpoints
-                ],
+                "connections": [end(ep.instance, ep.pin, supply.layer)
+                                for ep in supply.endpoints],
             }
         )
     return nets
@@ -155,18 +156,24 @@ def elaborate(system: System) -> Dict[str, Any]:
         if tech.stackup is not None:
             entry["stackup"] = tech.stackup
         entry["dbu"] = tech.dbu
+        if tech.package_revision is not None:
+            entry["package_revision"] = tech.package_revision
         technologies[tech.id] = entry
 
     components: List[Dict[str, Any]] = [_interposer_component(system.interposer)]
     components.extend(_die_component(inst) for inst in system.instances)
+    components.extend(_device_component(device) for device in system.devices)
 
-    return {
+    document = {
         "format_version": cfio.SUPPORTED_FORMAT_VERSION,
         "assembly": assembly,
         "technologies": technologies,
         "components": components,
         "netlist": {"nets": _nets(system)},
     }
+    document["format_version"] = (cfio.content_format_floor(document)
+                                  or cfio.SUPPORTED_FORMAT_VERSION)
+    return document
 
 
 def emit(system: System, path) -> Path:

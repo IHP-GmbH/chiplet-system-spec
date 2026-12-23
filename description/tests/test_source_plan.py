@@ -106,7 +106,9 @@ TIER_1_CODES = {
     "admission_refused", "model_refused", "carrier_unsupported_technology",
     "carrier_too_small", "kept_outside",
     # where an entry sits: plan_entries.py and the provisional read
-    "entry_unplaced", "entry_off_carrier", "entry_carrier_unsized"}
+    "entry_unplaced", "entry_off_carrier", "entry_carrier_unsized", "entry_off_grid",
+    "package_grid_missing", "package_no_technology", "package_other_technology",
+    "package_no_revision"}
 #: The modules whose ``finding(...)`` calls make tier-1 findings (the
 #: planner's method, and the callback it hands to the entry checks).
 TIER_1_FINDERS = ("plan.py", "plan_entries.py")
@@ -766,12 +768,12 @@ def test_the_source_elaborates_to_the_bytes_the_builder_gives(tmp_path):
 
 @pytest.mark.filterwarnings("ignore:format_version")
 def test_a_key_the_reader_skipped_reaches_the_elaboration_s_notes(tmp_path):
-    newer = SOURCE.replace('format_version: "1.1"', 'format_version: "1.7"').replace(
+    newer = SOURCE.replace('format_version: "1.1"', 'format_version: "1.8"').replace(
         "{name: VSS, class: ground,", "{name: VSS, class: ground, tolerance: 0.05,")
     path = write_source(tmp_path, newer)
     _, extras = elaborate_source(path, Resolver())
     assert checked(extras.notes) == (f"{path}:21: note: rails: key 'tolerance' is not in "
-                                     "format 1.6, which this reader implements; skipped",)
+                                     "format 1.7, which this reader implements; skipped",)
 
 
 def test_a_build_binding_in_the_flow_block_changes_nothing_the_source_says(tmp_path, monkeypatch):

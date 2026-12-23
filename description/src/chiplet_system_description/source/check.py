@@ -17,12 +17,17 @@ the command line is wrong. Exit 3 (show --json-out only): the document was made
 and printed, but the record could not be written; a file already at that path
 keeps its bytes. With ``--json`` the same is one document on stdout:
 ``{"format": "chiplet_system.check", "version": 1, "file", "findings",
-"suggestions"}``, each suggestion one record per port
+"suggestions"}``, each finding ``{"line", "tier", "note", "message", "code"}``
+(``code`` names its kind, null for one that has none), and each suggestion one
+record per port
 ``{"port", "block", "line", "replace_line", "choice"}``; records that share a
 ``choice`` sentence are alternatives, of which one is pasted.
 
 ``show --json`` runs the same tiers on the same one read and prints the source as
-the document :mod:`.show` describes, with the same exits. ``--json-out FILE``
+the document :mod:`.show` describes, with the same meaning of each exit. It opens
+``--package`` only for a file with carrier device entries that tier 0 takes,
+where ``check`` opens it first and refuses any file over a package it cannot
+read. ``--json-out FILE``
 writes the same bytes to FILE as well; :mod:`.record_path` checks the path
 before the source is read, and writes the file whole or not at all.
 """
@@ -109,6 +114,9 @@ def report(path: Path, findings: Sequence[Finding],
     }
 
 
+#: The help of ``--package``, which check and show both take.
+PACKAGE_HELP = ("the technology package root, the folder that holds libs.tech/adk/technology.json, "
+                "whose carrier devices the file's entries are checked against")
 #: The help of show's ``--json-out``, and the line of exit 3 on stderr.
 JSON_OUT_HELP = ("write the same chiplet_system.show document to FILE as well, whether the source "
                  "reads clean or is refused; FILE is replaced whole, never left half-written. A "
@@ -129,14 +137,12 @@ def _parser() -> argparse.ArgumentParser:
     check.add_argument("--json", action="store_true", help="one JSON report on stdout")
     check.add_argument("--tier", type=int, choices=(0, 1), default=1,
                        help="stop after this tier (default 1)")
-    check.add_argument("--package", type=Path, metavar="PACKAGE_ROOT",
-                       help=("the technology package root, the folder that holds "
-                             "libs.tech/adk/technology.json, whose carrier devices the file's "
-                             "entries are checked against"))
+    check.add_argument("--package", type=Path, metavar="PACKAGE_ROOT", help=PACKAGE_HELP)
     shown = sub.add_parser("show", help=SHOW_HELP, description=SHOW_HELP)
     shown.add_argument("file", type=Path)
     shown.add_argument("--json", action="store_true", required=True)
     shown.add_argument("--json-out", metavar="FILE", help=JSON_OUT_HELP)
+    shown.add_argument("--package", type=Path, metavar="PACKAGE_ROOT", help=PACKAGE_HELP)
     # A refusal of the record path is show's usage error, in show's own prefix.
     shown.set_defaults(usage_error=shown.error)
     return parser
@@ -168,7 +174,8 @@ def _show(args: argparse.Namespace, out: TextIO) -> int:
         refused = record_path.refusal(args.json_out, args.file)
         if refused is not None:
             args.usage_error(refused)
-    result = read_checked(args.file, unhandled="show")
+    find = None if args.package is None else lambda _: read_package_devices(args.package)
+    result = read_checked(args.file, find_devices=find)
     text = json.dumps(show_document(args.file, result), indent=2) + "\n"
     code = 1 if result.refused else 0
     if args.json_out is not None:

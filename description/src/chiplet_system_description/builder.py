@@ -16,10 +16,12 @@ from typing import Dict, Iterable, List, Tuple, Union
 
 from .errors import DuplicateId, PortAlreadyBound
 from .model import (
+    PlacedDevice,
     DieInstance,
     InterconnectMethod,
     Interposer,
     Link,
+    NetEnd,
     PinRef,
     Port,
     PortRef,
@@ -62,7 +64,9 @@ class SystemBuilder:
         self._technologies: List[Technology] = []
         self._technology_ids: set = set()
         self._instances: List[DieInstance] = []
-        self._instances_by_id: Dict[str, DieInstance] = {}
+        self._devices: List[PlacedDevice] = []
+        #: The dies and the carrier devices, whose ids are one set.
+        self._ends_by_id: Dict[str, NetEnd] = {}
         self._links: List[Link] = []
         self._ties: List[Tie] = []
         self._supplies: List[Supply] = []
@@ -93,16 +97,26 @@ class SystemBuilder:
     def add_die(
         self, die: Die, id: str, position: Position, rotation_z: float = 0.0
     ) -> DieInstance:
-        if id == self.interposer.id:
-            raise DuplicateId(
-                f"die instance id {id!r} collides with the interposer id"
-            )
-        if id in self._instances_by_id:
-            raise DuplicateId(f"duplicate die instance id {id!r}")
+        self._refuse_used_id("die instance", id)
         inst = DieInstance(id=id, die=die, position=position, rotation_z=rotation_z)
         self._instances.append(inst)
-        self._instances_by_id[id] = inst
+        self._ends_by_id[id] = inst
         return inst
+
+    def add_device(self, device: PlacedDevice) -> None:
+        """Place a device of the carrier's technology package. Its terminals are
+        ends of links, ties and supplies as a die's pads are."""
+        self._refuse_used_id("carrier device", device.id)
+        self._devices.append(device)
+        self._ends_by_id[device.id] = device
+
+    def _refuse_used_id(self, kind: str, id: str) -> None:
+        if id == self.interposer.id:
+            raise DuplicateId(
+                f"{kind} id {id!r} collides with the interposer id"
+            )
+        if id in self._ends_by_id:
+            raise DuplicateId(f"duplicate {kind} id {id!r}")
 
     def connect(
         self, a: RefLike, b: RefLike, *, net_prefix: str
@@ -114,8 +128,8 @@ class SystemBuilder:
         """
         a_ref, b_ref = _as_ref(a), _as_ref(b)
         # 1. both refs resolve to an added instance and a declared port
-        _, a_port = resolve_port(self._instances_by_id, a_ref)
-        _, b_port = resolve_port(self._instances_by_id, b_ref)
+        _, a_port = resolve_port(self._ends_by_id, a_ref)
+        _, b_port = resolve_port(self._ends_by_id, b_ref)
         # 2-4. interface type, lane count, direction
         check_interface_compatible(a_ref, a_port, b_ref, b_port)
         # 5. neither port already bound
@@ -181,4 +195,5 @@ class SystemBuilder:
             routing_layer=self.routing_layer,
             methods=tuple(self._methods),
             supplies=tuple(self._supplies),
+            devices=tuple(self._devices),
         )

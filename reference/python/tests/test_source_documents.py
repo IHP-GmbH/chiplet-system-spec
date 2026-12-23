@@ -217,12 +217,12 @@ def test_a_source_may_leave_its_placement_open_from_1_3(mutate, says):
     events = []
     cfio.validate(data, allow_source=True, on_warn=events.append)
     assert events == []
-    data = _stamped(_source(), "1.7")
+    data = _stamped(_source(), "1.8")
     mutate(data)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         cfio.validate(data, allow_source=True, on_warn=events.append)
-    assert len(events) == 1 and "1.7" in events[0]
+    assert len(events) == 1 and "1.8" in events[0]
 
 
 @pytest.mark.parametrize("mutate, says", LEFT_OPEN)

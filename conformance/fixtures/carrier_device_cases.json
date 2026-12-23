@@ -1,0 +1,267 @@
+{
+  "_comment": "Designs with carrier devices (format 1.7) and what a reader says of each. Both reference readers run every case: 'ok' reads, 'refuse' is refused with exactly 'says'. 'schema' is whether schemas/chiplet.schema.json takes the document; it cannot count components, follow a technology id or see that a number is finite. conformance/test_carrier_devices.py and the C++ test binary read this file.",
+  "cases": [
+    {
+      "name": "two_devices",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "ok",
+      "schema": true
+    },
+    {
+      "name": "a_newer_minor",
+      "text": "format_version: \"1.8\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "ok",
+      "schema": true
+    },
+    {
+      "name": "a_revision_with_no_device_left",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n",
+      "verdict": "ok",
+      "schema": true
+    },
+    {
+      "name": "a_small_and_a_large_value",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 1.0e-05, l: 1.0e+16, m: -3}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "ok",
+      "schema": true
+    },
+    {
+      "name": "no_device",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: a carrier_macro names its device. Add the key device, with a name from the carrier_devices list of the carrier's technology package"
+    },
+    {
+      "name": "no_params",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: a carrier_macro states the values its device is drawn with. Add the key params, or params: {} for a device with no parameters"
+    },
+    {
+      "name": "device_is_empty",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: \"\", params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: device must be a non-empty text, the device's name in the carrier's technology package"
+    },
+    {
+      "name": "device_is_a_number",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: 7, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: device must be a non-empty text, the device's name in the carrier's technology package"
+    },
+    {
+      "name": "device_is_null",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: null, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: device must be a non-empty text, the device's name in the carrier's technology package"
+    },
+    {
+      "name": "device_is_a_list",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: [cap_cmim], params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: device must be a non-empty text, the device's name in the carrier's technology package"
+    },
+    {
+      "name": "params_is_null",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: null, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: params must map each parameter name to a number"
+    },
+    {
+      "name": "params_is_a_list",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: [1, 2], anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: params must map each parameter name to a number"
+    },
+    {
+      "name": "params_is_a_text",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: w10, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: params must map each parameter name to a number"
+    },
+    {
+      "name": "a_value_stated_twice",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 1.0, w: 2.0}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": true,
+      "says": "component C1: params states w twice. Keep one of the two"
+    },
+    {
+      "name": "a_value_stated_twice_the_same",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 1.0, l: 2.0, \"w\": 1.0}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": true,
+      "says": "component C1: params states w twice. Keep one of the two"
+    },
+    {
+      "name": "value_is_quoted",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: \"10.0\", l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: params.w must be a finite number, written without quotes"
+    },
+    {
+      "name": "value_is_a_word",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: wide, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: params.w must be a finite number, written without quotes"
+    },
+    {
+      "name": "value_is_a_boolean",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: true, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: params.w must be a finite number, written without quotes"
+    },
+    {
+      "name": "value_is_infinite",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: .inf, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": true,
+      "says": "component C1: params.w must be a finite number, written without quotes"
+    },
+    {
+      "name": "value_is_minus_infinite",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: -.inf, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": true,
+      "says": "component C1: params.w must be a finite number, written without quotes"
+    },
+    {
+      "name": "value_is_not_a_number",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: .nan, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": true,
+      "says": "component C1: params.w must be a finite number, written without quotes"
+    },
+    {
+      "name": "value_is_null",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: null, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: params.w must be a finite number, written without quotes"
+    },
+    {
+      "name": "value_is_nested",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: {um: 1}, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: params.w must be a finite number, written without quotes"
+    },
+    {
+      "name": "value_is_an_exponent_yaml_reads_as_text",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 1e3, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: params.w must be a finite number, written without quotes"
+    },
+    {
+      "name": "device_on_a_die",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, device: cap_cmim, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component U1: the key device belongs to a carrier_macro, and this component is a die"
+    },
+    {
+      "name": "params_on_a_die",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, params: {}, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component U1: the key params belongs to a carrier_macro, and this component is a die"
+    },
+    {
+      "name": "gds_origin",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: gds_origin, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: a carrier_macro is placed by its centre. Write anchor: bbox_center"
+    },
+    {
+      "name": "no_anchor",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "component C1: a carrier_macro is placed by its centre. Write anchor: bbox_center"
+    },
+    {
+      "name": "no_interposer",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": true,
+      "says": "component C1: a carrier_macro sits on the interposer, so the design needs exactly one component of type interposer; it has 0"
+    },
+    {
+      "name": "two_interposers",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: i2, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": true,
+      "says": "component C1: a carrier_macro sits on the interposer, so the design needs exactly one component of type interposer; it has 2"
+    },
+    {
+      "name": "no_package_revision",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": true,
+      "says": "component C1: its values were read from the carrier's technology package, so technologies.carrier_x must state which one. Add the key package_revision, the revision in that package's technology.json"
+    },
+    {
+      "name": "interposer_names_no_technology",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": true,
+      "says": "component C1: a carrier_macro is read from the technology package of the interposer, so interposer interposer must name a technology that technologies lists"
+    },
+    {
+      "name": "interposer_technology_not_listed",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: other, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": true,
+      "says": "component C1: a carrier_macro is read from the technology package of the interposer, so interposer interposer must name a technology that technologies lists"
+    },
+    {
+      "name": "package_revision_is_empty",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "technologies.carrier_x: package_revision must be a non-empty text"
+    },
+    {
+      "name": "package_revision_is_a_number",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: 2.1, dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "technologies.carrier_x: package_revision must be a non-empty text"
+    },
+    {
+      "name": "package_revision_is_null",
+      "text": "format_version: \"1.7\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: null, dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "technologies.carrier_x: package_revision must be a non-empty text"
+    },
+    {
+      "name": "stamped_below",
+      "text": "format_version: \"1.6\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "components[].device is format 1.7; this document is stamped '1.6', and a key may not be written below the minor that adds it (docs/VERSION_POLICY.md, \"What bumps what\")"
+    },
+    {
+      "name": "a_revision_stamped_below",
+      "text": "format_version: \"1.6\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n",
+      "verdict": "refuse",
+      "schema": false,
+      "says": "technologies.<id>.package_revision is format 1.7; this document is stamped '1.6', and a key may not be written below the minor that adds it (docs/VERSION_POLICY.md, \"What bumps what\")"
+    }
+  ]
+}

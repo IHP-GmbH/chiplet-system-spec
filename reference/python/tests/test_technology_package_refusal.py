@@ -8,14 +8,19 @@ caller is never taken down."""
 from __future__ import annotations
 
 import os
+import signal
+import subprocess
+import sys
 import textwrap
+import time
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 from chiplet_format_io import technology_package_refusal as refusal_module
-from chiplet_format_io.technology_package_refusal import CarrierCheckFault, carrier_refusal
+from chiplet_format_io.technology_package_refusal import (_CHILD, SHOWN_CHARS, CarrierCheckFault,
+                                                            carrier_derived, carrier_refusal)
 
 #: A row as the package states it, its check in ``checks/device.py``.
 ROW = {
@@ -158,3 +163,146 @@ def test_a_check_that_reads_stdin_meets_its_end(tmp_path):
             return f"read {sys.stdin.read()!r}"
     """)
     assert carrier_refusal(root, ROW, {}) == "read ''"
+
+
+def test_the_check_leaves_no_file_in_the_package(tmp_path):
+    root = _package(tmp_path, SAYS_BELOW)
+    before = sorted(root.rglob("*"))
+    assert carrier_refusal(root, ROW, {}) is None
+    assert sorted(root.rglob("*")) == before
+
+
+#: The row with one derived value, computed beside the check.
+DERIVED = dict(ROW, derived={"capacitance": {"file": "checks/device.py", "function": "capacitance",
+                                      "args": ["w", "l"], "unit": "F"}})
+
+
+def test_a_derived_value_is_the_function_s_own_number(tmp_path):
+    """The arguments go in the row's order and in its units, the defaults filled."""
+    root = _package(tmp_path, """
+        def capacitance(w, l):
+            return 1.5e-15 * w * l + 1e-16 * w
+    """)
+    assert carrier_derived(root, DERIVED, "capacitance", {"w": Decimal("10")}) == \
+        1.5e-15 * 10 * 3 + 1e-16 * 10
+
+
+@pytest.mark.parametrize("answer", ["0", "-2", "7"])
+def test_a_derived_whole_number_is_a_number(tmp_path, answer):
+    root = _package(tmp_path, f"def capacitance(w, l):\n    return {answer}\n")
+    assert carrier_derived(root, DERIVED, "capacitance", {}) == int(answer)
+
+
+@pytest.mark.parametrize("body, kind, detail", [
+    ("return '7 fF'", "answer", "'7 fF'"),
+    ("return None", "answer", "None"),
+    ("return True", "answer", "True"),
+    ("return float('nan')", "answer", "nan"),
+    ("return float('inf')", "answer", "inf"),
+    ("return 10 ** 400", "answer", repr(10 ** 400)[:SHOWN_CHARS]),
+], ids=["text", "nothing", "a-boolean", "nan", "infinity", "too-large"])
+def test_a_derived_value_that_is_no_finite_number_is_the_package_s_fault(
+        tmp_path, body, kind, detail):
+    root = _package(tmp_path, f"def capacitance(w, l):\n    {body}\n")
+    with pytest.raises(CarrierCheckFault) as fault:
+        carrier_derived(root, DERIVED, "capacitance", {})
+    assert (fault.value.kind, fault.value.detail) == (kind, detail)
+    assert fault.value.file == Path(os.path.realpath(root)) / "checks" / "device.py"
+    assert fault.value.function == "capacitance"
+
+
+def test_a_derived_value_the_row_does_not_state_is_a_key_error(tmp_path):
+    with pytest.raises(KeyError):
+        carrier_derived(_package(tmp_path, SAYS_BELOW), DERIVED, "resistance", {})
+
+
+#: A check that writes its process id, then the time over and over, and never answers.
+BEATS = """
+    import os
+    import pathlib
+    import signal
+    import time
+
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    here = pathlib.Path(__file__).parent
+
+    def check(w, l):
+        (here / "pid.part").write_text(str(os.getpid()))
+        (here / "pid.part").rename(here / "pid")
+        while True:
+            (here / "beat").write_text(str(time.monotonic_ns()))
+            time.sleep(0.02)
+
+    capacitance = check
+"""
+
+#: A program that asks the package, as a command does.
+ASKS = """
+import sys
+from chiplet_format_io.technology_package_refusal import carrier_derived, carrier_refusal
+row = {row!r}
+if sys.argv[1] == "refusal":
+    carrier_refusal({root!r}, row, {{}}, timeout=60)
+else:
+    carrier_derived({root!r}, row, "capacitance", {{}}, timeout=60)
+"""
+
+
+def _wait(done, seconds=20.0):
+    end = time.monotonic() + seconds
+    while not done():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the kernel's signal is Linux's")
+@pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGKILL], ids=["term", "kill"])
+@pytest.mark.parametrize("asked", ["refusal", "derived"])
+def test_a_stopped_caller_leaves_no_check_running(tmp_path, asked, stop):
+    """The check is judged by what it still writes, not by its process id: in a
+    container an ended orphan may keep its id until something collects it."""
+    root = _package(tmp_path, BEATS)
+    pid, beat = root / "checks" / "pid", root / "checks" / "beat"
+    caller = subprocess.Popen([sys.executable, "-c", ASKS.format(row=DERIVED, root=str(root)),
+                               asked], stdin=subprocess.DEVNULL)
+    try:
+        assert _wait(lambda: pid.exists() and beat.exists()), "the check never started"
+        caller.send_signal(stop)
+        caller.wait(timeout=20)
+
+        def still():
+            before = beat.read_text()
+            time.sleep(0.5)
+            return beat.read_text() == before
+
+        assert _wait(still, 5.0), "the check still runs after its caller was stopped"
+    finally:
+        caller.kill()
+        caller.wait()
+        if pid.exists():
+            try:
+                os.kill(int(pid.read_text()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the kernel's signal is Linux's")
+def test_a_check_whose_caller_ended_before_it_could_ask_is_not_run(tmp_path):
+    """The caller may end before the child asks the kernel to end with it. The
+    child then has another parent than the one it was told, and runs nothing."""
+    root = _package(tmp_path, """
+        import pathlib
+        pathlib.Path(__file__).with_name("RAN").touch()
+
+        def check(w, l):
+            return None
+    """)
+    ran = root / "checks" / "RAN"
+    for caller, code in ((os.getpid(), 0), (os.getppid(), 1)):
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", _CHILD,
+                               str(root / "checks" / "device.py"), "check", "[1, 2]", "message",
+                               str(caller)], stdin=subprocess.DEVNULL, capture_output=True)
+        assert (done.returncode, ran.exists()) == (code, code == 0)
+        ran.unlink(missing_ok=True)

@@ -13,6 +13,7 @@ from typing import Dict, List, Optional, Tuple
 import yaml
 
 from .._cfio import cfio
+from ..errors import CARRIER_ENTRIES_NOT_HANDLED
 from .items import Finding, MacroItem, Source, SourceError
 from .items import node_line as _line
 from .versions import implemented
@@ -128,8 +129,8 @@ def entries_not_handled(source: Source, command: str) -> Optional[Finding]:
         return None
     ids = ", ".join(entry.id for entry in source.macros)
     return Finding(source.key_lines.get("macros", source.macros[0].line),
-                   f"{command}: this file has carrier entries ({ids}), which {command} does "
-                   "not handle yet; it refuses the file rather than leave them out")
+                   CARRIER_ENTRIES_NOT_HANDLED.format(command=command, ids=ids),
+                   code="carrier_entries_not_handled")
 
 
 def refuse_entries(source: Source, command: str) -> None:

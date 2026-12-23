@@ -14,6 +14,29 @@ catches the concrete classes by name never meets one it does not know.
 """
 from __future__ import annotations
 
+from typing import Iterable
+
+#: What a command says that would leave carrier device entries out: it refuses
+#: the file. ``command`` is the name a user knows it by.
+CARRIER_ENTRIES_NOT_HANDLED = ("{command}: this file has carrier entries ({ids}), which {command} "
+                               "does not handle yet; it refuses the file rather than leave them out")
+
+
+def carrier_entries_not_handled(command: str, ids: Iterable[str]) -> str:
+    """:data:`CARRIER_ENTRIES_NOT_HANDLED` for ``command`` and the entries ``ids``."""
+    return CARRIER_ENTRIES_NOT_HANDLED.format(command=command, ids=", ".join(ids))
+
+
+#: The same, said of a design held as a System, where there is no file to name.
+CARRIER_DEVICES_NOT_HANDLED = ("{command}: this design has carrier devices ({ids}), which {command} "
+                               "does not handle yet; it refuses the design rather than leave them "
+                               "out")
+
+
+def carrier_devices_not_handled(command: str, ids: Iterable[str]) -> str:
+    """:data:`CARRIER_DEVICES_NOT_HANDLED` for ``command`` and the devices ``ids``."""
+    return CARRIER_DEVICES_NOT_HANDLED.format(command=command, ids=", ".join(ids))
+
 
 class SystemSpecError(ValueError):
     """Base class for every static defect the System model refuses."""

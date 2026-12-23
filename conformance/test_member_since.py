@@ -210,17 +210,42 @@ SOURCE_KEY_PATHS = {"system.rails[].volts": ("system_rail", "volts"),
                     "requires_reader": (None, "requires_reader")}
 
 
+#: The same for the keys of a design in DESIGN_KEY_SINCE.
+DESIGN_KEY_PATHS = {"components[].device": ("component", "device"),
+                    "components[].params": ("component", "params"),
+                    "technologies.<id>.package_revision": ("technology", "package_revision")}
+
+
+def _tagged_keys():
+    """Every property of the schema that carries a string ``x-since``, root
+    properties included, with its minor."""
+    owners = [(None, CHIPLET_SCHEMA)] + list(CHIPLET_SCHEMA["definitions"].items())
+    return {(name, prop): body["x-since"]
+            for name, definition in owners
+            for prop, body in definition.get("properties", {}).items()
+            if isinstance(body, dict) and isinstance(body.get("x-since"), str)}
+
+
+def test_every_tagged_key_is_a_source_s_or_a_design_s():
+    assert set(_tagged_keys()) == set(SOURCE_KEY_PATHS.values()) | set(DESIGN_KEY_PATHS.values())
+
+
 def test_the_source_key_since_map_is_the_schema_s():
     """A key added to the source after 1.1 carries its minor as a string
-    ``x-since`` on its property, and SOURCE_KEY_SINCE is that data: every such
-    property, root keys included, is mapped, and every mapped key says the
-    schema's minor. The C++ reader has no source path, so it has no copy to
-    compare."""
-    owners = [(None, CHIPLET_SCHEMA)] + list(CHIPLET_SCHEMA["definitions"].items())
-    tagged = {(name, prop): body["x-since"]
-              for name, definition in owners
-              for prop, body in definition.get("properties", {}).items()
-              if isinstance(body, dict) and isinstance(body.get("x-since"), str)}
-    assert set(tagged) == set(SOURCE_KEY_PATHS.values())
+    ``x-since`` on its property, and SOURCE_KEY_SINCE is that data. The C++
+    reader has no source path, so it has no copy to compare."""
+    tagged = _tagged_keys()
     assert {path: tagged[where] for path, where in SOURCE_KEY_PATHS.items()} == \
         cfio.SOURCE_KEY_SINCE
+
+
+def test_the_design_key_since_map_is_the_schema_s_in_both_readers():
+    tagged = _tagged_keys()
+    assert {path: tagged[where] for path, where in DESIGN_KEY_PATHS.items()} == \
+        cfio.DESIGN_KEY_SINCE
+    found = re.search(r"std::array<KeySince,\s*(\d+)>\s*kDesignKeySince\s*\{(.*?)\};",
+                      CPP_HEADER.read_text(encoding="utf-8"), re.DOTALL)
+    assert found, f"no kDesignKeySince initializer in {CPP_HEADER}"
+    rows = re.findall(r'\{\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\}', found.group(2))
+    assert len(rows) == int(found.group(1)), "kDesignKeySince size and rows differ"
+    assert dict(rows) == cfio.DESIGN_KEY_SINCE

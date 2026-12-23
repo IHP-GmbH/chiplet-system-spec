@@ -25,7 +25,7 @@ from __future__ import annotations
 from typing import Iterable, List, Optional, Sequence, Tuple, Union
 
 from .._cfio import cfio
-from ..errors import SystemSpecError
+from ..errors import SystemSpecError, carrier_devices_not_handled
 from ..model import PortRef, System
 from .document import (
     Carrier,
@@ -236,6 +236,15 @@ def _bus_affixes(ports: Sequence[str], nets: Sequence[str]) -> Optional[Tuple[st
     return None
 
 
+def refuse_devices(source: Source, old: System, new: System) -> None:
+    """:class:`SourceWriteError` when either side has a carrier device: a
+    revision writes dies and nets, and would lose what changed on a device."""
+    ids = dict.fromkeys(item.id for item in (*source.macros, *old.devices, *new.devices))
+    if ids:
+        raise SourceWriteError(0, carrier_devices_not_handled("board revision", ids),
+                               code="carrier_entries_not_handled")
+
+
 def write_revision(source: Source, old: System, new: System,
                    topology: Optional[Plan] = None) -> str:
     """``source``'s text with the tokens ``old`` -> ``new`` moved, and nothing else.
@@ -247,6 +256,7 @@ def write_revision(source: Source, old: System, new: System,
     from .edit import revision_edits
     from .patch import patch_system
 
+    refuse_devices(source, old, new)
     topology = topology or plan(source)
     if topology.refusals:
         raise SourceError(source.path, topology.refusals)

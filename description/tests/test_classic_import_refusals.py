@@ -15,7 +15,8 @@ import pytest
 
 from chiplet_system_description._vendor.chiplet_format_io import ContractVersionWarning
 from chiplet_system_description.connectivity import SchematicImportRefused
-from chiplet_system_description.classic_import import classic_edits, read_classic_sheet
+from chiplet_system_description.classic_import import read_classic_sheet
+from chiplet_system_description.classic_writeback import classic_edits
 from chiplet_system_description.source.document import check_text
 from chiplet_system_description.source.edit import EditRefused, schematic_edits
 from chiplet_system_description.source.inventory import InventoryError, read_die_folder

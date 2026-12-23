@@ -13,6 +13,12 @@ one the frame contract names; the carrier is centred, at z 0, and declares the
 plane as its ``attachment_surface_z``. No body is known here, so its thickness
 stays the plane too.
 
+A carrier device entry (format 1.6) becomes a component of its own beside the
+dies, at the ``at`` and ``rotation`` the file states, with every parameter
+filled, each of its terminals on the metal the technology package gives it, and
+the package's revision on the carrier's technology. The package is the caller's
+to give, as :func:`~.checked.read_package_devices` read it.
+
 A refusal of this package is a :class:`SourceError` carrying the file and the
 line; an error the resolver raises passes through untranslated, so the flow
 keeps its own refusals. The source's notes (tier 1, never refusing) come back on
@@ -57,7 +63,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
-from typing import (Any, Dict, List, Mapping, NamedTuple, Optional, Protocol, Sequence, Tuple,
+from typing import (Any, Dict, List, NamedTuple, Optional, Protocol, Sequence, Tuple,
                     Union)
 
 from ..builder import SystemBuilder
@@ -71,6 +77,7 @@ from ..model import (
     Interposer,
     InterposerIoPad,
     INTM4TM2,
+    PlacedDevice,
     Port,
     Position,
     Role,
@@ -82,7 +89,7 @@ from .macros import refuse_entries
 from .rail_requirement import RequiredRail
 from .geometry import _grid_extent, die_box, turned
 from .plan import NO_DIES, Plan, PlannedTie, plan
-from .plan_entries import CarrierDevice, unplaced_entries
+from .plan_entries import PACKAGE_NO_REVISION, PackageDevices, unplaced_entries
 from .scalars import number, quantized
 from .unplaced import PLACE
 
@@ -181,7 +188,11 @@ def _carrier(source: Source, resolver: Resolver) -> CarrierRecord:
 
 def build(source: Source, topology: Plan, resolver: Resolver) -> System:
     """The System of a source whose plan has no refusal (or, for a blank sheet's
-    base, none but unaccounted ports, which are then on no net)."""
+    base, none but unaccounted ports, which are then on no net). A plan lets an
+    entry with no ``at`` pass, so one is refused here."""
+    unplaced = unplaced_entries(source)
+    if unplaced:
+        raise SourceError(source.path, unplaced)
     data = source.data
     assembly = data.get("assembly") or {}
     carrier = source.carrier
@@ -199,7 +210,10 @@ def build(source: Source, topology: Plan, resolver: Resolver) -> System:
     builder = SystemBuilder(str(assembly.get("name", "")), interposer,
                             description=str(assembly.get("description", "") or ""))
 
-    builder.add_technology(record.technology)
+    technology = record.technology
+    if topology.macros:
+        technology = replace(technology, package_revision=topology.package.revision)
+    builder.add_technology(technology)
     tech_ids: List[str] = [carrier.technology]
     for die in source.dies:
         technology = topology.folders[die.id].technology
@@ -215,7 +229,7 @@ def build(source: Source, topology: Plan, resolver: Resolver) -> System:
             builder.add_method(method)
             stacks[die.method] = Decimal(stack)
 
-    ports: Dict[str, List[Port]] = {die.id: [] for die in source.dies}
+    ports: Dict[str, List[Port]] = {end.id: [] for end in (*source.dies, *topology.macros)}
     for link in topology.links:
         definition = InterfaceDefinition(
             f"{link.a.instance}.{link.a.port}-{link.b.instance}.{link.b.port}",
@@ -234,6 +248,12 @@ def build(source: Source, topology: Plan, resolver: Resolver) -> System:
         z = float(plane + stacks[die.method])
         builder.add_die(blueprint, die.id, Position(_num(die.at[0]), _num(die.at[1]), z),
                         rotation_z=float(die.rotation))
+    for entry in topology.macros:
+        builder.add_device(PlacedDevice(
+            id=entry.id, device=entry.device, params=entry.params,
+            terminals=topology.package[entry.device].terminals,
+            position=Position(_num(entry.at[0]), _num(entry.at[1])),
+            rotation_z=float(entry.rotation), ports=tuple(ports[entry.id])))
 
     for link in topology.links:
         builder.connect((link.a.instance, link.a.port), (link.b.instance, link.b.port),
@@ -246,7 +266,8 @@ def build(source: Source, topology: Plan, resolver: Resolver) -> System:
 
 
 def elaborate_source(path: Union[str, Path], resolver: Resolver, *,
-                     sheet_base: bool = False) -> Tuple[System, Extras]:
+                     sheet_base: bool = False, devices: Optional[PackageDevices] = None
+                     ) -> Tuple[System, Extras]:
     """Read, check (tiers 0 and 1) and elaborate the source at ``path``.
 
     ``sheet_base`` is for the base of a blank system sheet only: a file whose
@@ -256,14 +277,34 @@ def elaborate_source(path: Union[str, Path], resolver: Resolver, *,
     A source that leaves its placement open (format 1.3) is refused whatever
     ``sheet_base`` says, one finding per unplaced thing, each naming the fix:
     a run never places by itself.
+
+    ``devices`` is the technology package's ``carrier_devices``, as
+    :func:`~.checked.read_package_devices` returned it. A source with carrier
+    device entries (format 1.6) is refused without it, with an entry that states
+    no ``at``, and with a package that states no revision for the design to
+    record. The base of a blank sheet takes no such source, devices or not: the
+    sheet draws no entry.
     """
     source = read_source(path)
-    refuse_entries(source, "elaborate")
-    topology = plan(source)
+    if sheet_base:
+        refuse_entries(source, "elaborate")
+    topology = plan(source, devices=devices)
     refusals = topology.sheet_base_refusals if sheet_base else topology.refusals
+    if source.macros and devices is not None:
+        refusals = _with_entry_refusals(source, topology, refusals)
     if refusals:
         raise SourceError(source.path, refusals)
     return _built(source, topology, resolver), _extras(source, topology)
+
+
+def _with_entry_refusals(source: Source, topology: Plan,
+                         refusals: Sequence[Finding]) -> List[Finding]:
+    """``refusals`` and what a design with ``source``'s entries needs beside
+    them: a position for each entry, and the revision of their package."""
+    out = [*refusals, *unplaced_entries(source)]
+    if topology.package is not None and topology.package.revision is None:
+        out.append(Finding(0, topology.package.refusal(PACKAGE_NO_REVISION), tier=1, code="package_no_revision"))
+    return sorted(out, key=lambda f: f.line)
 
 
 def _built(source: Source, topology: Plan, resolver: Resolver) -> System:
@@ -425,7 +466,7 @@ def _without_entries(topology: Plan) -> Plan:
         elif ends:
             supplies.append(replace(supply, endpoints=ends))
     return replace(
-        topology, macros=(),
+        topology, macros=(), terminals={}, package=None,
         links=tuple(link for link in topology.links
                     if link.a.instance not in entries and link.b.instance not in entries),
         ties=tuple(ties), supplies=tuple(supplies))
@@ -458,7 +499,7 @@ def laid_out(source: Source, topology: Plan) -> Tuple[Source, Plan]:
 
 
 def elaborate_provisional(path: Union[str, Path], resolver: Resolver,
-                          devices: Optional[Mapping[str, CarrierDevice]] = None
+                          devices: Optional[PackageDevices] = None
                           ) -> Tuple[Dict[str, Any], Extras]:
     """The ``.chiplet`` mapping of the source at ``path`` elaborated
     provisionally, for interposer-pnr's ``place`` (the module docstring), with
@@ -471,9 +512,11 @@ def elaborate_provisional(path: Union[str, Path], resolver: Resolver,
     re-placement reads it too.
 
     Carrier device entries (format 1.6) are checked against ``devices``, the
-    package's ``carrier_devices``, and are never placed: an entry with no
-    ``at`` is refused, and the placer is handed no entry and no tie that ends
-    at one, since it cannot see an entry until its cell is drawn.
+    package's ``carrier_devices`` as :func:`~.checked.read_package_devices`
+    returned them (any other mapping is a TypeError for a file with entries),
+    and are never placed: an entry with no ``at`` is refused, and the placer is
+    handed no entry and no tie that ends at one, since it cannot see an entry
+    until its cell is drawn.
     """
     source = read_source(path)
     topology = plan(source, unplaced=True, devices=devices)

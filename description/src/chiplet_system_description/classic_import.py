@@ -2,14 +2,15 @@
 # SPDX-FileCopyrightText: 2026 IHP GmbH
 """Read a classic sheet into its project file: the system a person drew from blank.
 
-A classic sheet (connectivity form 1.2 or 1.3) says what the system is, and nothing
+A classic sheet (connectivity form 1.2 or later) says what the system is, and nothing
 geometric is drawn on it; no given file stands behind it. It is read into the
 project file it belongs to, a source (format 1.3) that holds what a sheet does
 not draw (the carrier's technology and top cell, the registry, the external
 profile, the fill keep-out, the flow block) and, on a re-import, the dies the
 last import wrote with whatever placement ``packaging-flow place`` gave them.
 :func:`read_classic_sheet` checks the form against the die folders its symbols
-name and returns the system it draws; :func:`classic_edits` turns that into the
+name and returns the system it draws; :func:`~.classic_writeback.classic_edits`
+turns that into the
 :mod:`~chiplet_system_description.source.patch` edits that write it into the
 project file, so ``packaging-flow edit FILE --sheet SHEET`` writes a classic
 sheet the way it writes any other
@@ -37,6 +38,16 @@ What the sheet says:
   ``external``; empty, the entry waits in ``unplaced.pins`` for placement;
   anything but north, south, west or east is ``bad_edge``. An entry the file
   already puts on an edge keeps it (see below).
+- A symbol with a ``device`` (form 1.5) is a carrier device of the file. The
+  sheet changes its values and nothing else: a device the sheet leaves out,
+  adds, renames, draws as another one or wires is refused
+  (``device_removed``, ``device_added``, ``device_changed``,
+  ``device_on_net``), and so is a value that is missing, unknown or no number
+  (``device_value``). A symbol named as a device of the file that came with
+  neither ``device`` nor a ``Die`` was read by a program that knows no device
+  (``device_values_missing``). A no-connect flag on its terminal says what the file
+  already does. A file that wires a device is refused before the sheet is read
+  (``device_wired``). See :mod:`.classic_devices`.
 - A rail is a net named after one of the form's ``rails``: its die ports make
   the ``rails`` line, with the rail's class and volts, and its one ``EXT_PAD``
   the external entry naming the rail.
@@ -71,36 +82,7 @@ What the sheet says:
   and an addition. With no previous form the references are not
   compared.
 
-What it writes. The ``dies``, ``links``, ``rails`` and ``open`` blocks, the
-external edge rows and ``unplaced.pins`` follow the sheet; ``alone``, which a
-classic sheet does not draw, goes. The file is edited item by item, as a blank
-sheet edits it (:mod:`.source.lift`): an item the sheet draws as the file has
-it keeps its bytes and its comment, a changed item is edited in place (a die's
-folder, method or thickness, a rail's class, volts or ports, a link's net), an
-item the sheet no longer draws is deleted, and a new item goes after the last
-item of its block. A rail under a new name is another rail. A die-to-die link
-is a links line, or a buses line or a range of links where the file already
-writes one: such a line stays while the sheet draws every lane of it under its
-net names; otherwise it goes and the lanes the sheet still draws are written
-as links. New items come in the sheet's order: dies by id, links by net name,
-rails by name (their ports by die, then as the die's inventory names them),
-open lines likewise, external entries by ``EXT_PAD`` designator, every name in
-natural order (``U2`` before ``U10``). The import never sorts what the file
-already holds. The same id is the same die: a die the sheet still draws
-under its id keeps the ``at``, ``rotation`` and ``admission`` the file gives
-it whatever its folder, and a changed folder is a note to the caller. An entry
-keeps the edge row the file puts it on (where ``place`` or a hand edit put
-it) while the sheet still draws its die, placed or not, a rail's always, and
-holds its position there; entries new to a row follow. A
-sheet does not move a pad that already has an edge: an ``Edge`` that names
-another one is a note to the caller, not an edit.
-Every other byte of the file is its own, and the stamp is the lowest minor the
-result needs. The same sheet read again writes nothing.
-
-The result must pass tier 1 read as unplaced (``plan(source, unplaced=True)``,
-notes allowed): a planner refusal refuses the sheet as ``not_expressible`` on
-the patched file's line, and the patched file's nets must be the sheet's, or
-the writer is at fault and nothing is returned.
+What the sheet writes into its project file is :mod:`.classic_writeback`.
 
 Refusals are collected by stage: the front end's own (its
 ``duplicate_reference`` named again here, once per shared designator), the
@@ -132,44 +114,23 @@ from .connectivity import (
     load_form,
     refusal,
 )
+from .classic_devices import DeviceValue, SheetDevices, wired_terminals
 from .classic_held import Port, fill_blanks, held_dies
-from .errors import SystemSpecError
 from .model import PortRef
-from .source.elaborate import Resolver
-from .source.document import (EDGES, INSTANCE_ID, Source, check_relative_path, check_text,
-                              entry_text, ref_text)
+from .source.document import EDGES, INSTANCE_ID, MacroItem, Source, check_relative_path
 from .source.inventory import (
     CONTRACT, DieFolder, InventoryError, InventoryPort, UnportedPad, read_die_folder)
-from .source.patch import (
-    Edit,
-    EditFinding,
-    EditRefused,
-    SetEntries,
-    decode,
-    not_a_source,
-    patch_system,
-)
 from .source.lanes import read_lanes
-from .source.lift import Policy, Rail, Wanted, item_edits, rotated
 from ._vendor.chiplet_format_io.die_contract import (
     BoundContract, DieContractError, check_terminals, inventory_identities)
 from ._vendor.chiplet_format_io.pad_numbers import pad_numbers
 from ._vendor.chiplet_format_io.sheet_names import SHEET_NAME_WORDS, is_sheet_name
-from .source.plan import PlanRefused, natural, planned_nets, tie_net
-from .source.rail_requirement import RailRequirement
-from .source.unplaced import PLACE
+from .source.plan import natural, tie_net
+from .source.plan_entries import PackageDevices, filled_entries
 
 Terminal = Tuple[str, str]
 #: A thickness as written: a plain decimal of um, checked above 0 apart.
 _THICKNESS = re.compile(r"[0-9]+(?:\.[0-9]+)?")
-#: How a classic sheet edits its project file (:func:`.source.lift.item_edits`):
-#: the dies and every field of a rail follow the sheet; a bus or a range of
-#: links the sheet no longer draws lane for lane under its net names goes, and
-#: the lanes it still draws become links; an open port is a line of its own.
-#: A classic sheet has no ``alone`` ports, so the block empties, and renames no
-#: rail: a rail under a new name is another rail.
-_POLICY = Policy(dies="sheet", rails="whole", lines="rewrite", refs="each",
-                 phrases={"edit": "the sheet"})
 
 
 @runtime_checkable
@@ -230,6 +191,8 @@ class ClassicSheet:
     #: The ports (``U1.CLK``) the file states in no block and the sheet leaves
     #: bare: still unwired, so the written file leaves them unaccounted.
     unwired: FrozenSet[str] = frozenset()
+    #: The carrier device values the sheet states otherwise than the file.
+    values: Tuple[DeviceValue, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -313,7 +276,8 @@ class _Reader:
     def __init__(self, form: ConnectivityForm, folder: Path, given: str,
                  registry: Optional[str], methods: Optional[Callable[[str], Sequence[str]]],
                  previous: Optional[ConnectivityForm] = None,
-                 source: Optional[Source] = None):
+                 source: Optional[Source] = None,
+                 entries: Sequence[MacroItem] = ()):
         self.form, self.folder, self.given, self.registry = form, folder, given, registry
         #: The dies the project file draws, as it draws them (none without it).
         self.held = held_dies(source)
@@ -322,6 +286,7 @@ class _Reader:
         #: makes the check a no-op.
         self.was = ({s.instance_id: s.ref for s in previous.symbols if s.instance_id}
                     if previous else {})
+        self.devices = SheetDevices(form.symbols, entries, given, self.was)
         self.methods = methods
         self.offered: Dict[str, Tuple[str, ...]] = {}   # technology: its methods
         self.library = form.library.name
@@ -376,6 +341,9 @@ class _Reader:
         count = Counter(sym.ref for sym in self.form.symbols)
         told = set()
         for sym in self.form.symbols:
+            if sym.device is not None:
+                self.duplicate(sym, count, told)
+                continue
             self.reference(sym)
             pad = sym.part.name == EXT_PAD
             if sym.ref.endswith("?"):
@@ -383,20 +351,25 @@ class _Reader:
                             f"a {sym.part.name} symbol is still named {sym.ref}; annotate it "
                             + ("J1, J2, ..." if pad else "with its instance id, as U1"))
                 continue
-            if count[sym.ref] > 1:
-                if sym.ref not in told:
-                    told.add(sym.ref)
-                    parts = list(dict.fromkeys(s.part.name for s in self.form.symbols
-                                               if s.ref == sym.ref))
-                    self.refuse("duplicate_reference",
-                                f"{count[sym.ref]} symbols are named {sym.ref} "
-                                f"({', '.join(parts)}); give each its own designator",
-                                component=sym.ref)
+            if self.duplicate(sym, count, told):
                 continue
             if pad:
                 self.pad(sym)
             else:
                 self.die(sym)
+        self.out.extend(self.devices.refusals)
+
+    def duplicate(self, sym: Symbol, count: Mapping[str, int], told: Set[str]) -> bool:
+        """Whether another symbol has ``sym``'s designator, refused once for each."""
+        if count[sym.ref] > 1 and sym.ref not in told:
+            told.add(sym.ref)
+            parts = list(dict.fromkeys(s.part.name for s in self.form.symbols
+                                       if s.ref == sym.ref))
+            self.refuse("duplicate_reference",
+                        f"{count[sym.ref]} symbols are named {sym.ref} "
+                        f"({', '.join(parts)}); give each its own designator",
+                        component=sym.ref)
+        return count[sym.ref] > 1
 
     def pad(self, sym: Symbol) -> None:
         if len(sym.pins) != 1:
@@ -430,6 +403,8 @@ class _Reader:
         die = _field(fields, "Die")
         again = f"place it again from {self.library}"
         if die is None:
+            if ref in self.devices.unread:
+                return
             self.refuse("unknown_symbol",
                         f"{ref} is a {part.lib}:{part.name} symbol, which is neither a die from "
                         f"{self.library} (it has no Die field) nor an {EXT_PAD} from "
@@ -515,17 +490,24 @@ class _Reader:
     def nets(self):
         """Each named net as (net, die terminals, EXT_PAD designators), with
         every endpoint checked; an unconnected pin's own net is no net."""
-        refused = {sym.ref for sym in self.form.symbols} - set(self.dies) - set(self.pads)
+        refused = ({sym.ref for sym in self.form.symbols} - set(self.dies) - set(self.pads)
+                   - self.devices.refs)
+        rails = {r.name for r in self.form.rails}
         owner: Dict[Terminal, str] = {}
         read = []
         for net in self.form.nets:
-            if net.auto_named and len(set(net.endpoints)) == 1:
+            # A rail symbol alone on a pin gives no label, and is no loose pin.
+            if net.auto_named and len(set(net.endpoints)) == 1 and net.name not in rails:
                 continue
             terms, pads = set(), set()
             touched = False
             for ref, pin in net.endpoints:
                 if ref in refused:
                     touched = True  # its symbol is refused already, so the net is too
+                    continue
+                if ref in self.devices.refs:
+                    touched = True  # a sheet wires no device, whatever else is on the net
+                    self.out.append(self.devices.on_net(ref, pin, net.name))
                     continue
                 covered = self.covers(ref, pin) if ref in self.dies else None
                 if covered is not None:
@@ -751,14 +733,15 @@ class _Reader:
             dies=dies, links=tuple(links), rails=tuple(rails), open=tuple(opened),
             pads=tuple(ExternalPad(pad, entry, self.pads[pad][1])
                        for pad, entry in sorted(pads, key=_natural_pair)),
-            nets=nets, unwired=frozenset(self.unwired))
+            nets=nets, unwired=frozenset(self.unwired), values=tuple(self.devices.values))
 
 
 def read_classic_sheet(form_path, folder, given: str, *, registry: Optional[str] = None,
                        methods: Optional[Callable[[str], Sequence[str]]] = None,
                        previous: Optional[Union[str, Path]] = None,
-                       source: Optional[Source] = None) -> ClassicSheet:
-    """The system the classic sheet in ``form_path`` (form 1.2) draws, its die
+                       source: Optional[Source] = None,
+                       devices: Optional[PackageDevices] = None) -> ClassicSheet:
+    """The system the classic sheet in ``form_path`` draws, its die
     folders read from ``folder`` (the project file's), or
     :class:`SchematicImportRefused` with every reason it cannot be read.
     ``given`` names the project file in the messages, and ``registry`` (its
@@ -768,176 +751,27 @@ def read_classic_sheet(form_path, folder, given: str, *, registry: Optional[str]
     source: a symbol whose key it holds under another reference is
     ``reference_changed``. ``source``, when given, is the project file the
     sheet is read into: a die it draws under the same id keeps what it
-    leaves open, whatever folder it is drawn from. Nothing is written."""
+    leaves open, whatever folder it is drawn from. ``devices`` is the carrier
+    devices of that file's technology package, which a file that has a device is
+    read with; one that wires a device is refused before the form is read.
+    Nothing is written."""
+    entries = _entries(source, devices, given) if source is not None else ()
     prior = load_form(previous, CLASSIC) if previous is not None else None
     return _Reader(load_form(form_path, CLASSIC), Path(folder), given, registry,
-                   methods, prior, source).sheet()
+                   methods, prior, source, entries).sheet()
 
 
-# ----------------------------------------------------------------------
-# The edits
-# ----------------------------------------------------------------------
-def _wanted(source: Source, sheet: ClassicSheet) -> Wanted:
-    """What each block should hold, as the sheet draws it. The same id is the
-    same die: a die the sheet still draws under its id keeps its place,
-    rotation and admission whatever its folder, method or thickness. A rail
-    the sheet still names keeps its routing requirement: the sheet shows
-    neither. A rail renamed on the sheet is another rail to the file, so its
-    requirement is not carried."""
-    have = {d.id: d for d in source.dies}
-    turned = rotated(source)
-    dies = []
-    for die in sheet.dies:
-        was = have.get(die.id)
-        placed = was is not None and was.at is not None
-        dies.append((("id", die.id), ("die", die.die),
-                     ("at", was.at if placed else None),
-                     ("rotation", was.rotation if placed and die.id in turned else None),
-                     ("method", die.method), ("thickness", die.thickness),
-                     ("admission", was.admission if was is not None else None)))
-    stated = {rail.name: rail.requirement for rail in source.rails if rail.requirement}
-    rails = {}
-    for rail in sheet.rails:
-        ports = [ref_text(r) for r in rail.ports]
-        rails[rail.name] = Rail(rail.net_class, rail.volts, ports,
-                                tuple(stated.get(rail.name, RailRequirement())._asdict().items()))
-    pairs = {frozenset({ref_text(link.a), ref_text(link.b)}):
-             (ref_text(link.a), ref_text(link.b), link.net) for link in sheet.links}
-    return Wanted(rails=rails, pairs=pairs, alone=[], open=[ref_text(r) for r in sheet.open],
-                  dies=dies)
-
-
-def _folder_notes(source: Source, sheet: ClassicSheet) -> List[str]:
-    """One note for each placed die the sheet draws under its id from a
-    folder the file writes otherwise (the ``die:`` text, as the edit writes
-    it). A die with no ``at`` has no place to keep, so it gets none."""
-    have = {d.id: d for d in source.dies}
-    return [_folder_changed(die.id, have[die.id].die, die.die) for die in sheet.dies
-            if die.id in have and have[die.id].at is not None and have[die.id].die != die.die]
-
-
-def _rows(source: Source, sheet: ClassicSheet) -> Tuple[List[Edit], List[str]]:
-    """The external rows the sheet's pads ask for, against the file's, and a
-    note for each pad whose ``Edge`` the file overrides. An entry the file has
-    on an edge keeps that edge, its die placed or not, whatever the sheet's
-    ``Edge`` says; a sheet that draws the pad draws its die."""
-    external = source.external
-    have = {edge.edge: [entry_text(e) for e in edge.entries]
-            for edge in (external.edges if external else ())}
-    waiting = [entry_text(e) for e in source.unplaced.pins] if source.unplaced else []
-    held_on = {entry: edge for edge, entries in have.items() for entry in entries}
-    rows: Dict[str, List[str]] = {edge: [] for edge in EDGES}
-    unplaced: List[str] = []
-    notes: List[str] = []
-    for pad in sheet.pads:
-        edge = pad.edge
-        if pad.entry in held_on:
-            edge = held_on[pad.entry]
-            if pad.edge is not None and pad.edge != edge:
-                notes.append(_edge_differs(pad.entry, pad.edge, edge))
-        (rows[edge] if edge else unplaced).append(pad.entry)
-    edits: List[Edit] = []
-    for edge in EDGES:
-        was = have.get(edge, [])
-        now = [e for e in was if e in rows[edge]] + [e for e in rows[edge] if e not in was]
-        if now != was:
-            edits.append(SetEntries(edge, tuple(now)))
-    if unplaced != waiting:
-        edits.append(SetEntries("unplaced", tuple(unplaced)))
-    return edits, notes
-
-
-def _folder_changed(die: str, old: str, new: str) -> str:
-    return (f"{die} is now drawn from {new}; the file had {old}. Its at, rotation and pad "
-            "edges are kept. If the new die does not fit there, chiplet-system-description "
-            f"check says so. To place only {die} again, remove its at and rotation from the "
-            f"file, raise format_version if check asks, and run {PLACE}; {PLACE} --again "
-            "places every die again.")
-
-
-def _edge_differs(entry: str, sheet_edge: str, file_edge: str) -> str:
-    return (f"the sheet gives {entry} edge {sheet_edge!r} and the file {file_edge!r}. The "
-            "file's edge is kept: a sheet does not move a pad that already has an edge. "
-            f"To move {entry}, move its entry from {file_edge} to {sheet_edge} under "
-            "system.external.edges in the file.")
-
-
-def _edits(source: Source, sheet: ClassicSheet) -> Tuple[Tuple[Edit, ...], List[str]]:
-    """The edits, and the notes for what the sheet asks and the file keeps."""
-    if sheet.pads and source.external is None:
-        raise EditRefused([EditFinding(
-            "not_expressible", 0, None,
-            f"The sheet draws {len(sheet.pads)} {EXT_PAD}(s) and the project file has no external "
-            "block to hold them; add one with its profile (external: {profile: ...}).")])
-    rows, edge_notes = _rows(source, sheet)
-    return (item_edits(source, _wanted(source, sheet), _POLICY) + tuple(rows),
-            _folder_notes(source, sheet) + edge_notes)
-
-
-def _prove(text: str, path, sheet: ClassicSheet) -> None:
-    """The written file passes tier 1 read as unplaced, but for the ports it
-    leaves unwired as the sheet does, and its nets are the sheet's."""
-    source, findings = check_text(text, path)
-    if source is None or findings:
-        raise EditRefused([EditFinding("not_expressible", f.line, None,
-                                       "The file cannot hold the sheet: " + f.message)
-                           for f in findings])
-    try:
-        _topology, planned = planned_nets(source, unplaced=True, unwired=sheet.unwired)
-    except PlanRefused as exc:
-        raise EditRefused([EditFinding("not_expressible", f.line, None,
-                                       "The file cannot hold the sheet: " + f.message)
-                           for f in exc.findings]) from exc
-    nets = {net.name: net.endpoints for net in planned}
-    if nets != dict(sheet.nets):
-        raise SystemSpecError(f"{path}: the written file does not give the sheet's nets; this "
-                              "is a defect of the writer, nothing was written")
-
-
-def _finding(r: Mapping[str, Any], source: Source) -> EditFinding:
-    named = r.get("was") or r.get("component")
-    line = next((d.line for d in source.dies if d.id == named), 0)
-    return EditFinding(r["code"], line, r.get("port"), r["message"])
-
-
-def classic_edits(data: bytes, *, path: Union[str, Path], form: Union[str, Path],
-                  resolver: Optional[Resolver] = None,
-                  previous: Optional[Union[str, Path]] = None,
-                  note: Optional[Callable[[str], None]] = None) -> Tuple[Edit, ...]:
-    """The edits that write the classic sheet whose connectivity form is
-    ``form`` into the project file ``data``, read from ``path`` (its die
-    folders resolve from there), or :class:`EditRefused` with one finding per
-    reason, each on the die's line where the file has the die, else 0. A
-    ``resolver`` that is a :class:`MethodCatalog` lists the methods a die can
-    take where its Method is missing; nothing else is read from it.
-    ``previous`` is the form that produced the current source, as
-    :func:`read_classic_sheet` takes it. ``note``, when given, is called with
-    each line the reader should see about what the file keeps against the
-    sheet, once the edits are proved: a placed die drawn from another folder
-    (its place is kept), and a sheet ``Edge`` that differs from the file's."""
-    text, _ = decode(data)
-    source, findings = check_text(text, path)
-    if findings or source is None:
-        raise not_a_source(findings)
-    methods = None
-    if isinstance(resolver, MethodCatalog):
-        registry = source.folder / source.registry if source.registry else None
-        methods = lambda technology: resolver.methods(technology, registry)  # noqa: E731
-    try:
-        sheet = read_classic_sheet(form, source.folder, Path(path).name,
-                                   registry=source.registry, methods=methods,
-                                   previous=previous, source=source)
-    except SchematicImportRefused as exc:
-        raise EditRefused([_finding(r, source) for r in exc.refusals]) from exc
-    edits, notes = _edits(source, sheet)
-    written = text
-    if edits:
-        written, _ = decode(patch_system(data, edits, name=Path(path).name).text)
-    _prove(written, path, sheet)
-    if note is not None:
-        for line in notes:
-            note(line)
-    return edits
+def _entries(source: Source, devices: Optional[PackageDevices],
+             given: str) -> Sequence[MacroItem]:
+    """The carrier devices of ``source``, every value filled, or
+    :class:`SchematicImportRefused`."""
+    wired = wired_terminals(source, given)
+    if wired:
+        raise SchematicImportRefused(wired)
+    entries, findings = filled_entries(source, devices)
+    if findings:
+        raise SchematicImportRefused([refusal(f.code, f.message, line=f.line) for f in findings])
+    return entries
 
 
 __all__ = [
@@ -948,6 +782,5 @@ __all__ = [
     "ClassicSheet",
     "ExternalPad",
     "MethodCatalog",
-    "classic_edits",
     "read_classic_sheet",
 ]

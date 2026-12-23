@@ -30,8 +30,8 @@ from when it connects the same pins and its rails state the same requirements
 :func:`net_changes` lists a sheet against its source file as nets only, one
 :class:`NetChange` per net name that differs: one the sheet adds, one it
 removes, or one it joins to other pins. :func:`composition_changes` lists the
-rest of what the sheet digest covers, one :class:`CompositionChange` per die or
-rail setting that differs. :func:`import_changes` is the one lift of a sheet's
+rest of what the sheet digest covers, one :class:`CompositionChange` per die, rail or
+carrier device setting that differs. :func:`import_changes` is the one lift of a sheet's
 form into a file, with both lists of what it would write, for every importer. Together they are the form a stale sheet's refusal
 is printed and read in, by every importer: two sources whose sheet digests
 differ give at least one row of either kind.
@@ -41,13 +41,15 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Dict, FrozenSet, List, Mapping, Optional, Tuple, Union
+from typing import (TYPE_CHECKING, Callable, Dict, FrozenSet, Iterator, List, Mapping, Optional,
+                    Tuple, Union)
 
 from ..elaborate import elaborate
-from .document import Source, check_text, read_source
+from .document import Source, SourceError, check_text, read_source
 from .macros import refuse_entries
 from .elaborate import Resolver, build
 from .plan import Plan, planned_nets
+from .plan_entries import PackageDevices, filled_entries
 from .rail_requirement import RailRequirement
 from .sheet_digest import sheet_items
 
@@ -104,26 +106,34 @@ class NetChange:
 
 @dataclass(frozen=True)
 class CompositionChange:
-    """One die or rail setting a sheet states otherwise than its source file.
+    """One die, rail or carrier device setting a sheet states otherwise than its
+    source file.
 
     ``id`` is a die's instance, a rail's name, or a port or entry as written
     (``U1.CLK``, ``VDD``). ``field`` is ``die`` (the folder), ``method`` or
     ``thickness`` of a die, ``class`` or ``volts`` of a rail, ``leaves`` (the
-    entry leaves the carrier) or ``open`` (the port is left open). ``change``
+    entry leaves the carrier) or ``open`` (the port is left open). On a carrier
+    device it is the name of one of its parameters, and then, and only then,
+    ``unit`` is that parameter's unit in the package, or ``device`` (its name in
+    the package) with no unit. ``change``
     is ``changed``, with ``from`` (the file's) and ``to`` (the sheet's) as
-    written, or ``added`` or ``removed``: a die the sheet adds or removes, with
-    its folder as ``to`` or ``from``, or an entry that starts or stops
+    written (``from`` or ``to`` null for a device value that side leaves to the
+    package's default), or ``added`` or ``removed``: a die or a device the sheet
+    adds or removes, with its folder or its device as ``to`` or ``from``, or an entry that starts or stops
     leaving the carrier or being open, with both null."""
     id: str
     change: str
     field: str
     before: Optional[str] = None
     after: Optional[str] = None
+    unit: Optional[str] = None
 
     def as_row(self) -> Dict[str, Optional[str]]:
-        """The row printed and read: ``{"id", "change", "field", "from", "to"}``."""
-        return {"id": self.id, "change": self.change, "field": self.field,
-                "from": self.before, "to": self.after}
+        """The row printed and read: ``{"id", "change", "field", "from", "to"}``,
+        and ``"unit"`` on a device's value."""
+        row = {"id": self.id, "change": self.change, "field": self.field,
+               "from": self.before, "to": self.after}
+        return row if self.unit is None else {**row, "unit": self.unit}
 
 
 #: A die row of the sheet digest's form, field by field after its id.
@@ -153,11 +163,23 @@ def _read(given: Readable) -> Source:
     return given if isinstance(given, Source) else read_source(given)
 
 
-def _planned(path: Readable, *, sheet_base: bool, unplaced: bool = False):
+def _with_devices(given: Readable, devices: Optional[PackageDevices]) -> Source:
+    """``given`` as read, refused when its carrier devices do not read against
+    ``devices``."""
+    source = _read(given)
+    findings = filled_entries(source, devices)[1]
+    if findings:
+        raise SourceError(source.path, findings)
+    return source
+
+
+def _planned(path: Readable, *, sheet_base: bool, unplaced: bool = False,
+             devices: Optional[PackageDevices] = None):
     """The source, its plan and the nets that plan names. A refusal is
     :class:`~.plan.PlanRefused`, which is a :class:`SourceError`."""
     source = _read(path)
-    topology, nets = planned_nets(source, unplaced=unplaced, sheet_base=sheet_base)
+    topology, nets = planned_nets(source, unplaced=unplaced, sheet_base=sheet_base,
+                                  devices=devices)
     return source, topology, nets
 
 
@@ -178,10 +200,12 @@ def _nets(doc: Mapping) -> Nets:
             for row in (doc.get("netlist") or {}).get("nets") or []}
 
 
-def _connections(path: Readable, *, sheet_base: bool = False) -> _Side:
+def _connections(path: Readable, *, sheet_base: bool = False,
+                 devices: Optional[PackageDevices] = None) -> _Side:
     """The file at ``path`` as connections, from its plan with the unplaced
     opt-in: the nets the elaborator would draw, and what reaches them."""
-    source, topology, planned = _planned(path, sheet_base=sheet_base, unplaced=True)
+    source, topology, planned = _planned(path, sheet_base=sheet_base, unplaced=True,
+                                         devices=devices)
     nets: Nets = {net.name: (net.net_class, net.endpoints) for net in planned}
     # A tie or a supply the planner recorded as leaving the carrier. The name
     # is the one the planner gave the tie, not one rebuilt from the pad.
@@ -205,7 +229,7 @@ def compare_nets(path: Union[str, Path], reference: Union[str, Path],
     if scope not in SCOPES:
         raise ValueError(f"scope {scope!r} is not one of {', '.join(SCOPES)}")
     for named in (path, reference):
-        refuse_entries(read_source(named), "compare")
+        refuse_entries(_read(named), "compare")
     if scope == "connections":
         got, ref = _connections(path, sheet_base=True), _connections(reference)
     else:
@@ -235,7 +259,8 @@ def compare_nets(path: Union[str, Path], reference: Union[str, Path],
     return tuple(found)
 
 
-def net_changes(sheet: Readable, source: Readable) -> Tuple[NetChange, ...]:
+def net_changes(sheet: Readable, source: Readable, *,
+                devices: Optional[PackageDevices] = None) -> Tuple[NetChange, ...]:
     """How the nets of ``sheet`` differ from those of ``source``, the file it
     would be imported into, as :class:`NetChange` rows sorted by net and then
     change; none when every net name joins the same pins in both.
@@ -247,12 +272,14 @@ def net_changes(sheet: Readable, source: Readable) -> Tuple[NetChange, ...]:
     row. A signal port alone on one side and joined on the other gives only the
     joining net's row; a rail always has its own. Either may be a
     :class:`Source` already read, such as the text an importer would write
-    read at the file's path, so die folders resolve as the file's. Either
+    read at the file's path, so die folders resolve as the file's. A file with
+    carrier devices is read with ``devices``, its package's. Either
     file failing to read raises its :class:`SourceError`."""
     # The file is the sheet's base: a blank sheet's file may leave the ports
     # a bus would take to the sheet. Only refusals differ; a whole file's
     # nets are the same read either way.
-    got, ref = _connections(sheet, sheet_base=True), _connections(source, sheet_base=True)
+    got, ref = (_connections(side, sheet_base=True, devices=devices)
+                for side in (sheet, source))
     mine, theirs = _port_nets(got), _port_nets(ref)
     on_mine = {pin for pins in mine.values() for pin in pins}
     on_theirs = {pin for pins in theirs.values() for pin in pins}
@@ -282,17 +309,21 @@ def _port_nets(side: _Side) -> Dict[str, FrozenSet[str]]:
             for name, (_cls, terms) in side.nets.items()}
 
 
-def composition_changes(sheet: Readable, source: Readable) -> Tuple[CompositionChange, ...]:
-    """How the dies and rails of ``sheet`` differ from those of ``source``, in
+def composition_changes(sheet: Readable, source: Readable, *,
+                        devices: Optional[PackageDevices] = None
+                        ) -> Tuple[CompositionChange, ...]:
+    """How the dies, rails and carrier devices of ``sheet`` differ from those of ``source``, in
     what the sheet digest covers beside the nets, as
     :class:`CompositionChange` rows sorted by id, field and change.
 
     Both are read as written (:func:`.sheet_digest.sheet_items`, the digest's
     own canonical form), so placement, context and constraints give no row and
     750 and 750.0 are one thickness. A rail's ports and the ``alone`` ports are
-    nets (:func:`net_changes`). Either may be a :class:`Source` already read.
+    nets (:func:`net_changes`). A device's row takes its unit from ``devices``,
+    the package's, without which a file that has devices is refused. Either may be a :class:`Source` already read.
     Either file failing to read raises its :class:`SourceError`."""
-    got, ref = sheet_items(_read(sheet)), sheet_items(_read(source))
+    sides = [_with_devices(side, devices) for side in (sheet, source)]
+    got, ref = (sheet_items(side) for side in sides)
     rows: List[CompositionChange] = []
 
     def rows_by_id(fields, kind: str) -> None:
@@ -313,11 +344,28 @@ def composition_changes(sheet: Readable, source: Readable) -> Tuple[CompositionC
 
     rows_by_id(_DIE_FIELDS, "dies")
     rows_by_id(_RAIL_FIELDS, "rails")
+    rows.extend(_device_rows(got.get("devices", ()), ref.get("devices", ()), devices or {}))
     for kind, field_name in (("leaves", "leaves"), ("open", "open")):
         mine, theirs = Counter(got[kind]), Counter(ref[kind])
         rows.extend(CompositionChange(entry, "added", field_name) for entry in mine - theirs)
         rows.extend(CompositionChange(entry, "removed", field_name) for entry in theirs - mine)
     return tuple(sorted(rows, key=lambda row: (row.id, row.field, row.change)))
+
+
+def _device_rows(got, ref, devices: Mapping) -> Iterator[CompositionChange]:
+    """One row for each device value, or device, the two sides state otherwise."""
+    mine, theirs = ({ident: (device, params) for ident, device, params in side}
+                    for side in (got, ref))
+    for ident in set(mine) | set(theirs):
+        (kind, now), (was_kind, was) = (side.get(ident, (None, {})) for side in (mine, theirs))
+        if kind != was_kind:
+            yield CompositionChange(ident, "added" if was_kind is None else "removed"
+                                    if kind is None else "changed", "device", was_kind, kind)
+            continue
+        for name in set(now) | set(was):
+            if now.get(name) != was.get(name):
+                yield CompositionChange(ident, "changed", name, was.get(name), now.get(name),
+                                        devices[kind].units.get(name))
 
 
 @dataclass(frozen=True)
@@ -333,7 +381,8 @@ class SheetImport:
 def import_changes(data: bytes, *, path: Union[str, Path], resolver: Resolver,
                    form: Union[str, Path], design: Optional[bytes] = None,
                    previous: Optional[Union[str, Path]] = None,
-                   note: Optional[Callable[[str], None]] = None) -> SheetImport:
+                   note: Optional[Callable[[str], None]] = None,
+                   devices: Optional[PackageDevices] = None) -> SheetImport:
     """The sheet whose connectivity form is ``form`` lifted into the file
     ``data`` read from ``path``, with the rows it would write.
 
@@ -348,7 +397,7 @@ def import_changes(data: bytes, *, path: Union[str, Path], resolver: Resolver,
     from .patch import decode, not_a_source, patch_system
 
     edits = schematic_edits(data, path=path, resolver=resolver, form=form, design=design,
-                            previous=previous, note=note)
+                            previous=previous, note=note, devices=devices)
     patch = patch_system(data, edits, name=Path(path).name)
     sides = []
     for text in (patch.text, data):
@@ -357,7 +406,8 @@ def import_changes(data: bytes, *, path: Union[str, Path], resolver: Resolver,
             raise not_a_source(findings)
         sides.append(source)
     sheet, file = sides
-    return SheetImport(patch, net_changes(sheet, file), composition_changes(sheet, file))
+    return SheetImport(patch, net_changes(sheet, file, devices=devices),
+                       composition_changes(sheet, file, devices=devices))
 
 
 def _compare_system(got_doc: Mapping, ref_doc: Mapping, say: Say) -> None:

@@ -28,7 +28,7 @@ from __future__ import annotations
 import enum
 import os
 from dataclasses import dataclass, field
-from typing import Dict, Optional, Tuple
+from typing import Dict, Mapping, Optional, Tuple, Union
 
 from .errors import (
     AmbiguousLane,
@@ -96,12 +96,19 @@ class Technology:
     dbu: float = 0.001
     layer_properties: Optional[str] = None
     stackup: Optional[str] = None
+    #: The revision of the technology package the system's carrier devices were
+    #: read from (format 1.7); on the carrier's technology of a system with one.
+    package_revision: Optional[str] = None
 
     def __post_init__(self) -> None:
         # An empty id would resolve to nothing
         # and collide silently; refuse it at construction.
         if not self.id:
             raise SystemSpecError("Technology id must be non-empty")
+        revision = self.package_revision
+        if revision is not None and not (isinstance(revision, str) and revision):
+            raise SystemSpecError(f"technologies.{self.id}: package_revision must be a non-empty "
+                                  "text")
         for name in ("layer_properties", "stackup"):
             value = getattr(self, name)
             if value is None:
@@ -396,6 +403,67 @@ class DieInstance:
     position: Position
     rotation_z: float = 0.0
 
+    @property
+    def ports(self) -> Tuple[Port, ...]:
+        return self.die.ports
+
+    @property
+    def pin_names(self) -> Tuple[str, ...]:
+        return tuple(pin.name for pin in self.die.pins)
+
+    def port(self, name: str) -> Port:
+        return self.die.port(name)
+
+    def metal(self, pin: str) -> Optional[str]:
+        """The carrier metal ``pin`` lands on, when the instance itself fixes
+        it: a die's pad lands on the system's routing layer, so never."""
+        return None
+
+
+@dataclass(frozen=True)
+class PlacedDevice:
+    """One device of the carrier's technology package, placed on the carrier.
+
+    ``position`` is the centre of everything its cell draws, texts left out, and
+    the cell turns about it. ``params`` holds every parameter of the device, and
+    ``terminals`` the carrier metal each terminal is on. A terminal has no
+    direction of its own; ``ports`` gives one to each terminal a link uses.
+    """
+
+    id: str
+    device: str
+    params: Mapping[str, float]
+    terminals: Mapping[str, str]
+    position: Position
+    rotation_z: float = 0.0
+    ports: Tuple[Port, ...] = ()
+
+    def __post_init__(self) -> None:
+        for port in self.ports:
+            for lane in port.lanes:
+                if lane not in self.terminals:
+                    raise UnknownPin(f"carrier device {self.id!r} port {port.name!r}: lane "
+                                     f"{lane!r} is not a terminal of {self.device!r}")
+
+    @property
+    def pin_names(self) -> Tuple[str, ...]:
+        return tuple(self.terminals)
+
+    def port(self, name: str) -> Port:
+        for port in self.ports:
+            if port.name == name:
+                return port
+        raise UnknownPort(f"carrier device {self.id!r} has no port {name!r} (has: "
+                          f"{[port.name for port in self.ports]})")
+
+    def metal(self, pin: str) -> Optional[str]:
+        """The carrier metal terminal ``pin`` is on."""
+        return self.terminals[pin]
+
+
+#: What a net can end at: a die's pad or a carrier device's terminal.
+NetEnd = Union[DieInstance, PlacedDevice]
+
 
 # ----------------------------------------------------------------------
 # Interposer
@@ -526,16 +594,16 @@ def link_net_name(link: "Link", lane_count: int, lane_i: int) -> str:
 # Shared resolution + compatibility checks (each written once)
 # ----------------------------------------------------------------------
 def resolve_port(
-    instances_by_id: Dict[str, DieInstance], ref: PortRef
-) -> Tuple[DieInstance, Port]:
+    ends_by_id: Mapping[str, NetEnd], ref: PortRef
+) -> Tuple[NetEnd, Port]:
     """Resolve a :class:`PortRef` to its instance and port, or raise."""
-    inst = instances_by_id.get(ref.instance)
+    inst = ends_by_id.get(ref.instance)
     if inst is None:
         raise UnknownInstance(
             f"port ref {ref.instance!r}.{ref.port!r}: no die instance "
-            f"{ref.instance!r} (have: {sorted(instances_by_id)})"
+            f"{ref.instance!r} (have: {sorted(ends_by_id)})"
         )
-    return inst, inst.die.port(ref.port)
+    return inst, inst.port(ref.port)
 
 
 def check_interface_compatible(
@@ -602,16 +670,26 @@ class System:
     routing_layer: str = "TopMetal2"
     methods: Tuple[InterconnectMethod, ...] = ()  # build()-time pitch check
     supplies: Tuple[Supply, ...] = ()  # shared supply nets
+    devices: Tuple[PlacedDevice, ...] = ()  # beside the dies, never among instances
 
     def __post_init__(self) -> None:
         _validate_system(self)
 
     # convenience accessors (used by elaboration and tests)
     def instances_by_id(self) -> Dict[str, DieInstance]:
+        """The dies by id. A reader of nets takes :meth:`net_ends`."""
         return {inst.id: inst for inst in self.instances}
+
+    def net_ends(self) -> Dict[str, NetEnd]:
+        """Everything a net can end at, by id: the dies and the carrier devices."""
+        return {end.id: end for end in (*self.instances, *self.devices)}
 
     def technology_ids(self) -> set:
         return {t.id for t in self.technologies}
+
+
+def _kind(end: NetEnd) -> str:
+    return "carrier device" if isinstance(end, PlacedDevice) else "die instance"
 
 
 def _validate_system(system: System) -> None:
@@ -629,16 +707,16 @@ def _validate_system(system: System) -> None:
     tech_ids = system.technology_ids()
 
     # instance ids: unique, non-empty, distinct from the interposer id
-    by_id: Dict[str, DieInstance] = {}
-    for inst in system.instances:
+    by_id: Dict[str, NetEnd] = {}
+    for inst in (*system.instances, *system.devices):
         if not inst.id:
-            raise DuplicateId("a die instance has an empty id")
+            raise DuplicateId(f"a {_kind(inst)} has an empty id")
         if inst.id == system.interposer.id:
             raise DuplicateId(
-                f"die instance id {inst.id!r} collides with the interposer id"
+                f"{_kind(inst)} id {inst.id!r} collides with the interposer id"
             )
         if inst.id in by_id:
-            raise DuplicateId(f"duplicate die instance id {inst.id!r}")
+            raise DuplicateId(f"duplicate {_kind(inst)} id {inst.id!r}")
         by_id[inst.id] = inst
 
     # every referenced technology is declared
@@ -653,6 +731,13 @@ def _validate_system(system: System) -> None:
                 f"die instance {inst.id!r} references undeclared technology "
                 f"{inst.die.technology!r} (declared: {sorted(tech_ids)})"
             )
+
+    if system.devices and not any(tech.package_revision for tech in system.technologies
+                                  if tech.id == system.interposer.technology):
+        raise SystemSpecError(
+            f"the system has carrier devices ({', '.join(d.id for d in system.devices)}), so "
+            f"technology {system.interposer.technology!r} of the interposer must state the "
+            "package_revision they were read from")
 
     # units
     if system.units != "um":
@@ -695,9 +780,9 @@ def _validate_system(system: System) -> None:
             raise UnknownInstance(
                 f"tie {tie.net!r}: no die instance {tie.instance!r}"
             )
-        if not inst.die.has_pin(tie.pin):
+        if tie.pin not in inst.pin_names:
             raise UnknownPin(
-                f"tie {tie.net!r}: die instance {tie.instance!r} has no pin "
+                f"tie {tie.net!r}: {_kind(inst)} {tie.instance!r} has no pin "
                 f"{tie.pin!r}"
             )
         if tie.net in net_names:
@@ -726,9 +811,9 @@ def _validate_system(system: System) -> None:
                 raise UnknownInstance(
                     f"supply {supply.net!r}: no die instance {ep.instance!r}"
                 )
-            if not inst.die.has_pin(ep.pin):
+            if ep.pin not in inst.pin_names:
                 raise UnknownPin(
-                    f"supply {supply.net!r}: die instance {ep.instance!r} has no "
+                    f"supply {supply.net!r}: {_kind(inst)} {ep.instance!r} has no "
                     f"pin {ep.pin!r}"
                 )
         if supply.net in net_names:
@@ -752,13 +837,13 @@ def _validate_system(system: System) -> None:
     # --- claim accounting: mirror pads.bump_map strict mode ---
     # Each declared port lane and each tie endpoint claims one pad of its name
     # group; a declaration reserves whether or not the port is linked.
-    for inst in system.instances:
+    for inst in (*system.instances, *system.devices):
         mult: Dict[str, int] = {}
-        for pin in inst.die.pins:
-            mult[pin.name] = mult.get(pin.name, 0) + 1
+        for pin_name in inst.pin_names:
+            mult[pin_name] = mult.get(pin_name, 0) + 1
         claims: Dict[str, int] = {}
         claim_nets: Dict[str, set] = {}
-        for port in inst.die.ports:
+        for port in inst.ports:
             for lane in port.lanes:  # ports only ever touch m == 1 groups
                 claims[lane] = claims.get(lane, 0) + 1
         for net, pin in pad_claims_by_instance.get(inst.id, ()):
@@ -768,12 +853,12 @@ def _validate_system(system: System) -> None:
             m = mult.get(name, 0)
             if count > m:  # (a) more claims than pads
                 raise PinAlreadyBound(
-                    f"die instance {inst.id!r}: pin {name!r} occurs {m} time(s) "
+                    f"{_kind(inst)} {inst.id!r}: pin {name!r} occurs {m} time(s) "
                     f"but is claimed {count} time(s) by ports/ties/supplies"
                 )
             if m > 1 and len(claim_nets.get(name, ())) > 1:  # (b) shared group
                 raise PinAlreadyBound(
-                    f"die instance {inst.id!r}: repeated pin {name!r} (x{m}) is "
+                    f"{_kind(inst)} {inst.id!r}: repeated pin {name!r} (x{m}) is "
                     f"claimed by more than one tie or supply net "
                     f"({sorted(claim_nets[name])}); which pad belongs to which net "
                     "is undecidable without a pad index"

@@ -7,7 +7,7 @@ today; Xschem and Qucs-S later) and read only here, so neither side imports the
 other. It holds the top (system) sheet only::
 
     format             "chiplet_system.connectivity"
-    version            "1.4", under the family version policy ("1.0" reads as
+    version            "1.5", under the family version policy ("1.0" reads as
                        a generated sheet; "blank" needs 1.1, "classic" 1.2)
     sheet              "generated" (the default), "blank" or "classic"
     base_sha256        the base .chiplet digest, as read from the edited sheet
@@ -18,7 +18,7 @@ other. It holds the top (system) sheet only::
                        the rails and the external pads (classic only)
     front_end          {tool, tool_version, reader, inputs: [{path, sha256}]}
     symbols            [{ref, identity, part?, key?, value?, footprint?,
-                       fields?, units?, jumpers?, instance_id?,
+                       fields?, units?, jumpers?, instance_id?, device?, params?,
                        pins: [terminal, ...]}].
                        key, value, footprint and fields are read from 1.2:
                        required on a classic sheet (from 1.4 an
@@ -54,6 +54,12 @@ classic symbol may leave out ``key`` and ``footprint``, together, when it
 carries an ``instance_id``; ``value`` and ``fields`` stay required, since the
 import reads ``Die``, ``Method``, ``Thickness_um`` and ``Edge`` from them.
 ``key`` stays ``/`` plus a KiCad uuid.
+
+Version 1.5 adds ``device`` and ``params`` to a symbol of a classic sheet,
+always together: the symbol is a carrier device, ``device`` its name in the
+carrier's technology package and ``params`` each of its parameters by name, as
+decimal text in the package's unit. A form is written at 1.5 only when a symbol
+carries them; the import judges the values.
 
 A generated sheet is one a generator drew from a base: each symbol carries its
 component id as ``identity``, and the base digest and the report say what was
@@ -106,7 +112,7 @@ from .errors import SystemSpecError
 #: A format identifier: it keeps the package's old name, and renaming it is a
 #: format change.
 FORMAT = "chiplet_system.connectivity"
-VERSION = "1.4"
+VERSION = "1.5"
 #: The kinds of sheet a form describes.
 GENERATED, BLANK, CLASSIC = "generated", "blank", "classic"
 #: The lowest minor each kind is written at.
@@ -115,6 +121,8 @@ _SINCE = {GENERATED: 0, BLANK: 1, CLASSIC: 2}
 _IDENTITY_SINCE = 2
 #: The minor that reads a symbol's written ``instance_id``.
 _INSTANCE_ID_SINCE = 4
+#: The minor that reads a carrier device's ``device`` and ``params``.
+_DEVICE_SINCE = 5
 #: The rail classes a classic sheet draws.
 POWER, GROUND = "power", "ground"
 #: The system library's carrier-pad symbol. The classic import and the sheet
@@ -193,6 +201,10 @@ class Symbol:
     #: The producing tool's id for the instance, compared and never parsed.
     #: Written from form 1.4; a symbol with a ``key`` takes it at any minor.
     instance_id: Optional[str] = None
+    #: A carrier device's name in its package and its parameters as raw pairs of
+    #: text; both None on every other symbol. Read from form 1.5.
+    device: Optional[str] = None
+    params: Optional[Tuple[Tuple[str, str], ...]] = None
 
 
 @dataclass(frozen=True)
@@ -361,10 +373,30 @@ def _check_instance_id(row: Mapping[str, Any], minor: int) -> Optional[Dict[str,
     return _malformed(f"symbol {row['ref']} has an instance_id that is empty or not a string")
 
 
+def _check_device(row: Mapping[str, Any], classic: bool, minor: int) -> Optional[Dict[str, Any]]:
+    """``device`` and ``params``: both or neither, on a classic sheet from 1.5."""
+    held = [key for key in ("device", "params") if key in row]
+    if not held:
+        return None
+    symbol = f"symbol {row['ref']}"
+    if len(held) == 1:
+        return _malformed(f"{symbol} has device without params, or params without device; "
+                          "it needs both or neither")
+    if not classic or minor < _DEVICE_SINCE:
+        return _malformed(f"{symbol} has device and params, which only a classic sheet of "
+                          f"version 1.{_DEVICE_SINCE} or later has")
+    device = row["device"]
+    if isinstance(device, str) and device and _fields(row["params"]) is not None:
+        return None
+    return _malformed(f"{symbol} needs device, a non-empty text, and params, a map of each "
+                      "parameter's name to its value as text")
+
+
 def _symbol_shape(row: Mapping[str, Any], drawn: bool, classic: bool, minor: int) -> _Shape:
     """The ref, identity, pins and part. The first failing check is the refusal."""
     refusal = (_check_ref(row) or _check_identity_slot(row, classic) or _check_pins(row)
-               or _check_part(row, drawn) or _check_instance_id(row, minor))
+               or _check_part(row, drawn) or _check_instance_id(row, minor)
+               or _check_device(row, classic, minor))
     if refusal is not None:
         return _Shape(refusal)
     raw = row.get("part")
@@ -472,7 +504,7 @@ def _symbols(rows: Any, out: List[Dict[str, Any]], sheet: str,
         if instance_id is not None:
             ids.add(instance_id)
         symbols.append(Symbol(ref, identity, pins, part, key, value, footprint, fields,
-                              instance_id))
+                              instance_id, row.get("device"), _fields(row.get("params"))))
     return tuple(symbols)
 
 

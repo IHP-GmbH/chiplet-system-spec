@@ -21,7 +21,7 @@ import sys
 
 import pytest
 
-from chiplet_system_description import classic_import, connectivity, elaborate, schematic_import
+from chiplet_system_description import classic_writeback, connectivity, elaborate, schematic_import
 from chiplet_system_description._cfio import cfio
 from chiplet_system_description.connectivity import SchematicImportRefused
 from chiplet_system_description.schematic_import import GivenDie, read_blank_sheet
@@ -79,7 +79,7 @@ class _FormRead(AssertionError):
 def _no_form_layer():
     """``load_form``, ``parse_form`` and ``classic_edits`` raise while the
     block runs, under every name a module of the package holds them by."""
-    forms = (connectivity.load_form, connectivity.parse_form, classic_import.classic_edits,
+    forms = (connectivity.load_form, connectivity.parse_form, classic_writeback.classic_edits,
              edit_module.classic_edits)
 
     def entered(*args, **kwargs):

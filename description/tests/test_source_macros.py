@@ -3,8 +3,8 @@
 """``system.macros`` (source format 1.6): carrier device entries, read with the
 package's ``carrier_devices`` given by ``--package``.
 
-The package here is plain JSON holding ``carrier_devices`` only, as the
-checker reads it: ``cap_cmim`` (PLUS, MINUS), ``tst_shunt`` (another name,
+The package here is plain JSON holding ``carrier_devices`` and :data:`PACKAGE`
+only, as the checker reads it: ``cap_cmim`` (PLUS, MINUS), ``tst_shunt`` (another name,
 terminals A and B) and ``tst_tap`` (three terminals, A and B DC-connected).
 The source is the two-die SOURCE with two cmim entries, one shunt and one tap,
 their terminals on rails and links. Every command that does not handle
@@ -19,8 +19,9 @@ from pathlib import Path
 import pytest
 
 from chiplet_system_description._cfio import cfio
-from chiplet_system_description.source import read_source
+from chiplet_system_description.source import SourceError, read_source
 from chiplet_system_description.source.check import main
+from chiplet_system_description.source.patch import EditRefused
 from chiplet_system_description.source.plan import plan
 
 from tests.conftest import PACKAGE_ROOT, READER_1_3, run_frozen
@@ -72,6 +73,10 @@ DEVICES = {
                 "dc_groups": [["A", "B"]]},
 }
 
+#: What the package states beside its devices: the carrier it describes, its
+#: revision and its manufacturing grid.
+PACKAGE = {"id": "intm4tm2", "revision": "2.1", "manufacturing_grid_um": 0.005}
+
 ENTRIES = ('  macros:\n'
            '    - {id: C1, device: cap_cmim, params: {w: 10.0}, at: [500, 1600]}\n'
            '    - {id: C2, device: cap_cmim}\n'
@@ -87,10 +92,11 @@ MACROS = (SOURCE.replace('format_version: "1.1"', 'format_version: "1.6"\nrequir
           .replace("    - U1.CLK\n", ""))
 #: The minor this reader implements, as its messages print it.
 IMPLEMENTED = cfio.ACCEPTED_FORMAT_VERSIONS[0]
-#: The commands that do not handle entries yet; place does since 1.38.0, judged on
-#: each entry's anchor (tests/test_source_entries_placed.py).
-COMMANDS = ("elaborate", "convert", "show", "lift", "sheet digest", "compare", "edit",
-            "supply pins", "classic view")
+#: The commands that do not handle entries yet. elaborate writes each as a
+#: component (tests/test_source_entries_elaborated.py), place judges each on its anchor
+#: (tests/test_source_entries_placed.py), and show gives each as an instance
+#: (tests/test_source_show_entries.py).
+COMMANDS = ("convert", "lift", "compare", "edit", "supply pins")
 UNKNOWN_PARAM = "macros: {id}: device {device} has no parameter {name!r} (its parameters: {names})"
 NO_REQUIRES_READER = ('macros: this file has carrier entries and no requires_reader; write '
                       'requires_reader: "{minor}" after format_version, so a reader before {minor} '
@@ -107,9 +113,11 @@ def _manifest(tmp_path) -> Path:
 
 
 def _package(tmp_path, member=DEVICES) -> Path:
-    """A package root whose manifest holds ``member`` as ``carrier_devices``."""
+    """A package root whose manifest holds ``member`` as ``carrier_devices``,
+    beside :data:`PACKAGE`."""
     _manifest(tmp_path).write_text(
-        json.dumps({"carrier_devices": member} if member is not None else {}), encoding="utf-8")
+        json.dumps({**PACKAGE, "carrier_devices": member} if member is not None else PACKAGE),
+        encoding="utf-8")
     return tmp_path / "package"
 
 
@@ -317,7 +325,10 @@ def test_a_file_with_no_entry_checks_as_it_did_and_keeps_its_floor():
         # that names it reads it as <implemented>.
         findings = (out.getvalue().replace(str(PACKAGE_ROOT.parent), "<spec>")
                     .replace(f"(e.g. '{IMPLEMENTED}')", "(e.g. '<implemented>')"))
-        now[rel] = [code, json.loads(findings)["findings"], floor]
+        # The reads were recorded before a finding's row gave its code.
+        rows = [{key: value for key, value in row.items() if key != "code"}
+                for row in json.loads(findings)["findings"]]
+        now[rel] = [code, rows, floor]
     assert now == golden
 
 
@@ -352,13 +363,13 @@ def test_the_1_3_reader_refuses_a_file_with_entries_at_its_root_key(tmp_path):
 
 
 def test_a_requires_reader_above_this_reader_is_refused(tmp_path):
-    # A file stamped 1.7 that states 1.7: the case this refusal is for.
+    # A file stamped 1.8 that states 1.8: the case this refusal is for.
     text = MACROS.replace('format_version: "1.6"\nrequires_reader: "1.6"',
-                          'format_version: "1.7"\nrequires_reader: "1.7"')
+                          'format_version: "1.8"\nrequires_reader: "1.8"')
     path = write_source(tmp_path, text)
     code, out = _check(path, "--package", str(_package(tmp_path)))
     assert code == 1
-    assert NEWER_READER.format(needed="1.7", implements="1.6") in out
+    assert NEWER_READER.format(needed="1.8", implements="1.7") in out
 
 
 def test_a_requires_reader_above_the_files_format_version_is_refused(tmp_path):
@@ -416,24 +427,13 @@ def _refusal_of(command: str, path: Path, tmp_path: Path) -> str:
     from chiplet_system_description.source.compare import compare_nets
     from chiplet_system_description.source.convert import same_design
     from chiplet_system_description.source.edit import table_edits
-    from chiplet_system_description.source.elaborate import elaborate_source
-    from chiplet_system_description.source.lift import item_edits
-    from chiplet_system_description.source.sheet_digest import sheet_digest
-
-    if command == "show":
-        out = io.StringIO()
-        assert main(["show", "--json", str(path)], out=out) == 1
-        return " ".join(f["message"] for f in json.loads(out.getvalue())["findings"])
-    from chiplet_system_description.classic_view import classic_view
+    from chiplet_system_description.source.lift import Wanted, item_edits
     from chiplet_system_description.source.supply import supply_pins
 
     calls = {
         "supply pins": lambda: supply_pins(path),
-        "classic view": lambda: classic_view(path),
-        "elaborate": lambda: elaborate_source(path, Resolver()),
         "convert": lambda: same_design(None, path, Resolver()),
-        "lift": lambda: item_edits(read_source(path), None, None),
-        "sheet digest": lambda: sheet_digest(read_source(path)),
+        "lift": lambda: item_edits(read_source(path), Wanted({}, {}, [], []), None),
         "compare": lambda: compare_nets(path, path, Resolver()),
         "edit": lambda: table_edits(path.read_bytes(), path=path, resolver=Resolver(),
                                     table=b"die,pin,net\n", table_name="pins.csv"),
@@ -441,6 +441,28 @@ def _refusal_of(command: str, path: Path, tmp_path: Path) -> str:
     with pytest.raises(Exception) as refused:
         calls[command]()
     return str(refused.value)
+
+
+def test_what_a_sheet_changes_asks_for_the_package_of_a_file_with_entries(tmp_path):
+    from chiplet_system_description.source.compare import composition_changes, net_changes
+
+    path = write_source(tmp_path / "with", MACROS)
+    plain = write_source(tmp_path / "without", SOURCE)
+    for changes in (net_changes, composition_changes):
+        for sides in ((path, plain), (plain, path)):
+            with pytest.raises(SourceError) as refused:
+                changes(*sides)
+            assert [(f.message, f.code) for f in refused.value.findings] == [
+                (NO_PACKAGE, "package_not_given")]
+
+
+def test_a_classic_sheet_is_not_written_into_a_file_that_wires_entries(tmp_path):
+    from chiplet_system_description.source.edit import classic_edits
+
+    path = write_source(tmp_path, MACROS)
+    with pytest.raises(EditRefused) as refused:
+        classic_edits(path.read_bytes(), path=path, form=tmp_path / "no_form.json")
+    assert {f.code for f in refused.value.findings} == {"device_wired"}
 
 
 @pytest.mark.parametrize("command", COMMANDS)
@@ -451,18 +473,6 @@ def test_a_command_that_does_not_handle_entries_refuses_the_file(tmp_path, comma
     # The command's own sentence, alone: not "does not read as a source", which is false here,
     # and not the --package advice, which the command cannot take.
     assert "does not read as a source" not in said and "--package" not in said
-
-
-def test_show_refuses_a_file_with_entries_in_the_show_form(tmp_path):
-    path = write_source(tmp_path, MACROS)
-    out = io.StringIO()
-    assert main(["show", "--json", str(path)], out=out) == 1
-    doc = json.loads(out.getvalue())
-    assert doc["format"] == "chiplet_system.show"
-    model = ("instances", "nets", "rails", "buses", "links", "alone", "open")
-    assert [doc[key] for key in model] == [None] * len(model)
-    assert any(NOT_HANDLED.format(command="show", ids="C1, C2, X1, T1") in f["message"]
-               for f in doc["findings"])
 
 
 def test_an_entry_parameter_the_device_lacks_is_refused(tmp_path):

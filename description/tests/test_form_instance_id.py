@@ -59,12 +59,12 @@ def test_a_kicad_form_at_1_4_reads_with_no_warning(tmp_path):
     assert [s.instance_id for s in form.symbols] == [s.key for s in form.symbols]
 
 
-def test_a_form_at_1_5_reads_with_one_warning_and_the_1_4_rules(tmp_path):
+def test_a_newer_form_reads_with_one_warning_and_the_1_4_rules(tmp_path):
     d = two_die(tmp_path)
     _neutral(d.symbol("U2"))
     cfio._reset_version_warnings()
     with pytest.warns(cfio.ContractVersionWarning):
-        form = parse_form(_doc(d, "1.5"))
+        form = parse_form(_doc(d, "1.6"))
     assert next(s for s in form.symbols if s.ref == "U2").instance_id == "inst-U2"
 
 

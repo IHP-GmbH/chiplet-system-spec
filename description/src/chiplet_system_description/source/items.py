@@ -207,6 +207,9 @@ class Source:
     #: Tier 0's notes, which report and do not refuse: the item keys of a
     #: newer minor that this reader skipped.
     notes: Tuple[Finding, ...] = ()
+    #: Every terminal of a carrier device entry the file names, with its line,
+    #: wherever it stands, one the reader refuses there included.
+    entry_refs: Tuple[Tuple[PortRef, int], ...] = ()
 
     def die(self, instance: str) -> DieItem:
         for item in self.dies:

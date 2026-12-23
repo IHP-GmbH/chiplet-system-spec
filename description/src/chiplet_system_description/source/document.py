@@ -183,6 +183,9 @@ class _Reader:
         #: entry shares the instance ids with the dies, and its terminals are
         #: references only in links and rails.
         self.entries: Dict[str, int] = {}
+        #: Each terminal of theirs a later block names, refused there or not
+        #: (``macros`` is read before every block that holds references).
+        self.entry_refs: List[Tuple[PortRef, int]] = []
         #: Every port ref written, expanded, with the line that wrote it first.
         self.seen_refs: Dict[Tuple[str, str], int] = {}
         #: Bare scalars at a string path that YAML reads as something else.
@@ -342,6 +345,8 @@ class _Reader:
         except ValueError as exc:
             self.finding(line, f"{where}: {exc}")
             return []
+        if first.instance in self.entries:
+            self.entry_refs.extend((PortRef(first.instance, name), line) for name in names)
         if entries and first.instance in self.entries:
             out = [PortRef(first.instance, name) for name in names]
             if claim:
@@ -511,7 +516,8 @@ class _Reader:
                       buses=tuple(buses),
                       links=tuple(links), rails=tuple(rails), alone=tuple(alone),
                       open=tuple(open_), external=external, fill_keepout=fill,
-                      key_lines=key_lines, unplaced=unplaced)
+                      key_lines=key_lines, unplaced=unplaced,
+                      entry_refs=tuple(self.entry_refs))
 
     def _key_line(self, mapping: yaml.MappingNode, key: str) -> int:
         for k, _ in mapping.value:
@@ -614,12 +620,14 @@ class _Reader:
             line = _line(item)
             got = self.keys_in_order(pairs, "buses", line)
             ends = self.strings(got["ends"], "buses.ends") if "ends" in got else None
+            named: List[str] = []       # the ends that are carrier devices
             if ends is not None:
                 names = [e for e, _ in ends]
                 if len(names) != 2 or names[0] == names[1]:
                     self.finding(line, "buses.ends names two different instances")
                     ends = None
                 else:
+                    named = [e for e in names if e in self.entries]
                     unknown = [e for e in names if e not in self.instances]
                     if unknown:
                         self.finding(line, f"buses.ends: {', '.join(map(repr, unknown))} "
@@ -635,6 +643,7 @@ class _Reader:
                     ports.extend(expand(text))
                 except ValueError as exc:
                     self.finding(line, f"buses.ports: {exc}")
+            self.entry_refs.extend((PortRef(e, port), line) for e in named for port in ports)
             affix = {}
             for key in ("net_prefix", "net_suffix"):
                 affix[key] = ""

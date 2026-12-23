@@ -59,7 +59,7 @@ inline constexpr const char* SOURCE_FORMAT_VERSION = "1.1";
 // open, and it is a promise that the code path for that major exists here. The
 // static_assert below is the half of the rule a comment cannot keep: every stamp
 // this library states must be something it reads without a warning.
-inline constexpr std::array<const char*, 1> ACCEPTED_FORMAT_VERSIONS{{"1.6"}};
+inline constexpr std::array<const char*, 1> ACCEPTED_FORMAT_VERSIONS{{"1.7"}};
 
 namespace detail {
 constexpr bool same_text(const char* a, const char* b) {
@@ -110,7 +110,7 @@ static_assert(detail::is_readable(SUPPORTED_FORMAT_VERSION) &&
 // a reader RELEASE, so a vendored mirror can be gated on a version instead of on
 // bytes. The two reference implementations ship one release number, and
 // conformance/test_version_policy.py fails if they drift apart.
-inline constexpr const char* READER_RELEASE = "1.40.0";
+inline constexpr const char* READER_RELEASE = "1.41.0";
 
 // The closed interfaces[].type vocabulary (spec validation rule 4), exported
 // because a consumer needs it. This library carries whatever string the document
@@ -152,6 +152,20 @@ struct MemberSince {
 };
 inline constexpr std::array<MemberSince, 1> kMemberSince{{
     {"interfaces[].type", "solder_bump", "1.1"},
+}};
+
+// A key of a design added after 1.0 with the minor that added it, by its path.
+// The same rule as kMemberSince, and the same data as the Python reference's
+// DESIGN_KEY_SINCE; conformance/test_member_since.py holds both to the schema.
+struct KeySince {
+    const char* path;
+    const char* since;
+};
+
+inline constexpr std::array<KeySince, 3> kDesignKeySince{{
+    {"components[].device", "1.7"},
+    {"components[].params", "1.7"},
+    {"technologies.<id>.package_revision", "1.7"},
 }};
 
 // Throw ChipletFormatError when `member` of vocabulary `field` appears in a
@@ -283,6 +297,9 @@ struct Technology {
     std::string stackup;
     double dbu = 0.001;
     bool has_dbu = false;        // whether dbu was present in the file
+    // The revision of the technology package the design's carrier devices were
+    // read from (format 1.7). std::nullopt when the key is absent.
+    std::optional<std::string> package_revision;
 };
 
 struct ConnectionStackLayer {
@@ -355,6 +372,11 @@ struct Component {
     // Insertion-ordered key/value metadata.
     std::vector<std::pair<std::string, std::string>> metadata;
     std::vector<IOPad> io_pads;
+    // A carrier_macro's device and the values it is drawn with (format 1.7), in
+    // file order. std::nullopt when the key is absent, which is not the empty
+    // `params: {}` of a device with no parameters.
+    std::optional<std::string> device;
+    std::optional<std::vector<std::pair<std::string, double>>> params;
 };
 
 struct InterfaceEndpoint {
