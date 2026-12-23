@@ -76,6 +76,35 @@ def test_board_noise_under_a_nanometre_writes_nothing(tmp_path, x, written):
         assert f"at: [{written}, 1000]".encode() in patch_system(path.read_bytes(), edits).text
 
 
+HALF = "at: [1000.0025, 2200]"
+
+
+def _half(tmp_path):
+    """The file with U1 between two nanometres, the place an odd width asks for."""
+    assert SOURCE.count("at: [1000, 2200]") == 1
+    return _setup(tmp_path, SOURCE.replace("at: [1000, 2200]", HALF))
+
+
+@pytest.mark.parametrize("moved, edits", [
+    ({}, ()),
+    ({"U2": (1010.0, 1000.0, 180.0)}, (Replace("dies", "U2", "at", (1010, 1000)),)),
+    ({"U1": (1000.0025, 2200.0, 90.0)}, (Replace("dies", "U1", "rotation", 90),))],
+    ids=["unchanged", "the other die moved", "turned in place"])
+def test_a_die_between_two_nanometres_stays_where_the_file_has_it(tmp_path, moved, edits):
+    path, system = _half(tmp_path)
+    assert _edits(path, _report(system, moved=moved)) == edits
+    assert HALF.encode() in patch_system(path.read_bytes(), edits).text
+
+
+@pytest.mark.parametrize("to, written", [
+    ((1000.0025, 2210.0), b"at: [1000.0025, 2210]"),
+    ((1010.0025, 2200.0), b"at: [1010.002, 2200]")], ids=["across", "along"])
+def test_a_moved_die_keeps_the_coordinate_the_board_leaves(tmp_path, to, written):
+    path, system = _half(tmp_path)
+    edits = _edits(path, _report(system, moved={"U1": (*to, 0.0)}))
+    assert written in patch_system(path.read_bytes(), edits).text
+
+
 @pytest.mark.parametrize("turn,written", [(-90.0, 270), (270.0, 270), (450.0, 90),
                                           (-180.0, None), (540.0, None), (180.0000000001, None)])
 def test_a_rotation_is_taken_modulo_a_turn(tmp_path, turn, written):
