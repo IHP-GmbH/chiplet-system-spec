@@ -264,14 +264,21 @@ _BOARD_WORDS = {
 }
 
 
-def _on_grid(system: System) -> System:
-    """``system`` with each placement on the 1 nm grid and its rotation in [0, 360)."""
+def _written(old: System, new: System) -> System:
+    """``new`` as the edits write it: a coordinate the board moves is on the 1 nm
+    grid, any other is the one the file has, which can lie between two
+    nanometres, and each rotation is in [0, 360)."""
+    def coordinate(before: float, after: float) -> float:
+        return before if quantized(after) == quantized(before) else float(quantized(after))
+
+    was = {inst.id: inst.position for inst in old.instances}
     instances = tuple(dataclasses.replace(
-        inst, position=dataclasses.replace(inst.position, x=float(quantized(inst.position.x)),
-                                           y=float(quantized(inst.position.y))),
+        inst, position=dataclasses.replace(
+            inst.position, x=coordinate(was[inst.id].x, inst.position.x),
+            y=coordinate(was[inst.id].y, inst.position.y)),
         rotation_z=float(_rotation(inst.rotation_z, 0, inst.id)))
-        for inst in system.instances)
-    return dataclasses.replace(system, instances=instances)
+        for inst in new.instances)
+    return dataclasses.replace(new, instances=instances)
 
 
 def _prove(data: bytes, path, resolver: Resolver, want: System) -> None:
@@ -309,7 +316,7 @@ def board_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
         edits = revision_edits(source, topology, old, new)
     except (SourceWriteError, BoardRevisionError) as exc:
         raise _refused(exc) from exc
-    _prove(patch_system(data, edits).text, path, resolver, _on_grid(new))
+    _prove(patch_system(data, edits).text, path, resolver, _written(old, new))
     return edits
 
 
