@@ -7,7 +7,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chiplet-system-description"
-version = "0.1.0"
+# The release is chiplet_system_description.__version__, written there only.
+dynamic = ["version"]
 description = "Typed Python eDSL that elaborates a chiplet-on-interposer system description to .chiplet."
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
@@ -20,6 +21,9 @@ chiplet-system-description = "chiplet_system_description.source.check:main"
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
+
+[tool.setuptools.dynamic]
+version = { attr = "chiplet_system_description.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]

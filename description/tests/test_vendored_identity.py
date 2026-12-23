@@ -58,6 +58,7 @@ NOT_VENDORED = frozenset({
     "technology_package_routing.py",  # the same validator's routing checks
     "technology_package_devices.py",  # the same validator's carrier device checks
     "technology_package_refusal.py",  # runs a package's device check; nothing here judges values
+    "xschem_symbol.py",  # an Xschem symbol's pins, for the same validator
     "transistor_view.py",  # imports eda_views, so a vendored copy could not load
     "verilog_closure.py",  # the Verilog closure a die's views are read with
 })

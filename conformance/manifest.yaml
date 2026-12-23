@@ -163,17 +163,26 @@ fixtures:
     writer: preserve_input
     writer_passthrough_only: true
     note: >-
-      1.6 is the minor these readers implement, so it reads silently. Passthrough
-      writers preserve "1.6"; typed writers stamp "1.0".
+      1.6 is below the minor these readers implement, so it reads silently.
+      Passthrough writers preserve "1.6"; typed writers stamp "1.0".
 
-  - file: v1_7_higher_minor.chiplet
-    expect: warn
+  - file: v1_7_baseline.chiplet
+    expect: accept
     version: "1.7"
     writer: preserve_input
     writer_passthrough_only: true
     note: >-
-      Passthrough writers preserve "1.7" and re-warn; typed writers stamp "1.0"
-      because they may have dropped 1.7-only fields (the stamped version must
+      1.7 is the minor these readers implement, so it reads silently. Passthrough
+      writers preserve "1.7"; typed writers stamp "1.0".
+
+  - file: v1_8_higher_minor.chiplet
+    expect: warn
+    version: "1.8"
+    writer: preserve_input
+    writer_passthrough_only: true
+    note: >-
+      Passthrough writers preserve "1.8" and re-warn; typed writers stamp "1.0"
+      because they may have dropped 1.8-only fields (the stamped version must
       describe the bytes written). Its unknown top-level key exercises the
       warn path past the stamp alone.
 

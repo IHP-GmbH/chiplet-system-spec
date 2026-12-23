@@ -237,7 +237,7 @@ def refuse_unhandled_entries(source: Source, command: str) -> None:
     "fix it with check" goes before it."""
     found = entries_not_handled(source, command)
     if found is not None:
-        raise EditRefused([EditFinding("entries_not_handled", found.line, None, found.message)])
+        raise EditRefused([EditFinding(found.code, found.line, None, found.message)])
 
 
 def not_a_source(findings: Sequence[Finding]) -> EditRefused:
@@ -481,8 +481,10 @@ class _Patcher(_ExternalRows):
         if any(isinstance(token, yaml.AliasToken) for token in yaml.scan(self.text)):
             # A value held by reference is another entry's too, so writing it here
             # would change both, or land on the entry that holds it.
-            raise ValueError(f"macros: {edit.item} {edit.field} cannot be written in a file that "
-                             "uses YAML aliases (*name); write each value out where it is used")
+            raise EditRefused([EditFinding(
+                "not_expressible", 0, None,
+                f"macros: {edit.item} {edit.field} cannot be written in a file that uses YAML "
+                "aliases (*name); write each value out where it is used")])
         if (edit.item, name) in self.set_params:
             raise ValueError(f"macros: {edit.item} {edit.field} is set twice")
         self.set_params.add((edit.item, name))
@@ -511,7 +513,8 @@ class _Patcher(_ExternalRows):
                 at = params.value[-1][1].end_mark.index
                 text = f", {text}"
             else:
-                at = params.start_mark.index + 1
+                # Before its brace: an anchor or a tag may stand before the opening one.
+                at = params.end_mark.index - 1
             self.spans.put(at, at, text)
 
     def replace(self, edit: Replace) -> None:

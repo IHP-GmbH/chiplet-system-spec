@@ -14,6 +14,7 @@ from typing import Dict, FrozenSet, List, Optional, Tuple
 
 from ..connectivity import EXT_PAD, ConnectivityForm, SchematicImportRefused, refusal
 from .document import Source
+from .macros import entries_not_handled
 from .plan import ALONE, PlanRefused, PlannedNet, planned_nets
 
 _UNWRITABLE = ('"', "\r", "\n")
@@ -123,7 +124,11 @@ def sheet_net_names(source: Source, form: ConnectivityForm) -> Dict[str, str]:
     to the unclaimed check and to rails, and is the match for an alone pad.
     ``unwritable_net_name`` is one of the refusals, not a reason to hide the
     others. ``{slash}`` and any other sheet text is returned unchanged.
+    A source with carrier device entries is refused (``carrier_entries_not_handled``).
     """
+    unhandled = entries_not_handled(source, "sheet net names")
+    if unhandled is not None:
+        raise SchematicImportRefused([refusal(unhandled.code, unhandled.message)])
     try:
         _topology, planned = planned_nets(source, unplaced=True)
     except PlanRefused as exc:

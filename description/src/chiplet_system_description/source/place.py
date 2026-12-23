@@ -112,7 +112,7 @@ from .patch import (
     patch_system,
 )
 from .plan import Plan, nearest_edge, plan
-from .plan_entries import CarrierDevice, unplaced_entries
+from .plan_entries import PACKAGE_CODES, PackageDevices, unplaced_entries
 from .scalars import number, quantized
 from .unplaced import PLACE
 
@@ -650,7 +650,7 @@ def _reasons(dies: Sequence[_Die], layout: _Layout, shift, rules: Optional[_Prof
 def placement_edits(source: Union[bytes, str, Path], placement: Mapping,
                     profile: Optional[Mapping], *, again: bool = False,
                     path: Union[str, Path, None] = None,
-                    devices: Optional[Mapping[str, CarrierDevice]] = None) -> Placed:
+                    devices: Optional[PackageDevices] = None) -> Placed:
     """The edits that write ``placement`` into the source, and the placed bytes.
 
     ``source`` is the file's bytes, with ``path`` naming where they were read
@@ -659,8 +659,9 @@ def placement_edits(source: Union[bytes, str, Path], placement: Mapping,
     ``profile`` the resolved external profile's numbers (:data:`PROFILE_KEYS`),
     None for a file with no external block. ``again`` re-places the dies the
     file already places. ``devices`` is the package's ``carrier_devices``,
-    which a file with carrier device entries is checked against; the entries
-    are never placed, so one with no ``at`` is refused, and their ``at`` and
+    as :func:`~.checked.read_package_devices` returned them, which a file with
+    carrier device entries is checked against (any other mapping is then a
+    TypeError); the entries are never placed, so one with no ``at`` is refused, and their ``at`` and
     ``rotation`` stay as written.
     Raises :class:`EditRefused`.
     """
@@ -671,6 +672,9 @@ def placement_edits(source: Union[bytes, str, Path], placement: Mapping,
         raise not_a_source(findings)
     topology = plan(src, unplaced=True, devices=devices)
     refusals = sorted([*topology.refusals, *unplaced_entries(src)], key=lambda f: f.line)
+    package = [f for f in refusals if f.code in PACKAGE_CODES]
+    if package:
+        raise EditRefused([EditFinding(f.code, f.line, None, f.message) for f in package])
     if refusals:
         raise not_a_source(refusals)
     if not src.dies:
@@ -715,7 +719,7 @@ def placement_edits(source: Union[bytes, str, Path], placement: Mapping,
                   placer_reasons=placement.get("reasons"))
 
 
-def _prove(data: bytes, path, devices: Optional[Mapping[str, CarrierDevice]]) -> None:
+def _prove(data: bytes, path, devices: Optional[PackageDevices]) -> None:
     """The placed file passes tiers 0 and 1 as a placed file, or this module
     has a defect and nothing is returned."""
     src, findings = check_text(decode(data)[0], path)

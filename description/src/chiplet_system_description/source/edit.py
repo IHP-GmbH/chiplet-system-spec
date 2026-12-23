@@ -20,9 +20,9 @@ A flow verb reads the file once and passes its bytes here with what was edited:
   pads ``alone``, a port on no net ``open``. On a blank sheet a port on no net
   is refused instead, unless the file already states it ``open``: the sheet is
   what wires the dies, so a port it leaves bare is a connection not drawn yet.
-- :func:`classic_edits` (:mod:`chiplet_system_description.classic_import`,
-  exported here) takes the form of a classic sheet (form 1.2), drawn from
-  blank with no file behind it, and writes the system it draws into its
+- :func:`classic_edits` (:mod:`chiplet_system_description.classic_writeback`,
+  exported here) takes the form of a classic sheet (form 1.2 or later)
+  and writes the system it draws into its
   project file, item by item as the other sheets are
   (:mod:`~chiplet_system_description.source.lift`); :func:`schematic_edits`
   hands a classic form there.
@@ -81,8 +81,9 @@ from .patch import (
 from .lanes import read_lanes
 from .lift import Policy, Rail, Wanted, item_edits
 from .plan import Plan, plan, tie_net
+from .plan_entries import PackageDevices
 from .scalars import quantized
-from .writer import SourceWriteError, _bus_affixes
+from .writer import SourceWriteError, _bus_affixes, refuse_devices
 
 __all__ = ["Change", "Delete", "Edit", "EditFinding", "EditRefused", "Insert", "Patch",
            "Place", "Replace", "SetSize", "board_edits", "classic_edits", "patch_system",
@@ -92,12 +93,13 @@ __all__ = ["Change", "Delete", "Edit", "EditFinding", "EditRefused", "Insert", "
 def classic_edits(data: bytes, *, path: Union[str, Path], form: Union[str, Path],
                   resolver: Optional[Any] = None,
                   previous: Optional[Union[str, Path]] = None,
-                  note: Optional[Callable[[str], None]] = None):
-    """Classic-sheet edits. Imported from :mod:`chiplet_system_description.classic_import`
+                  note: Optional[Callable[[str], None]] = None,
+                  devices: Optional[PackageDevices] = None):
+    """Classic-sheet edits. Imported from :mod:`chiplet_system_description.classic_writeback`
     on the call, so importing this module does not import that one."""
-    from ..classic_import import classic_edits as _classic_edits
+    from ..classic_writeback import classic_edits as _classic_edits
     return _classic_edits(data, path=path, form=form, resolver=resolver, previous=previous,
-                          note=note)
+                          note=note, devices=devices)
 
 BOARD_REPORT = "interposer_pnr.board_revision"
 
@@ -121,6 +123,7 @@ def revision_edits(source: Source, topology: Plan, old: System, new: System) -> 
     and supplies are matched by position, which elaboration and revision both
     keep. What the file has no field for raises :class:`SourceWriteError`.
     """
+    refuse_devices(source, old, new)
     if (len(old.links), len(old.ties), len(old.supplies)) != (
             len(topology.links), len(topology.ties), len(topology.supplies)) or (
             (len(new.links), len(new.ties), len(new.supplies))
@@ -539,7 +542,8 @@ def _given_dies(source: Source, topology: Plan):
 def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
                     form: Union[str, Path], design: Optional[bytes] = None,
                     previous: Optional[Union[str, Path]] = None,
-                    note: Optional[Callable[[str], None]] = None) -> Tuple[Edit, ...]:
+                    note: Optional[Callable[[str], None]] = None,
+                    devices: Optional[PackageDevices] = None) -> Tuple[Edit, ...]:
     """The edits that write an edited system sheet into the source ``data``.
 
     ``path`` is where ``data`` was read from. ``form`` is the connectivity
@@ -554,7 +558,9 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
     On a blank or generated sheet it is refused (``sheet_kind``). ``note``
     is passed on to a classic sheet: it gets each line about what the file
     keeps against the sheet (a placed die's place when its folder changes, a
-    pad's edge), as :func:`classic_edits` gives them.
+    pad's edge), as :func:`classic_edits` gives them. ``devices``, the carrier
+    devices of the file's package, is passed on to a classic sheet too: no other
+    sheet reads a file that has them.
     """
     text, _ = decode(data)
     from ..schematic_import import (SchematicImportRefused, load_form, read_blank_sheet,
@@ -572,7 +578,7 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
                 f"{Path(form).name} is a classic sheet, which is read into its project file, "
                 "not against a run's design.chiplet.")])
         return classic_edits(data, path=path, form=form, resolver=resolver, previous=previous,
-                             note=note)
+                             note=note, devices=devices)
     if previous is not None:
         raise EditRefused([EditFinding(
             "sheet_kind", 0, None,

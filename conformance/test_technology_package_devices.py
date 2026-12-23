@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 IHP GmbH
-"""The package's carrier device list (``carrier_devices``, package formats 1.2 and 1.3).
+"""The package's carrier device list (``carrier_devices``, package formats 1.2 to 1.4).
 
 The synthetic carrier gains three rows: ``cap_cmim`` (two terminals, no DC
 path), ``tst_shunt`` (another name, terminals ``A`` and ``B``, ``A`` on the
@@ -275,3 +275,167 @@ def test_an_unreadable_stack_still_judges_defaults_args_and_dc_groups(package):
     report = tp.check_package(package)
     ids = [f.message_id for f in report.findings["B"]]
     assert "PACKAGE_DEVICE_DEFAULT" in ids and not report.passes("B")
+
+
+SYMBOL = "libs.tech/adk/devices/cap.sym"
+#: A symbol file as Xschem writes one. A line in its texts that looks like a pin is none,
+#: nor is a box on another layer.
+SYMBOL_TEXT = """v {xschem version=3.4.8RC file_version=1.3
+B 5 0 0 1 1 {name=in_a_comment}
+}
+G {}
+K {type=capacitor
+format="@name @pinlist @model w=@w l=@l"
+template="name=C1 w=7.0e-6 l=7.0e-6"
+B 5 0 0 1 1 \\{name=in_a_text\\}
+}
+V {}
+S {}
+E {}
+L 4 0 2.5 0 30 {}
+B 4 -5 -5 5 5 {name=a_box}
+B 5 -2.5 -32.5 2.5 -27.5 {name=c0 dir=inout}
+B 5 -2.5 27.5 2.5 32.5 {dir=inout goto="name=not_this" name="c1"}
+T {@name} 15 -28.75 0 0 0.2 0.2 {}
+"""
+DERIVED = {"capacitance": {"file": REFUSAL, "function": "cmim_capacitance",
+                           "args": ["w", "l"], "unit": "F"}}
+XSCHEM = {"symbol": SYMBOL, "pins": {"c0": "PLUS", "c1": "MINUS"}, "params": {"w": "w", "l": "l"}}
+
+
+@pytest.fixture
+def package_1_4(package):
+    """``cap_cmim`` with both members of 1.4; the control of every refusal below."""
+    (package / SYMBOL).write_text(SYMBOL_TEXT, encoding="utf-8")
+    _edit(package, lambda m: m.update(schema_version="1.4"))
+    _device(package, "cap_cmim", lambda d: d.update(copy.deepcopy(
+        {"derived": DERIVED, "xschem": XSCHEM})))
+    return package
+
+
+def test_a_row_with_a_derived_value_and_a_symbol_passes_and_runs_nothing(package_1_4):
+    seen = []
+    report = tp.check_package(package_1_4, on_warn=seen.append)
+    assert seen == [] and [name for name in tp.SET_MEMBERS if not report.passes(name)] == []
+    assert not (package_1_4 / "libs.tech" / "adk" / "devices" / "RAN").exists()
+
+
+def test_a_package_with_neither_member_reads_the_same_at_1_4(package):
+    _edit(package, lambda m: m.update(schema_version="1.3"))
+    before = report_text(tp.check_package(package))
+    _edit(package, lambda m: m.update(schema_version="1.4"))
+    assert report_text(tp.check_package(package)) == before
+
+
+@pytest.mark.parametrize("version", ["1.2", "1.3"])
+@pytest.mark.parametrize("key", ["derived", "xschem"])
+def test_a_member_of_1_4_needs_its_format(package_1_4, key, version):
+    other = {"derived": "xschem", "xschem": "derived"}[key]
+    _device(package_1_4, "cap_cmim", lambda d: d.pop(other))
+    _edit(package_1_4, lambda m: m.update(schema_version=version))
+    message_id, text = _refused(package_1_4)
+    assert message_id == "PACKAGE_SCHEMA_VERSION" and text.endswith(
+        f"technology.json: carrier_devices.cap_cmim.{key} needs package format 1.4, and this "
+        f'package states {version}. Set its schema_version to "1.4".')
+
+
+def test_the_newest_format_a_package_needs_is_told_first(package_1_4):
+    _fixed(package_1_4, {"mode": "size"}, "1.2")
+    assert _refused(package_1_4)[1].endswith('Set its schema_version to "1.4".')
+
+
+@pytest.mark.parametrize("change", [
+    lambda d: d["derived"]["capacitance"].update(unit="fF"),
+    lambda d: d["derived"]["capacitance"].pop("unit"),
+    lambda d: d["derived"].update({"": copy.deepcopy(DERIVED["capacitance"])}),
+    lambda d: d["xschem"].pop("symbol"),
+    lambda d: d["xschem"].update(units="um"),
+    lambda d: d["xschem"].update(pins={"": "PLUS", "c1": "MINUS"}),
+], ids=["unit-unknown", "unit-absent", "no-name", "symbol-absent", "another-key", "unnamed-pin"])
+def test_the_members_of_1_4_are_closed(package_1_4, change):
+    _device(package_1_4, "cap_cmim", change)
+    message_id, text = _refused(package_1_4)
+    assert message_id == "PACKAGE_SCHEMA_INVALID"
+    assert "cap_cmim" in text and ("derived" in text or "xschem" in text)
+
+
+def test_a_derived_value_s_argument_is_a_parameter(package_1_4):
+    _device(package_1_4, "cap_cmim",
+            lambda d: d["derived"]["capacitance"].update(args=["w", "d"]))
+    assert _found(package_1_4) == (
+        "PACKAGE_DEVICE_ARG", "carrier_devices.cap_cmim.derived.capacitance.args",
+        "'d' is not one of the device's params (w, l)")
+
+
+@pytest.mark.parametrize("member", ["derived.capacitance.file", "xschem.symbol"])
+@pytest.mark.parametrize("raw, message_id", [("../outside", "PACKAGE_MEMBER_PATH"),
+                                             ("libs.tech/gone", "PACKAGE_MEMBER_MISSING")])
+def test_a_file_of_1_4_is_inside_the_package_and_there(package_1_4, member, raw, message_id):
+    def change(device):
+        *parents, last = member.split(".")
+        for key in parents:
+            device = device[key]
+        device[last] = raw
+
+    _device(package_1_4, "cap_cmim", change)
+    assert _found(package_1_4)[:2] == (message_id, f"carrier_devices.cap_cmim.{member}")
+
+
+@pytest.mark.parametrize("pins, message_id, text", [
+    ({"c0": "PLUS", "c1": "GND"}, "PACKAGE_DEVICE_XSCHEM_TERMINAL",
+     ["'GND' is not one of the device's terminals (PLUS, MINUS)",
+      "pins leaves out the terminal 'MINUS'. Give it a pin of the symbol."]),
+    ({"c0": "PLUS", "c1": "PLUS"}, "PACKAGE_DEVICE_XSCHEM_TERMINAL",
+     ["pins gives the terminal 'PLUS' to more than one pin (c0, c1). Give each terminal to "
+      "one pin.", "pins leaves out the terminal 'MINUS'. Give it a pin of the symbol."]),
+    ({"c0": "PLUS", "c2": "MINUS"}, "PACKAGE_DEVICE_XSCHEM_PIN",
+     ["'c2' is not a pin of the symbol file (its pins: c0, c1)",
+      "the symbol file has the pin 'c1', and pins leaves it out. Name the device's terminal "
+      "that this pin stands for."]),
+], ids=["not-a-terminal", "twice", "not-a-pin"])
+def test_the_symbol_s_pins_are_the_terminals_once_each(package_1_4, pins, message_id, text):
+    _device(package_1_4, "cap_cmim", lambda d: d["xschem"].update(pins=pins))
+    assert [(f.message_id, f.where, f.text) for f in tp.check_package(package_1_4).findings["B"]] \
+        == [(message_id, "carrier_devices.cap_cmim.xschem.pins", line)
+            for line in text]
+
+
+@pytest.mark.parametrize("params, text", [
+    ({"w": "w", "l": "l", "d": "d"}, "'d' is not one of the device's params (w, l)"),
+    ({"w": "w"}, "params leaves out the parameter 'l'. Give it an attribute of the symbol."),
+    ({"w": "w", "l": "l", "width": "w"}, "params gives the parameter 'w' to more than one "
+     "attribute (w, width). Give each parameter to one attribute."),
+], ids=["not-a-parameter", "left-out", "twice"])
+def test_the_symbol_s_attributes_are_the_parameters_once_each(package_1_4, params, text):
+    _device(package_1_4, "cap_cmim", lambda d: d["xschem"].update(params=params))
+    assert _found(package_1_4) == (
+        "PACKAGE_DEVICE_XSCHEM_PARAM", "carrier_devices.cap_cmim.xschem.params", text)
+
+
+@pytest.mark.parametrize("attribute", ["name", "chiplet_w"])
+def test_an_attribute_the_tools_write_is_no_parameter(package_1_4, attribute):
+    _device(package_1_4, "cap_cmim",
+            lambda d: d["xschem"].update(params={attribute: "w", "l": "l"}))
+    assert _found(package_1_4) == (
+        "PACKAGE_DEVICE_XSCHEM_RESERVED", "carrier_devices.cap_cmim.xschem.params",
+        f"{attribute!r} cannot be used for a parameter: the tools write 'name' and every "
+        "attribute that begins with 'chiplet_' themselves. Give the symbol's attribute another "
+        "name.")
+
+
+def test_a_symbol_file_that_is_not_text_is_named_and_judges_no_pin(package_1_4):
+    (package_1_4 / SYMBOL).write_bytes(b"B 5 0 0 1 1 {name=\xff}\n")
+    assert _found(package_1_4)[:2] == (
+        "PACKAGE_MEMBER_UNREADABLE", "carrier_devices.cap_cmim.xschem.symbol")
+
+
+def test_another_device_takes_the_members_with_its_own_names(package_1_4):
+    symbol = SYMBOL.replace("cap", "shunt")
+    (package_1_4 / symbol).write_text(SYMBOL_TEXT.replace("c0", "P[1]").replace("c1", "N"),
+                                      encoding="utf-8")
+    _device(package_1_4, "tst_shunt", lambda d: d.update(
+        derived={"resistance": {"file": REFUSAL, "function": "shunt_ohm", "args": ["l"],
+                                "unit": "ohm"}},
+        xschem={"symbol": symbol, "pins": {"P[1]": "B", "N": "A"}, "params": {"len": "l"}}))
+    report = tp.check_package(package_1_4)
+    assert [name for name in tp.SET_MEMBERS if not report.passes(name)] == []

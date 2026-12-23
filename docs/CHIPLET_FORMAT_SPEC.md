@@ -221,6 +221,7 @@ The `technologies` section defines fabrication processes used by components. Eac
 | `layer_properties` | NO | String | `""` | Path to KLayout `.lyp` file |
 | `stackup` | NO | String | `""` | Path to a layer-stackup YAML this technology ships |
 | `dbu` | NO | Float | `0.001` | Database unit in micrometers |
+| `package_revision` | NO* | String | - | Format 1.7. The revision of the technology package the design's carrier devices were read from. *Required on the interposer's technology when the design holds a carrier device (see [Format 1.7](#format-17-carrier-devices-in-a-design)). |
 
 ### Example
 
@@ -281,6 +282,8 @@ The `components` section is an array of component definitions. Each component re
 | `io_pads` | NO | Array | `[]` | Assembly-level I/O pads (e.g. wire-bond pads), nested under the `interposer`. See [io_pads](#io_pads-interposer-only). |
 | `metadata` | NO | Map | `{}` | Custom key-value pairs |
 | `array` | NO | Object | - | Array config (die_array only) |
+| `device` | NO* | String | - | Format 1.7, **carrier_macro only** and required there: a device of the technology package's `carrier_devices` (see [Format 1.7](#format-17-carrier-devices-in-a-design)). |
+| `params` | NO* | Map | - | Format 1.7, **carrier_macro only** and required there: every parameter of the device with its value, `{}` for none. |
 
 ### Component Types
 
@@ -290,8 +293,9 @@ The `components` section is an array of component definitions. Each component re
 | `die_array` | Array of identical dies (e.g., HBM stack) |
 | `interposer` | Silicon interposer connecting multiple dies |
 | `substrate` | Package substrate or carrier |
+| `carrier_macro` | A device of the interposer's technology placed on the interposer (format 1.7) |
 
-These four are the canonical/recommended values. The reference reader requires
+These five are the canonical/recommended values. The reference reader requires
 only a non-empty `type` string and does not reject other values (see Validation
 Rules).
 
@@ -1147,12 +1151,109 @@ writer stamps. A source with no entry keeps its bytes, its stamp and its keys.
 package's `carrier_devices`, which `chiplet-system-description check
 --package <package root>` gives it from the package's manifest: the device
 exists, each terminal named in a link or rail is one of the device's, and the
-plan holds each entry with its parameters filled from the package defaults. An entry parameter the device does not have
+plan holds each entry with its parameters filled from the package defaults. An
+entry's `at` lies inside the carrier and on the package's
+`manufacturing_grid_um`; one off that grid is refused with the nearest position
+on it, and so is a file with entries when the package lists devices and states
+no grid. A die's `at` is not held to the grid here. An entry parameter the device does not have
 is refused, and so is a file with entries that does not state
-`requires_reader`. A file with entries and no package is refused at tier 1.
-Until each command handles entries, a command that does not (elaborate,
-convert, place, show, lift, the sheet digest, compare, edit, supply pins, the
-classic view) refuses a file with one rather than leaving them out.
+`requires_reader`. A file with entries and no package is refused at tier 1, and so is
+one read with a package whose `id` is not the carrier's technology.
+`chiplet-system-description show` takes `--package` too, and gives each entry
+as an instance beside the dies. `elaborate` writes each entry into the design as a
+component (see [Format 1.7](#format-17-carrier-devices-in-a-design)); it needs every
+entry's `at`, and a package that states its `revision`. Until each command handles
+entries, a command that does not (the base of a blank sheet, convert, compare, an edit
+drawn from a board, a generated or a blank sheet or a pin table, supply pins)
+refuses a file with one rather than leaving them out.
+
+A classic sheet shows each entry and gives its values back. The view it is drawn from
+holds a symbol per entry with every parameter, the defaults filled in, and the import
+writes each value that differs as a number, as `edit --param` does. A sheet does not
+add, remove, rename or wire an entry: each is refused by name. A file that names an
+entry's terminal on a net, or as left open, is not drawn on a sheet and no sheet is read
+into it, because the sheet could not show that connection. The sheet digest covers each
+entry's device and the values the file states, and not its place.
+
+## Format 1.7: carrier devices in a design
+
+From format 1.7 a design, the assembly a source elaborates to, holds each device
+placed on its interposer as a component of type `carrier_macro`. It is the entry of
+[Format 1.6](#format-16-carrier-device-entries) with everything filled in. Three keys
+are new, and each is refused in a design stamped below 1.7 and in a source:
+
+| Key | Where | Holds |
+|-----|-------|-------|
+| `device` | the component | a device name of the technology package's `carrier_devices` |
+| `params` | the component | every parameter of the device with its value, the package's defaults filled in; `{}` for a device with none |
+| `package_revision` | the interposer's technology | the `revision` in the `technology.json` of the package the devices were read from |
+
+```yaml
+format_version: "1.7"
+technologies:
+  intm4tm2:
+    dbu: 0.001
+    package_revision: "1.0.0"
+components:
+  # the interposer and the dies as in any design
+  - id: C1
+    type: carrier_macro
+    device: cap_cmim
+    params: {w: 10.0, l: 5.0}
+    anchor: bbox_center
+    position: {x: 500, y: 1600, z: 0}
+    rotation: {z: 0}
+netlist:
+  nets:
+    - name: VSS
+      connections:
+        - {component: U1, pin: VSS, layer: TopMetal1}
+        - {component: C1, pin: MINUS, layer: Metal4}
+```
+
+**Rules.** A `carrier_macro` states `device`, `params` and `anchor: bbox_center`;
+any other component type states neither `device` nor `params`. A design with one has
+exactly one interposer, and that interposer's technology states `package_revision`,
+so a reader can tell which package the devices are from. A value in `params` is a
+finite number, in the parameter's unit in the package (`um` or `count`). Both
+reference readers hold these at every stamp, and refuse the document with the
+component and the key named.
+
+**Where it is.** *A die:* `position` places its anchor point, which is its own GDS
+(0, 0) for `gds_origin` or the centre of its GDS bounding box for `bbox_center`. *A
+carrier device:* `position` places the centre of everything its cell draws, texts
+left out. That centre is rounded, per coordinate and toward minus infinity, to the
+package's manufacturing grid, in the cell's own frame and before rotation, and the
+cell turns about that point. On a 0.005 um grid a centre of -0.0025 um becomes
+-0.005 um. A device is part of the interposer, so its `position.z` is 0.
+
+**Its connections.** A terminal is a `pin` of the netlist like a die's pad.
+`layer` at a device is the metal its terminal is on, from
+`carrier_devices.<device>.terminals.<name>.layer`; at a die it stays the metal the
+die lands on. Both are metals of the interposer's own stack. A terminal on no net has
+no connection, and that is legal.
+
+**How numbers are written.** Write a parameter as a decimal: `12`, `0.5`, or with a
+dot and a signed exponent, `1.0e-05`. Both reference writers write only these. A
+number with an exponent and no dot (`1e3`, `1e-05`) is text in YAML 1.1, and both
+readers refuse it. The C++ reader also refuses the other YAML 1.1 spellings, which
+the Python reader takes at their YAML 1.1 value: `010` is 8, `1:30` is 90, `0x10` is
+16. No writer may use one. The C++ writer writes a whole number with a dot (`1.0`
+for `1`); the value is the same. A malformed `params` or `device` is refused in C++ whatever
+`LoadOptions::validate` says.
+
+**The stamp.** A writer stamps `"1.7"` on a design that holds a carrier device and
+nowhere else, so every other document keeps its bytes. A design has no
+`requires_reader`: a reader before 1.7 warns about the minor, and carries a component
+whose type it does not know. A consumer that writes, checks or fabricates from a
+design therefore refuses a component type it does not handle, rather than leaving it
+out.
+
+**Who reads it.** `chiplet_system_description` writes it: `elaborate_source` takes the
+package's devices (`devices=`) and writes one component for each entry. Board
+revision, schematic import and conversion back to a source refuse a design with a
+carrier device by name, and so does the interposer's LVS reference, whether the device
+is on a net or on none.
 
 ## Top-level block grammar (normative)
 
@@ -1909,3 +2010,4 @@ components:
 | 1.4 | 2026-10-29 | Added the optional `admission` key to a `dies` item of the `system` block: a relative `.json` naming the die's admission, for a die the run does not build. The file holds `reason`, `scope` and `not_verified` (see [Format 1.4](#format-14-a-dies-admission)); the format has no key for who admits the die. The key carries its minor as schema data (`x-since` on the property, `SOURCE_KEY_SINCE`), so a source stamped below 1.4 that writes it is refused, and a writer stamps a source that writes it `"1.4"`; the schema states the same as an `allOf` branch on the stamp. Tier 1 of the source reader reads the file and refuses an absent or malformed one on the die's line. A source reader before 1.4 skips the key with a note, which fails closed: the die is not admitted. Readers implement 1.4, so a `"1.4"` document reads without a warning and `"1.5"` is the first that warns. No assembly key changed; an assembly is still stamped `"1.0"`. Reader release 1.18.0. |
 | 1.5 | 2026-10-30 | Added the optional routing requirement of a rail of the `system` block, on either class: `width_um`, or `amps` with `current_density_ma_per_um` (see [Format 1.5](#format-15-a-rails-routing-requirement)), written after `volts` and before `ports`. `amps` without the density, the density without `amps`, `width_um` beside either, and a value that is not a positive finite number are refused at every minor that has the keys. Each key carries its minor as schema data (`x-since` on the property, `SOURCE_KEY_SINCE`), so a source stamped below 1.5 that writes one is refused, and a writer stamps a source that writes one `"1.5"`; the schema states the same as an `allOf` branch on the stamp. The width a rail is routed at, its rounding and the cap of each layer are the router's; the format holds none of them. A source reader before 1.5 skips the keys with a note, which would route the rail narrow, so the consumer that routes from the source refuses such a reading. Readers implement 1.5, so a `"1.5"` document reads without a warning and `"1.6"` is the first that warns. No assembly key changed; an assembly is still stamped `"1.0"`. Reader release 1.20.0. |
 | 1.6 | 2026-12-20 | Added carrier device entries, `system.macros`, written after `dies` (see [Format 1.6](#format-16-carrier-device-entries)): each entry is a device of the technology package's `carrier_devices` (technology package 1.2), with its parameters, `at` and `rotation`; its terminals are port references in `links` and `rails`. A writer stamps the root key `requires_reader` on a source that holds an entry, so a reader before 1.6, whose root keys are closed, refuses the file rather than reading the carrier with its devices left out; a reader below the value refuses it too. Both keys carry their minor as schema data (`x-since`, `SOURCE_KEY_SINCE`) and the schema's `allOf` branch on the stamp. A source with no entry keeps its bytes, its stamp and its keys. Readers implement 1.6, so `"1.7"` is the first minor that warns. No assembly key changed. Reader release 1.34.0. |
+| 1.7 | 2026-12-23 | Added carrier devices to a design: a component of type `carrier_macro` with `device` and `params`, and `package_revision` on the interposer's technology (see [Format 1.7](#format-17-carrier-devices-in-a-design)). `position` places the centre of everything the device's cell draws, texts left out, rounded toward minus infinity to the manufacturing grid. The three keys carry their minor as schema data (`x-since`, `DESIGN_KEY_SINCE`) and in the schema's `allOf` branch on the stamp; a design stamped below 1.7 that holds one is refused. A design without a device keeps its bytes and its `"1.0"` stamp, and no source key changed. Readers implement 1.7, so `"1.8"` is the first minor that warns. Reader release 1.41.0. |

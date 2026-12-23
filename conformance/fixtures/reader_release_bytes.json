@@ -1,0 +1,17 @@
+{
+  "_comment": "One row per reader release from 1.39.0 on: the digest of the files the reader ships, without the lines that state the release. conformance/test_reader_release_bytes.py says what it holds and prints the row to add. Never edit a row that is already here.",
+  "releases": [
+    {
+      "release": "1.39.0",
+      "digest": "82ab1575e71d5d7bd774bcdcad81e204371f5366b7351e5eb8c54e0dcbb6a257"
+    },
+    {
+      "release": "1.40.0",
+      "digest": "2cdf758bd3e54a64b9f3e1604d0d80d9601b2d2f73fc7d9598a5975dbb79aa10"
+    },
+    {
+      "release": "1.41.0",
+      "digest": "2486f0e0a71cd97669177fe586f59d7afaeec51a801344188f425f8c8ca37cb0"
+    }
+  ]
+}

@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from typing import Mapping, Sequence
 
 from .elaborate import elaborate
-from .errors import SystemSpecError
+from .errors import SystemSpecError, carrier_devices_not_handled
 from .model import Link, Role, System, resolve_port
 
 
@@ -24,7 +24,8 @@ class BoardRevisionError(SystemSpecError):
     ``code`` says which kind, for a caller that words it: ``report_malformed``
     (the reconciliation is not the shape it claims), ``connection_changed``
     (which ports connect moved), ``carrier_net_changed`` (a carrier pad's net or
-    an external net), ``frame_changed`` (a die's anchor or orientation).
+    an external net), ``frame_changed`` (a die's anchor or orientation),
+    ``carrier_entries_not_handled`` (the system has a carrier device).
     """
 
     def __init__(self, message: str, code: str):
@@ -178,6 +179,10 @@ def revise_system(system: System, *, placements: Sequence[Mapping], nets: Sequen
     established here. New/missing endpoints, altered rails, lane permutations and
     connections that the typed model cannot express refuse rather than guess.
     """
+    if system.devices:
+        raise BoardRevisionError(carrier_devices_not_handled(
+            "board revision", (device.id for device in system.devices)),
+            "carrier_entries_not_handled")
     original, old_endpoints = _net_index(elaborate(system)["netlist"]["nets"])
     observed, new_endpoints = _net_index(nets)
     if set(old_endpoints) != set(new_endpoints):

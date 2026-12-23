@@ -119,6 +119,7 @@ jobs:
           "$RUNNER_TEMP/wheel/bin/pip" install ./description
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/wheel/bin/python" -I -c 'import chiplet_system_description._cfio as c; assert "site-packages" in c.cfio.__file__'
+          "$RUNNER_TEMP/wheel/bin/python" -I -c 'import importlib.metadata as m, chiplet_system_description as d; assert m.version("chiplet-system-description") == d.__version__'
           "$RUNNER_TEMP/wheel/bin/chiplet-system-description" check --tier 0 \
             "$GITHUB_WORKSPACE/conformance/fixtures/v1_1_system_source.chiplet"
 

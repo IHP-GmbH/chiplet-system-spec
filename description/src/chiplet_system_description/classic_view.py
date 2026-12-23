@@ -12,14 +12,18 @@ same file read back from the untouched drawing gives no edit. The layout,
     {"view": "classic/1", "body_form": "1.4", "body": {...},
      "bare": [[ref, terminal], ...], "stamp": "sheet-digest/1:<hex>"}
 
-- ``body`` is a connectivity form 1.4 body: ``symbols``, ``nets``, ``rails``
+- ``body`` is a connectivity form 1.4 body, or 1.5 when the file has a carrier
+  device, as ``body_form`` says: ``symbols``, ``nets``, ``rails``
   and ``open``, as :mod:`.connectivity` gives them meaning. It sits under one
   key and the view has no ``format``, so no form reader takes a view.
 - A die is a symbol whose ``ref`` and ``instance_id`` are its id, ``part``
   ``{chiplet_dies, <top cell>}``, ``fields`` ``Die`` (the file's ``die:``
   text), ``Method`` and ``Thickness_um`` (as the system holds it,
   :func:`.source.scalars.exact`, or ``""`` where the file leaves it open), and
-  ``pins`` every terminal of its folder. Then one ``EXT_PAD`` per external
+  ``pins`` every terminal of its folder. Then each carrier device in file
+  order: ``part`` ``{carrier_devices, <device>}``, ``device``, ``params`` with
+  every parameter of its package row, the default where the file states none,
+  and ``pins`` its terminals, all of them ``bare``. Then one ``EXT_PAD`` per external
   entry, ``J1``, ``J2``, ... in the edge order (north, south, west, east),
   then ``unplaced.pins``, each row as the file writes it, its ``Edge`` the row
   (``""`` when unplaced).
@@ -43,24 +47,27 @@ with the import's words. The rest are the view's own, each a file whose
 sheet would not read back: an ``alone`` port, which a classic sheet cannot
 draw; a thickness of 0; a rail name a classic sheet cannot carry; and an
 external entry whose net name a link, a rail or another external entry
-already holds. A pad designator a die already holds as its id is skipped.
+already holds; and a file that wires a carrier device, which a sheet cannot
+show (code ``device_wired``, before anything else in the file is judged). A pad
+designator a die or a device already holds as its id is skipped.
 """
 from __future__ import annotations
 
 from itertools import count
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, NamedTuple, Sequence, Union
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Union
 
 from ._vendor.chiplet_format_io.sheet_names import SHEET_NAME_WORDS, is_sheet_name
 from ._vendor.chiplet_format_io.die_contract import DieContractError
+from .classic_devices import DEVICE_WIRED, wired_terminals
 from .classic_import import PadsDiffer, _agree
 from .connectivity import EXT_PAD, is_name
 from .errors import SystemSpecError
 from .model import PortRef
 from .source.document import EDGES, Source, SourceError, check_text, ref_text
 from .source.inventory import DieFolder
-from .source.macros import refuse_entries
 from .source.plan import Plan, PlanRefused, external_net, link_net, plan
+from .source.plan_entries import PackageDevices
 from .source.scalars import exact
 from .source.sheet_digest import sheet_digest
 
@@ -69,14 +76,23 @@ VIEW = "classic/1"
 #: The connectivity form version the body follows: the lowest minor a keyless
 #: classic symbol, which carries ``instance_id``, needs.
 BODY_FORM = "1.4"
+#: The one the body of a file with carrier devices follows.
+DEVICE_BODY_FORM = "1.5"
 DIE_LIBRARY = "chiplet_dies"
+DEVICE_LIBRARY = "carrier_devices"
 SYSTEM_LIBRARY = "chiplet_system"
 
 Pin = List[str]
 
 
 class ClassicViewRefused(SystemSpecError):
-    """A project file a classic sheet cannot draw."""
+    """A project file a classic sheet cannot draw. ``code`` names the kind of
+    refusal where a caller tells it from the others, else None; the message has
+    one line for each thing refused."""
+
+    def __init__(self, message: str, code: Optional[str] = None) -> None:
+        self.code = code
+        super().__init__(message)
 
 
 class _Pad(NamedTuple):
@@ -87,17 +103,24 @@ class _Pad(NamedTuple):
     edge: str                       # the row, "" when unplaced
 
 
-def classic_view(source_path: Union[str, Path]) -> Dict[str, Any]:
+def classic_view(source_path: Union[str, Path],
+                 devices: Optional[PackageDevices] = None) -> Dict[str, Any]:
     """The classic view of the project file at ``source_path``, or
     :class:`~.source.document.SourceError` (it does not read as a source),
-    :class:`~.source.plan.PlanRefused` or :class:`ClassicViewRefused`."""
+    :class:`~.source.plan.PlanRefused` or :class:`ClassicViewRefused`.
+    ``devices`` is the carrier devices of the file's technology package
+    (:func:`~.source.checked.read_package_devices`), without which a file that
+    has a device is refused; a value the package's own check would refuse is
+    drawn as it is, since the sheet is where a person corrects it."""
     path = Path(source_path)
     source, findings = check_text(path.read_text(encoding="utf-8"), path)
+    wired = wired_terminals(source, path.name) if source is not None else []
+    if wired:
+        raise ClassicViewRefused("\n".join(r["message"] for r in wired), DEVICE_WIRED)
     if source is None or findings:
         raise SourceError(path, findings)
-    refuse_entries(source, "classic view")
     _refuse_alone(path.name, source)
-    topology = plan(source, unplaced=True)
+    topology = plan(source, unplaced=True, devices=devices)
     folders = topology.folders
     left = _unaccounted(source, topology)
     refusals = topology.refusals_leaving({ref_text(r) for r in left})
@@ -105,15 +128,17 @@ def classic_view(source_path: Union[str, Path]) -> Dict[str, Any]:
         raise PlanRefused(source.path, refusals)
     _refuse_unreadable(path.name, source, folders)
     pads = _pads(source)
-    return {"view": VIEW, "body_form": BODY_FORM,
-            "body": {"symbols": _die_symbols(source, folders) + _pad_symbols(pads),
+    drawn = _device_symbols(topology)
+    return {"view": VIEW, "body_form": DEVICE_BODY_FORM if drawn else BODY_FORM,
+            "body": {"symbols": _die_symbols(source, folders) + drawn + _pad_symbols(pads),
                      "nets": _nets(path.name, source, topology, pads),
                      "rails": [{"name": rail.name, "class": rail.net_class,
                                 "volts": None if rail.volts is None else exact(rail.volts)}
                                for rail in source.rails],
                      "open": [pin for item in source.open for ref in item.refs
                               for pin in _pins(folders, ref)]},
-            "bare": [pin for ref in left for pin in _pins(folders, ref)],
+            "bare": ([pin for ref in left for pin in _pins(folders, ref)]
+                     + [[sym["ref"], pin] for sym in drawn for pin in sym["pins"]]),
             "stamp": sheet_digest(source)}
 
 
@@ -176,12 +201,12 @@ def _pins(folders: Mapping[str, DieFolder], ref: PortRef) -> List[Pin]:
 
 def _pads(source: Source) -> List[_Pad]:
     """Each external entry, designated J1, J2, ... in the view's order,
-    skipping a designator a die holds as its id."""
+    skipping a designator a die or a carrier device holds as its id."""
     rows = {edge.edge: edge.entries for edge in (source.external.edges
                                                  if source.external else ())}
     entries = [(entry, row) for row in EDGES for entry in rows.get(row, ())]
     entries += [(entry, "") for entry in (source.unplaced.pins if source.unplaced else ())]
-    held = {die.id for die in source.dies}
+    held = {item.id for item in (*source.dies, *source.macros)}
     free = (ref for ref in (f"J{n}" for n in count(1)) if ref not in held)
     return [_Pad(next(free), entry, edge) for entry, edge in entries]
 
@@ -197,6 +222,15 @@ def _die_symbols(source: Source, folders: Mapping[str, DieFolder]) -> List[Dict[
             "fields": {"Die": die.die, "Method": die.method, "Thickness_um": thickness},
             "pins": sorted({pin.name for pin in folder.pins})})
     return symbols
+
+
+def _device_symbols(topology: Plan) -> List[Dict[str, Any]]:
+    return [{"ref": entry.id, "instance_id": entry.id,
+             "part": {"lib": DEVICE_LIBRARY, "name": entry.device},
+             "device": entry.device,
+             "params": {name: exact(value) for name, value in entry.params.items()},
+             "value": entry.device, "fields": {},
+             "pins": sorted(topology.terminals[entry.id])} for entry in topology.macros]
 
 
 def _pad_symbols(pads: Sequence[_Pad]) -> List[Dict[str, Any]]:

@@ -140,6 +140,15 @@
         "format_version": {"pattern": "^(1\\.([6-9]|[1-9][0-9]+)|[2-9][0-9]*\\.[0-9]+)(?![\\s\\S])"},
         "system": {"required": ["macros"], "properties": {"macros": {"minItems": 1}}}}},
       "then": {"required": ["requires_reader"]}
+    },
+    {
+      "$comment": "Format 1.7 adds a design's carrier devices: device and params of a component, package_revision of a technology. A document stamped below 1.7 holds none of them.",
+      "if": {"required": ["format_version"], "properties": {"format_version": {"pattern": "^(0\\.[0-9]+|1\\.[0-6])(?![\\s\\S])"}}},
+      "then": {"properties": {
+        "components": {"items": {"not": {"anyOf": [{"required": ["device"]}, {"required": ["params"]}]}}},
+        "technologies": {"additionalProperties": {"not": {"required": ["package_revision"]}}},
+        "interconnect": {"properties": {"technology": {"not": {"required": ["package_revision"]}}}}
+      }}
     }
   ],
   "definitions": {
@@ -167,7 +176,8 @@
         "description": {"type": "string"},
         "layer_properties": {"type": "string", "description": "Verbatim path to a KLayout .lyp file."},
         "stackup": {"type": "string", "description": "Verbatim path to a layer-stackup YAML this technology ships. Takes priority over a consumer's own stackup lookup for this technology id."},
-        "dbu": {"type": "number", "exclusiveMinimum": 0, "description": "Database unit in micrometers; typically 0.001. A zero or negative dbu is not a coordinate resolution."}
+        "dbu": {"type": "number", "exclusiveMinimum": 0, "description": "Database unit in micrometers; typically 0.001. A zero or negative dbu is not a coordinate resolution."},
+        "package_revision": {"type": "string", "minLength": 1, "x-since": "1.7", "description": "Format 1.7. The revision in the technology.json of the technology package the design's carrier devices were read from. Required on the interposer's technology when the design holds a component of type carrier_macro, and written only then; that requirement is a consumer check. See docs/CHIPLET_FORMAT_SPEC.md, Format 1.7: carrier devices in a design."}
       }
     },
     "connection_stack": {
@@ -196,13 +206,13 @@
       "type": "object",
       "required": ["id", "type"],
       "additionalProperties": false,
-      "description": "One placed physical element. Closed key set: the sixteen keys the spec's Common Fields table lists, plus the two proposed interop references (cdxml_ref, 3dblox_ref) which the spec documents as optional and additive; they are declared here so a file that uses the documented interop hook is not a structural error, and they carry no placement meaning.",
+      "description": "One placed physical element. Closed key set: the keys the spec's Common Fields table lists, plus the two proposed interop references (cdxml_ref, 3dblox_ref) which the spec documents as optional and additive; they are declared here so a file that uses the documented interop hook is not a structural error, and they carry no placement meaning.",
       "properties": {
         "id": {"type": "string", "minLength": 1, "description": "Unique component identifier. Uniqueness across the array is a consumer check, not a structural one."},
         "type": {
           "type": "string",
           "minLength": 1,
-          "description": "Component type. The canonical values are die, die_array, interposer and substrate; deliberately NOT an enum, and the reason is not that the schema may never be stricter than a reader. It may, and elsewhere it is on purpose: anchor, orientation, io_class and interfaces[].type are CLOSED here and carried as raw strings by both reference readers, because a closed vocabulary binds WRITERS and a reader that refuses the document over an unrecognised member would turn every future addition into a MAJOR (see the anchor description below, and docs/VERSION_POLICY.md). The reason this field is open is that its vocabulary is not closed by the format at all: the spec names four canonical values and leaves the field free-form for a host that models something else, so there is no list to hold a writer to (spec, consumer-level rule 14)."
+          "description": "Component type. The canonical values are die, die_array, interposer, substrate and, from format 1.7, carrier_macro (a device of the carrier's technology package); deliberately NOT an enum, and the reason is not that the schema may never be stricter than a reader. It may, and elsewhere it is on purpose: anchor, orientation, io_class and interfaces[].type are CLOSED here and carried as raw strings by both reference readers, because a closed vocabulary binds WRITERS and a reader that refuses the document over an unrecognised member would turn every future addition into a MAJOR (see the anchor description below, and docs/VERSION_POLICY.md). The reason this field is open is that its vocabulary is not closed by the format at all: the spec names these canonical values and leaves the field free-form for a host that models something else, so there is no list to hold a writer to (spec, consumer-level rule 14)."
         },
         "technology": {"type": "string", "description": "Reference to a technology id. Whether that id is defined is a consumer check."},
         "anchor": {
@@ -267,9 +277,14 @@
           "description": "Custom key-value pairs. Deliberately extensible: the format assigns no meaning to any key here and no reader interprets one."
         },
         "array": {"$ref": "#/definitions/component_array"},
+        "device": {"type": "string", "minLength": 1, "x-since": "1.7", "description": "Format 1.7, carrier_macro only and required there. The device's name in the carrier_devices of the carrier's technology package. See docs/CHIPLET_FORMAT_SPEC.md, Format 1.7: carrier devices in a design."},
+        "params": {"type": "object", "propertyNames": {"minLength": 1}, "additionalProperties": {"type": "number"}, "x-since": "1.7", "description": "Format 1.7, carrier_macro only and required there. Every parameter of the device with the value it is drawn with, the package's defaults filled in; {} for a device with no parameters. Each value is a finite number."},
         "cdxml_ref": {"$ref": "#/definitions/cdxml_ref"},
         "3dblox_ref": {"$ref": "#/definitions/threedblox_ref"}
-      }
+      },
+      "if": {"required": ["type"], "properties": {"type": {"const": "carrier_macro"}}},
+      "then": {"required": ["device", "params", "anchor"], "properties": {"anchor": {"const": "bbox_center"}}},
+      "else": {"not": {"anyOf": [{"required": ["device"]}, {"required": ["params"]}]}}
     },
     "position3d": {
       "type": "object",

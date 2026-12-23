@@ -49,7 +49,7 @@ The names in this table are exported from the top-level package.
 | `ChipletFormatError` | exception | Raised when a document is malformed or unsupported; subclass of `ValueError`. |
 | `SUPPORTED_FORMAT_VERSION` | str | The `format_version` the writer stamps on an assembly (`"1.0"`). |
 | `SOURCE_FORMAT_VERSION` | str | The lowest stamp of a source, a document with a `system` block (`"1.1"`); the writer stamps a source the lowest minor its content needs. |
-| `ACCEPTED_FORMAT_VERSIONS` | tuple | The highest minor this reader implements, per major (`("1.6",)`): a document at or below it reads silently, a higher minor of the same major warns, another major is refused. |
+| `ACCEPTED_FORMAT_VERSIONS` | tuple | The highest minor this reader implements, per major (`("1.7",)`): a document at or below it reads silently, a higher minor of the same major warns, another major is refused. |
 
 ### Submodules
 

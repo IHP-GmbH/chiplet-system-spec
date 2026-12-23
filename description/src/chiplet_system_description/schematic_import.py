@@ -56,6 +56,7 @@ from .connectivity import (
     load_form,
     refusal,
 )
+from .errors import carrier_entries_not_handled
 
 Terminal = Tuple[str, str]
 
@@ -94,6 +95,12 @@ def _read_base(path: Path, out: List[dict], raw: Optional[bytes] = None) -> Opti
         doc = cfio.loads(text)
     except (OSError, UnicodeDecodeError, yaml.YAMLError, cfio.ChipletFormatError) as exc:
         unreadable(exc)
+        return None
+    entries = [comp["id"] for comp in doc.get("components") or []
+               if comp["type"] == cfio.CARRIER_DEVICE_TYPE]
+    if entries:
+        out.append(refusal("carrier_entries_not_handled", carrier_entries_not_handled(
+            "schematic import", entries)))
         return None
     netlist = doc.get("netlist")
     if netlist is None:

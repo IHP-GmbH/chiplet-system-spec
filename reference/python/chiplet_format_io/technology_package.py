@@ -100,11 +100,14 @@ __all__ = [
 MANIFEST_PATH = PurePosixPath("libs.tech/adk/technology.json")
 
 TECHNOLOGY_PACKAGE_SCHEMA = "technology-package"
-SUPPORTED_TECHNOLOGY_PACKAGE_VERSION = "1.3"
+SUPPORTED_TECHNOLOGY_PACKAGE_VERSION = "1.4"
 
-#: The package format that adds a device row's ``pcell.fixed`` and requires
-#: ``manufacturing_grid_um`` beside ``carrier_devices``.
-_FIXED_AND_GRID_SINCE = "1.3"
+#: The package format from which ``carrier_devices`` needs ``manufacturing_grid_um``.
+_GRID_SINCE = "1.3"
+
+#: The keys a ``carrier_devices`` row gained after 1.2, by their path in the
+#: row, with the package format that adds each.
+_DEVICE_KEY_SINCE = {"pcell.fixed": "1.3", "derived": "1.4", "xschem": "1.4"}
 
 #: The interconnect method registry minor this reader reads a method's pitch and
 #: pad parameters from.
@@ -185,11 +188,15 @@ MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_DEVICE_LAYER": ("finding", "a carrier device's terminal layer is not a metal of the stack file"),
     "PACKAGE_DEVICE_DEFAULT": ("finding", "a carrier device parameter's default is outside its range"),
     "PACKAGE_DEVICE_FIXED": ("finding", "a carrier device both fixes a cell argument and lets an entry set it"),
-    "PACKAGE_DEVICE_ARG": ("finding", "a carrier device's refusal names a parameter the device does not have"),
+    "PACKAGE_DEVICE_ARG": ("finding", "a carrier device's refusal or derived value names a parameter the device does not have"),
     "PACKAGE_DEVICE_DC_GROUPS_FORM": ("finding", "a carrier device's dc_groups is not a list of terminal lists"),
     "PACKAGE_DEVICE_DC_GROUPS_TERMINAL": ("finding", "a carrier device's dc_groups names a terminal it does not have"),
     "PACKAGE_DEVICE_DC_GROUPS_OVERLAP": ("finding", "a carrier device terminal is in two dc_groups"),
     "PACKAGE_DEVICE_DC_GROUPS_SIZE": ("finding", "a carrier device dc_group has fewer than two terminals"),
+    "PACKAGE_DEVICE_XSCHEM_TERMINAL": ("finding", "a carrier device's Xschem pins do not name each of its terminals once"),
+    "PACKAGE_DEVICE_XSCHEM_PARAM": ("finding", "a carrier device's Xschem params do not name each of its parameters once"),
+    "PACKAGE_DEVICE_XSCHEM_RESERVED": ("finding", "a carrier device's Xschem params use an attribute name that the tools write themselves"),
+    "PACKAGE_DEVICE_XSCHEM_PIN": ("finding", "a carrier device's Xschem pins are not the pins of its symbol file"),
     "PACKAGE_PITCH_NOT_CHECKED": ("note", "no registry was given, so an entry's pitch was not checked"),
     "PACKAGE_NO_KICAD_VIEW": ("note", "the package has no KiCad view; the flow cannot run on it yet"),
 }
@@ -427,29 +434,35 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
 
 
 def _check_carrier_devices_format(path: Path, manifest: Dict[str, Any]) -> None:
-    """What package format 1.3 changes for ``carrier_devices``: a row may state
-    ``pcell.fixed`` only from it on, and from it on a package with devices
+    """What the package format says of ``carrier_devices``: a row states a key
+    only from the format that adds it, and from 1.3 on a package with devices
     states the grid their positions are checked against. JSON as Python reads
     it may hold NaN or Infinity, which the schema lets through."""
     devices = manifest.get("carrier_devices")
     if not devices:
         return
     version = manifest["schema_version"]
-    if _parse_contract_version(version) < _parse_contract_version(_FIXED_AND_GRID_SINCE):
-        # Readers of format 1.2 refuse the key by its schema, so a package that
-        # states one would be read here and refused there.
+    stated = _parse_contract_version(version)
+    # The newest first, so that the format a refusal names takes every key of the package.
+    for key, since in sorted(_DEVICE_KEY_SINCE.items(), reverse=True,
+                             key=lambda row: _parse_contract_version(row[1])):
+        # A reader of an older format refuses the key by its schema, so a package
+        # that states one would be read here and refused there.
+        if stated >= _parse_contract_version(since):
+            continue
         for name, row in sorted(devices.items()):
-            if "fixed" in row["pcell"]:
+            if _dig(row, key.split(".")) is not None:
                 raise TechnologyPackageError(
                     "PACKAGE_SCHEMA_VERSION",
-                    f"{path}: carrier_devices.{name}.pcell.fixed needs package format "
-                    f"{_FIXED_AND_GRID_SINCE}, and this package states {version}. Set its "
-                    f'schema_version to "{_FIXED_AND_GRID_SINCE}".')
+                    f"{path}: carrier_devices.{name}.{key} needs package format "
+                    f"{since}, and this package states {version}. Set its "
+                    f'schema_version to "{since}".')
+    if stated < _parse_contract_version(_GRID_SINCE):
         return
     if not _finite(manifest.get("manufacturing_grid_um", math.nan)):
         raise TechnologyPackageError(
             "PACKAGE_SCHEMA_INVALID",
-            f"{path}: from package format {_FIXED_AND_GRID_SINCE} on, a package with "
+            f"{path}: from package format {_GRID_SINCE} on, a package with "
             "carrier_devices needs a manufacturing_grid_um above 0. The positions of the "
             "devices are checked against that grid. Set it to the manufacturing grid of the "
             "process, such as 0.005.")
@@ -639,7 +652,7 @@ class _Checker(RoutingChecks):
         self.check_escape(variants, names)
         self.check_em_limits()
         self.check_kicad_view(variants)
-        check_devices(self.manifest.get("carrier_devices"), self.stack, self.add)
+        check_devices(self.manifest.get("carrier_devices"), self.stack, self.files, self.add)
 
     def check_absent(self) -> None:
         for set_name, members in SET_MEMBERS.items():

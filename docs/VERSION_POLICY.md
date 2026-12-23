@@ -195,16 +195,26 @@ root key set is closed at every minor, so every reader before 1.6 refuses that
 file, and a reader below the value refuses it too. A source with no entry
 carries neither key and keeps its stamp.
 
+Format 1.7, carrier devices in a design (`device` and `params` of a
+`carrier_macro` component, `package_revision` of the interposer's technology), is a
+MINOR with no guard key. `requires_reader` is a source's key, and a design is not
+read by skipping: a reader before 1.7 warns about the minor and carries the component
+with a type it does not know, and a consumer that cannot act on a component refuses
+it by its type. A writer stamps `"1.7"` only on a design that holds a device. The
+keys are in `DESIGN_KEY_SINCE`, beside `SOURCE_KEY_SINCE`.
+
 The connectivity form (`chiplet_system.connectivity`, the schematic front
 end's output, read by `chiplet_system_description.connectivity`) follows the
 same rule. Each sheet kind is written at the lowest minor its content needs: a
 generated sheet at 1.0, a blank one at 1.1, a classic one at 1.3, the minor
 that adds each classic symbol's `units` and `jumpers` (gds_to_kicad writes
-them for the board interposer-pnr draws against the sheet). The reader is at
-1.4: it reads `instance_id` and the classic symbol that carries it in place of
-`key` and `footprint`, and reads neither `units` nor `jumpers`, so a classic
-form reads the same at 1.2, 1.3 and 1.4. No writer writes 1.4 yet, and no
-writer in the ecosystem draws the newer-minor warning from it.
+them for the board interposer-pnr draws against the sheet), or at 1.4 when its
+symbols carry `instance_id` in place of `key` and `footprint`, or at 1.5 when
+one of them is a carrier device. The reader is at 1.5. It reads neither `units`
+nor `jumpers`, so a classic form with no device reads the same from 1.2 on.
+Minor 1.5 adds `device` and `params` to a classic symbol, always together, and
+has no guard key: a reader before 1.5 warns about the minor and takes the symbol
+for a die that names no folder, which it refuses.
 
 ## Changing the major
 
@@ -349,6 +359,29 @@ finite number above 0, so that a tool can check the positions of its devices aga
 that grid; one without it is refused. A package at `"1.2"` without it is read as
 before, and so is a `"1.3"` package that lists no device.
 
+Minor `"1.4"` adds two optional members to a row of `carrier_devices`.
+
+`derived` names values that follow from the device's parameters, such as
+`"capacitance": {"file": "<path>/limits.py", "function": "cap", "args": ["w", "l"], "unit": "F"}`.
+The function takes the parameters in the order of `args` and in the row's units, and
+returns one finite number in `unit` (`F`, `H` or `ohm`). `carrier_derived` runs it as
+`carrier_refusal` runs the row's check. The unit is the package's word: no tool can tell
+a function that answers in fF from one that answers in F, so the package tests it.
+
+`xschem` says how the device stands on an Xschem sheet: `symbol`, a file inside the
+package, `pins`, each pin of that file with the terminal it stands for, and `params`,
+each attribute of the symbol that holds a value with the parameter it holds, as in
+`{"len": "l"}`. Each terminal and each parameter is named
+once (`PACKAGE_DEVICE_XSCHEM_TERMINAL`, `PACKAGE_DEVICE_XSCHEM_PARAM`), `pins` holds the
+file's pins and no others (`PACKAGE_DEVICE_XSCHEM_PIN`), and no attribute is `name` or
+begins with `chiplet_` (`PACKAGE_DEVICE_XSCHEM_RESERVED`). The attributes are not looked
+up in the file. There is no unit to state: on the sheet a parameter in `um` is written
+in metres and a `count` as a whole number.
+
+A package that states either member and a format below `"1.4"` is refused, and a reader
+at `"1.3"` refuses the key, so a package writes them only once its readers carry this
+minor.
+
 ## Reader releases
 
 `chiplet_format_io.__version__` / the C++ `READER_RELEASE` is the release of the
@@ -358,8 +391,18 @@ vendored copies is a tripwire, not the
 contract](#byte-identity-of-vendored-copies-is-a-tripwire-not-the-contract)), so
 each move is written down here with what a consumer gets by taking it.
 
+From 1.39.0 on it moves only when something the reader ships changes: the files of
+`reference/python/chiplet_format_io`, the schemas its build copies in (`SCHEMAS` in
+`reference/python/setup.py`), and the C++ header and source. A test, a README or a build file does
+not move it, and neither does a change to the `description` package, which has a release of its own
+(see [Description releases](#description-releases)). `conformance/test_reader_release_bytes.py`
+holds both directions to one digest per release, in
+`conformance/fixtures/reader_release_bytes.json`. Until 1.39.0 a change to `description` moved this
+number too, so several rows below change nothing in the reader.
+
 | Release | What moved, and why it is a READER minor rather than a format one |
 |---|---|
+| 1.41.0 | Implements format 1.7, carrier devices in a design, a format MINOR like 1.34.0. `ACCEPTED_FORMAT_VERSIONS` becomes `("1.7",)` in both readers, so `"1.7"` reads silently and `"1.8"` is the first minor that warns. Both readers check a `carrier_macro` component and the interposer's `package_revision`, and refuse the document with the component and the key named; both writers write them and stamp `"1.7"`. The Python reader exports `DESIGN_KEY_SINCE`, the C++ one `kDesignKeySince`, and `Component` gains `device` and `params` and `Technology` gains `package_revision` in C++. A parameter is written as a decimal, with a dot and a signed exponent when it needs one (`1.0e-05`), and the C++ reader refuses any other YAML spelling of a number there. The Python reader exports `CARRIER_DEVICE_TYPE`. Implements technology package 1.4 too: `SUPPORTED_TECHNOLOGY_PACKAGE_VERSION` moves to `"1.4"`, and a row of `carrier_devices` may state `derived` and `xschem`, with four new set B findings, `PACKAGE_DEVICE_XSCHEM_TERMINAL`, `_PARAM`, `_RESERVED` and `_PIN`; `PACKAGE_DEVICE_ARG` also covers the arguments of a derived value. New is `technology_package_refusal.carrier_derived`, which returns a derived value or raises the same `CarrierCheckFault` as `carrier_refusal`. On Linux both now end the package's function when the caller is stopped, and neither writes a compiled file into the package. IMPACT ON CONSUMERS: a document without a carrier device reads and writes byte for byte as before, and a package that states neither new member is judged as before; readers from 1.34.0 to 1.40.0 refuse a package that states one, and earlier ones ignore `carrier_devices` with a warning. A `carrier_macro` component that lacks `device`, `params` or the anchor, which earlier readers carried, is refused; a consumer that vendors this package's bytes re-vendors at its next pin and moves its release tripwire to 1.41.0. |
 | 1.40.0 | Implements technology package 1.3: `SUPPORTED_TECHNOLOGY_PACKAGE_VERSION` moves to `"1.3"`. A row of `carrier_devices` may state `pcell.fixed`, arguments its cell is always drawn with; a name in both `fixed` and `params` is the new set B finding `PACKAGE_DEVICE_FIXED`, and the key in a package below 1.3 is refused (`PACKAGE_SCHEMA_VERSION`). From 1.3 on a package that lists devices and states no finite `manufacturing_grid_um` above 0 is refused (`PACKAGE_SCHEMA_INVALID`), as is a number in `fixed` that is not finite. A 1.2 package reads as before. The validator's command names the manifest before the place in each finding and note it prints, so those lines on stdout change form; `Finding.line()` without an argument, the JSON report and every message id keep their form. No `.chiplet` changes shape. The C++ reader gains nothing; its release label and CMake VERSION move with the Python release. IMPACT ON CONSUMERS: readers 1.34.0 to 1.39.0 refuse a package that states `pcell.fixed`, and older ones ignore `carrier_devices` as a whole with a warning, so a consumer moves its pin before its carrier package writes the key; a consumer that vendors this package's bytes re-vendors at its next pin and moves its release tripwire to 1.40.0. |
 | 1.39.0 | `patch_system` writes a number into a carrier device entry's parameter: a `Replace` on `macros` with the field `params.<name>`. A parameter the entry states is replaced in place, one it leaves to the device's default is added after those it states, and the same number changes no byte. An entry's id, device, at and rotation are not this edit's to write and are refused, as are a value that is not a finite number, a parameter set twice in one patch, an entry the file lacks, and a file that uses YAML aliases, where one value may be two entries'; no edit inserts or deletes an entry. Whether the device has the parameter, and whether its value is one the device takes, is the caller's to check against the package. A file with no entry is patched as before. No format, schema or fixture moves. IMPACT ON CONSUMERS: none on any document; packaging-flow's edit --param uses it; a consumer that vendors this package's bytes re-vendors at its next pin and moves its release tripwire to 1.39.0. |
 | 1.38.0 | Carrier device entries reach placement, judged on their anchor, since an entry has no extent until its cell is drawn. Three tier-1 findings, each with its code: an entry whose `at` is outside a stated carrier (`entry_off_carrier`); an entry placed by hand on a carrier that states no size (`entry_carrier_unsized`), since place would move the dies under it; and, where a file is placed, an entry with no `at` (`entry_unplaced`). `elaborate_provisional` and `placement_edits` take the package's `carrier_devices` (`devices=`), never place an entry and keep its `at` and `rotation` as written, and the provisional handed to the placer holds no entry and no tie that ends at one. Without `devices`, a file with entries is refused as before (`package_not_given`); a file with no entry reads and places as before. `place` no longer refuses a file for holding entries; the other commands that do not handle them still do. The reference package gains `technology_package_refusal`: `carrier_refusal(package_root, row, params, timeout)` runs a carrier device row's check, the code the package ships, in an isolated `python -I` child with a timeout and no stdin, and returns None or the package's message whole; a check that hangs, raises or answers with anything else is a `CarrierCheckFault` naming which. It is not vendored into the description package. No format, schema or fixture moves. IMPACT ON CONSUMERS: none on any document; packaging-flow passes its carrier package's devices to the provisional read and to placement, and calls the check for an entry's values; a consumer that vendors this package's bytes re-vendors at its next pin and moves its release tripwire to 1.38.0. |
@@ -401,6 +444,24 @@ each move is written down here with what a consumer gets by taking it.
 | 1.4.0 | The top-level block grammar's refusal generalised, in both readers, and both writers gained a matching refusal on their complete output. The reader half: a line at column zero that is not a key line and not one of the attributable shapes (blank, `#` comment, `%` directive, `---` / `...` marker, block sequence entry) now makes a document NOT SPLITTABLE, where before only the QUOTED spelling did. The writer half is why the reader half was needed at all: measured on PyYAML 6.0.3, `dumps()` given a top-level key it cannot write bare emitted a document its own splitter mis-read, with no diagnostic on either side. A key carrying NEL, LS, PS or a CR came out as an explicit key (`? "a\Lb"` on one line, `: x: 1` on the next) and a key carrying a space came out bare as `a b:`; in both, the split reported two top-level keys, `loads` reported three, and the extra block was attributed to `assembly`, whose owner drops it on the next re-export. That is the split-and-parse disagreement produced by our own writer, so `dumps()` now splits the text it just emitted and refuses when the split does not return exactly the keys it was given, in order. MINOR and not PATCH because a consumer can OBSERVE both refusals: the splitting accessors (`top_level_blocks`, `top_level_block`, and the C++ `flow_source`) refuse documents they used to split, and `dumps()` refuses mappings it used to write. Two of those moved verdicts are in the shared oracle and are named there rather than left to be discovered: `flow :` and a whole document in flow style are now not splittable, not merely undelimitable. Not a format change: no legal document's BYTES or MEANING moved, reading is unchanged in both readers, and the sequence-entry exemption is what keeps that true (PyYAML writes a block sequence at the parent's indentation, so 68 of the 70 column-zero non-key lines across the 77 tracked `.chiplet` in this ecosystem are `- id: ...` entries under `components:`, and a rule without the exemption would refuse to split almost everything we ship). The writer-output digest did NOT move, and that is asserted rather than claimed: `conformance/fixtures/writer_output_pin.json` names release 1.4.0 with the unchanged sha256 from 1.3.0. At that matching release, `conformance/test_writer_output_pin.py` rejects any changed byte; a one-byte perturbation is the negative control. The C++ check includes caller-supplied flow source rather than assuming all column-zero keys originate in its fixed mapping. |
 | 1.3.0 | The Python writer stopped spelling U+0085 as `\N` and now writes `\x85`. Measured on PyYAML 6.0.3 and yaml-cpp 0.8.0: `"a\Nb"` reads back as `61 c2 85 62` in Python and `61 85 62` in C++, a bare 0x85 that is not valid UTF-8 on its own, so a document this project's Python writer produced handed this project's C++ reader a malformed string. `\L` and `\P` round-trip identically in both and are unchanged; the defect was one escape, not the family. A MINOR and not a PATCH because a consumer CAN observe it: the bytes our writer emits for such a value changed, and at least one consumer runs a byte-exact writer parity gate. Reading is unaffected in both directions, since both spellings decode to U+0085 in both readers, so nothing on disk becomes illegal and no document's meaning moves. THE REASON THIS ROW EXISTS AT ALL is a process defect worth naming: the change landed first with the release left at 1.2.0, so two legitimate vendored copies, one from each commit, declared the same release over different bytes. The ecosystem's contract registry treats exactly that as DRIFTED, precisely so an in-place edit cannot be invisible, and a CONSUMER caught it during a re-vendor rather than this repository catching it on the way out. The rule the miss implies: when the declared artifact's bytes move, the declared version moves with them, and the deliberate no-bump of the accepted-majors row is the narrow exception, allowed only because nothing a consumer can observe moved with it. |
 | 1.2.0 | The readers stopped refusing an unrecognised `interfaces[].type`: they carry the string, report it through `on_warn` at parse, and refuse nothing over it. Rule 4 also moved TIER in the C++ reference, from the parser to the validator, which is what the spec's own rule text always said; it had been enforced inside `parse_interface`, a function taking no options, so `LoadOptions::validate = false` never reached it and the two readers loaded different documents from one file. `kKnownInterfaceTypes` and `is_known_interface_type` are now exported from the C++ header, because a consumer cannot refuse the ELEMENT without the list, and element-refusal is what makes the MINOR label true rather than aspirational. `on_warn` is declared the single NORMATIVE channel in both readers, undeduplicated, with `ChipletDocument::warnings` and the Python stdlib `warnings` emission named as non-normative convenience. Not a format change by this policy's own test: no document legal today becomes illegal, the accepted set strictly grows, nothing on disk changes, and a consumer that keeps its own refusal stays correct. The format MINOR already owed for `solder_bump` at 1.1 is untouched and stays owed. |
+
+## Description releases
+
+`chiplet_system_description.__version__` is the release of the package in `description/`, which reads,
+checks and edits a source. Its distribution states the same number, and a caller requires it as
+`chiplet-system-description>=X.Y.Z`. A copy with no `__version__`, whose distribution says 0.1.0, is
+older than every release below.
+
+- **PATCH**: no caller sees a difference except a fault gone.
+- **MINOR**: something added, a new finding or a new refusal included.
+- **MAJOR**: a caller that works today must change its code.
+
+The package holds a vendored copy of the reader, so a reader release moves this number too, by a
+PATCH at least. The reverse never holds.
+
+| Release | What moved, and what a caller gets by taking it |
+|---|---|
+| 1.0.0 | The first release with a number of its own. What it does is what the reader releases up to 1.40.0 say of it, and one thing more: `elaborate_source` takes the technology package's carrier devices (`devices=`) and writes one component for each carrier device entry, in format 1.7. Without them a file with entries is refused as `check` refuses it (`package_not_given`). `read_package_devices` also returns the package's technology id, its revision and the layer of each terminal, and refuses a device whose terminal states no layer. A file with entries read with a package of another technology (`package_other_technology`), or one that states no `id` (`package_no_technology`), is refused by every command that takes the package, and one with no `revision` by elaborate (`package_no_revision`). The JSON documents of `check` and `show` give each finding's `code`, null for one that has none. Board revision, schematic import, convert and the interposer's LVS reference refuse a design with a carrier device by name. IMPACT ON CONSUMERS: none on any document without entries; a record that states this package's version says 1.0.0 where it said 0.1.0, and an editable install made before says 0.1.0 until it is made again. |
 
 ## Unversioned corrections since 1.0
 

@@ -4,7 +4,8 @@
 
 A sheet carries the dies (folder, method, thickness), the die-to-die lanes
 with their nets, the rails (class, volts, ports), the ``alone`` and ``open``
-ports, and which pins leave the carrier. The digest is computed over those
+ports, which pins leave the carrier, and the carrier devices of a file that has
+them (the device and the values the file writes). The digest is computed over those
 fields in one canonical form, so that the order of items in a block, the
 order of a rail's ports and the form that writes a field (a bus or its lanes
 as links, a range line or its lines, ``750`` or ``750.0``) do not move it,
@@ -14,7 +15,7 @@ fields (``at``, ``rotation``, the carrier size, the edge an entry sits on,
 ``admission`` and the like) are outside it.
 
 The canonicalizers :func:`lanes`, :func:`refs` and :func:`number`, with the
-private ``_rows`` that orders the dies and rails by id or name, are the only
+private ``_rows`` that orders the dies, rails and devices by id or name, are the only
 place that orders or rewrites a field; :func:`sheet_items` composes them.
 Thickness and volts are written as the system holds them (:mod:`.scalars`).
 A consumer that needs a lane's ends as written (the keys) calls :func:`lanes`
@@ -30,7 +31,6 @@ from typing import Any, Dict, Iterable, List, Literal, Optional, Sequence
 
 from ..model import PortRef
 from .document import RefItem, Source, entry_text
-from .macros import refuse_entries
 from .scalars import exact
 
 __all__ = ["SHEET_DIGEST_VERSION", "lanes", "number", "read_stamp", "refs",
@@ -100,16 +100,20 @@ def _lane(a: PortRef, b: PortRef, net: str, ends: str) -> List[str]:
 
 
 def _rows(rows: Sequence[List[Any]]) -> List[List[Any]]:
-    """A block's rows by their first field, a die's id or a rail's name,
+    """A block's rows by their first field, a die's or a device's id or a rail's name,
     which the reader keeps unique in the block."""
     return sorted(rows, key=lambda row: row[0])
 
 
 def sheet_items(source: Source) -> Dict[str, List[Any]]:
-    """The canonical form (version 1) of what ``source``'s sheet carries."""
+    """The canonical form (version 1) of what ``source``'s sheet carries.
+
+    ``devices`` is there only for a file with carrier devices, so the digest of
+    any other file is the one it had before devices existed. A value the file
+    leaves to the package's default is left out: no package is read here."""
     edges = source.external.edges if source.external is not None else ()
     pins = source.unplaced.pins if source.unplaced is not None else ()
-    return {
+    items: Dict[str, List[Any]] = {
         "dies": _rows([[d.id, d.die, d.method, number(d.thickness)] for d in source.dies]),
         "lanes": lanes(source, ends="unordered"),
         "rails": _rows([[r.name, r.net_class, number(r.volts), refs(r.ports)]
@@ -118,13 +122,17 @@ def sheet_items(source: Source) -> Dict[str, List[Any]]:
         "open": refs(source.open),
         "leaves": refs([entry for edge in edges for entry in edge.entries] + list(pins)),
     }
+    if source.macros:
+        items["devices"] = _rows([[entry.id, entry.device,
+                                   {name: number(value) for name, value in entry.params.items()}]
+                                  for entry in source.macros])
+    return items
 
 
 def sheet_digest(source: Source) -> str:
     """``sheet-digest/1:`` and the SHA-256 of :func:`sheet_items` as compact
     JSON with sorted keys. It reads nothing but the source's fields: no path,
     host or time."""
-    refuse_entries(source, "sheet digest")
     body = json.dumps(sheet_items(source), sort_keys=True, separators=(",", ":"))
     return f"{_PREFIX}{SHEET_DIGEST_VERSION}:" + hashlib.sha256(body.encode("ascii")).hexdigest()
 

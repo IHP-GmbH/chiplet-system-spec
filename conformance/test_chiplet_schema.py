@@ -59,14 +59,14 @@ SCHEMA_NEGATIVE = {
     "v1_0_face_down_orientation.chiplet":
         "a component orientation outside the closed enum (face_down)",
     "v1_3_unplaced_assembly.chiplet": "the root unplaced without a system block",
-    "v1_7_higher_minor.chiplet": "an undeclared root key, carried by a higher minor",
+    "v1_8_higher_minor.chiplet": "an undeclared root key, carried by a higher minor",
 }
 
 #: The ONLY documents where the structural schema and the reference reader
 #: disagree, each with the reason it is deliberate. schema/reader are the two
 #: verdicts: True == accepts.
 DIVERGENCES = {
-    "v1_7_higher_minor.chiplet": {
+    "v1_8_higher_minor.chiplet": {
         "schema": False, "reader": True,
         "why": "A higher minor's undeclared ROOT key: the reader warns on the stamp and "
                "carries the key additively, as it does v1_0_additive_unknown_key's; the "
@@ -736,7 +736,7 @@ NEVER = {
 
 
 @pytest.mark.filterwarnings("ignore::chiplet_format_io.FormatVersionWarning")
-@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6"])
+@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"])
 @pytest.mark.parametrize("edit", sorted(LEFT_OPEN) + sorted(NEVER))
 def test_schema_and_reader_agree_on_what_a_stamp_lets_a_source_leave_open(edit, stamp):
     """The schema's 1.3 branch and the reference reader give one verdict on
@@ -751,7 +751,7 @@ def test_schema_and_reader_agree_on_what_a_stamp_lets_a_source_leave_open(edit, 
 
 
 @pytest.mark.filterwarnings("ignore::chiplet_format_io.FormatVersionWarning")
-@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6"])
+@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"])
 @pytest.mark.parametrize("admission, shaped", [
     ("admission.json", True), ("admissions/U1.json", True), ("C:/admission.json", True),
     ("dies\\admission.json", True), ("x:a.json", True), ("\\\\srv\\a.json", True),
@@ -772,7 +772,7 @@ def test_schema_and_reader_agree_on_a_die_s_admission(admission, shaped, stamp):
 
 
 @pytest.mark.filterwarnings("ignore::chiplet_format_io.FormatVersionWarning")
-@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6"])
+@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"])
 @pytest.mark.parametrize("rail, requirement, shaped", [
     (1, {"width_um": 20}, True), (1, {"width_um": 0.5}, True),
     (0, {"width_um": 20}, True), (1, {"amps": 1.5, "current_density_ma_per_um": 75}, True),

@@ -7,15 +7,17 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from .document import Finding, Source, check_text
-from .macros import entries_not_handled
 from .plan import Plan, Suggestion, plan
-from .plan_entries import CarrierDevice
+from .plan_entries import (MANIFEST_PATH, PACKAGE_IS_FILE, PACKAGE_NO_GRID, PACKAGE_NO_REVISION,
+                           PACKAGE_UNREADABLE, CarrierDevice, PackageDevices)
+from .scalars import is_number
 
-__all__ = ["Checked", "MANIFEST_PATH", "PACKAGE_IS_FILE", "PACKAGE_UNREADABLE", "finding_row",
-           "read_checked", "read_package_devices", "refuses"]
+__all__ = ["Checked", "FindDevices", "MANIFEST_PATH", "PACKAGE_IS_FILE", "PACKAGE_NO_GRID",
+           "PACKAGE_NO_REVISION", "PACKAGE_UNREADABLE", "finding_row", "read_checked",
+           "read_package_devices", "refuses"]
 
 
 class Checked(NamedTuple):
@@ -40,22 +42,31 @@ def refuses(findings: Sequence[Finding]) -> bool:
     return any(not f.note for f in findings)
 
 
+#: How a caller finds the package's devices for a source: the devices, or None
+#: with the finding that refuses the source.
+FindDevices = Callable[[Source], Tuple[Optional[PackageDevices], Optional[Finding]]]
+
+
 def read_checked(path: Path, *, tier: int = 1,
-                 devices: Optional[Mapping[str, CarrierDevice]] = None,
-                 unhandled: Optional[str] = None) -> Checked:
+                 devices: Optional[PackageDevices] = None,
+                 find_devices: Optional[FindDevices] = None) -> Checked:
     """The tiers up to ``tier`` over one read of ``path``; ``devices`` is the
     technology package's ``carrier_devices`` (:func:`read_package_devices`).
-    A ``command`` named as ``unhandled`` does not handle carrier device
-    entries yet, so a source with one is refused in its words alone."""
+    ``find_devices``, in its place, is called with the source once tier 0 takes
+    it, and only when tier 1 is to read carrier device entries, so a package no
+    entry needs is never opened."""
+    if devices is not None and find_devices is not None:
+        raise TypeError("read_checked takes devices or find_devices, not both")
     try:
         data = path.read_bytes()
     except OSError as exc:
         return Checked(None, [_unreadable(exc)], (), None)
-    return _checked(path, data, tier=tier, devices=devices, unhandled=unhandled)
+    return _checked(path, data, tier=tier, devices=devices, find_devices=find_devices)
 
 
 def _checked(path: Path, data: bytes, *, tier: int,
-             devices: Optional[Mapping[str, CarrierDevice]], unhandled: Optional[str]) -> Checked:
+             devices: Optional[PackageDevices],
+             find_devices: Optional[FindDevices]) -> Checked:
     """The tiers up to ``tier`` over ``data``, the bytes read from ``path``. Bytes
     that are not UTF-8 are a file that cannot be read: the result keeps none."""
     try:
@@ -63,37 +74,26 @@ def _checked(path: Path, data: bytes, *, tier: int,
     except UnicodeDecodeError as exc:
         return Checked(None, [_unreadable(exc)], (), None)
     source, findings = check_text(text, path)
-    held = entries_not_handled(source, unhandled) if source and unhandled else None
-    if held is not None:
-        return Checked(data, [held, *findings], (), None, source)
     if source is None or tier < 1 or refuses(findings):
         return Checked(data, findings, (), None, source)
+    if find_devices is not None and source.macros:
+        devices, refused = find_devices(source)
+        if refused is not None:
+            return Checked(data, [*findings, refused], (), None, source)
     topology: Plan = plan(source, unplaced=True, devices=devices)
     found = [*findings, *topology.findings]
     return Checked(data, found, topology.suggestions, None if refuses(found) else topology,
                    source)
 
 
-#: Where a technology package keeps its manifest under its root: the reference
-#: validator's ``MANIFEST_PATH``, which the vendored reader does not carry.
-MANIFEST_PATH = "libs.tech/adk/technology.json"
-
-#: The refusal of a ``--package`` this checker cannot read. It reads the
-#: package as it stands; the reference validator is the check of the package.
-PACKAGE_UNREADABLE = ("--package {root}: {manifest} {reason}; this checker reads the package as it "
-                      "stands and does not validate it. Check the package with python -m "
-                      "chiplet_format_io.technology_package {root}, then give it again")
-#: The refusal of a ``--package`` that names a file, most often the manifest
-#: itself, where the package root is wanted.
-PACKAGE_IS_FILE = ("--package {root}: is a file; give the package root, the folder that holds "
-                   "{manifest}")
-
-
 def read_package_devices(root: Path
-                         ) -> Tuple[Optional[Dict[str, CarrierDevice]], Optional[Finding]]:
+                         ) -> Tuple[Optional[PackageDevices], Optional[Finding]]:
     """The ``carrier_devices`` of the manifest of the technology package at
-    ``root`` (no member: no devices), or the one finding that refuses it,
-    without validating the package beyond what this reader needs."""
+    ``root`` (no member: no devices) with its technology id, its revision and its
+    manufacturing grid, or the one finding that refuses it, without validating
+    the package beyond what this reader needs. One of those three that the package
+    does not state comes back as None: only a source with an entry is refused for
+    it (:class:`~.plan_entries.PackageDevices`)."""
     def refused(reason: str, text: str = PACKAGE_UNREADABLE):
         return None, Finding(0, text.format(root=root, manifest=MANIFEST_PATH, reason=reason))
 
@@ -119,15 +119,32 @@ def read_package_devices(root: Path
         if not isinstance(terminals, dict) or not all(isinstance(t, str) for t in terminals):
             return refused(f"has carrier_devices.{name}.terminals that is not an object of "
                            "terminal names")
+        metals = {terminal: spec.get("layer") if isinstance(spec, dict) else None
+                  for terminal, spec in terminals.items()}
         params = row.get("params")
         if not isinstance(params, dict) or not all(
                 isinstance(spec, dict) and isinstance(spec.get("default"), (int, float))
                 and not isinstance(spec.get("default"), bool) for spec in params.values()):
             return refused(f"has carrier_devices.{name}.params that is not an object of "
                            "parameters with defaults")
-        read[name] = CarrierDevice(name, tuple(terminals),
-                                   {param: spec["default"] for param, spec in params.items()})
-    return read, None
+        unmetalled = [terminal for terminal, metal in metals.items() if not _named(metal)]
+        if unmetalled:
+            return refused(f"has carrier_devices.{name}.terminals.{unmetalled[0]} with no layer")
+        read[name] = CarrierDevice(name, metals,
+                                   {param: spec["default"] for param, spec in params.items()},
+                                   {param: spec["unit"] for param, spec in params.items()
+                                    if _named(spec.get("unit"))})
+
+    technology, revision = document.get("id"), document.get("revision")
+    grid = document.get("manufacturing_grid_um")
+    return PackageDevices(
+        read, root=str(root), technology=technology if _named(technology) else None,
+        revision=revision if _named(revision) else None,
+        grid=grid if is_number(grid) and grid > 0 else None), None
+
+
+def _named(value: object) -> bool:
+    return isinstance(value, str) and bool(value)
 
 
 def _unreadable(exc: BaseException) -> Finding:
@@ -135,5 +152,8 @@ def _unreadable(exc: BaseException) -> Finding:
 
 
 def finding_row(f: Finding) -> Dict[str, object]:
-    """One finding as the JSON documents carry it, check's and show's."""
-    return {"line": f.line, "tier": f.tier, "note": f.note, "message": f.message}
+    """One finding as the JSON documents carry it, check's and show's. ``code``
+    names the kind of finding, so a caller never reads the words for it; null
+    for a finding that has none."""
+    return {"line": f.line, "tier": f.tier, "note": f.note, "message": f.message,
+            "code": f.code}

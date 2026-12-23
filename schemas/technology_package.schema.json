@@ -337,7 +337,7 @@
       "type": "object",
       "x-capability-set": ["B"],
       "x-capability-optional": true,
-      "description": "Since 1.2. Set B, optional: the devices a source may place on the carrier as system.macros entries, keyed by device name. Each row states the device's PCell, its terminals and the metal each surfaces on, its parameters with their units and defaults, optionally the PDK's own refusal function (named, never run by this validator), its DC-connected terminal sets, and its views. The validator checks terminal layers against the stack file, defaults against their ranges, that no pcell.fixed name is also a parameter, the refusal's arguments against the parameters, the refusal file as a member path, and dc_groups as sets of the device's own terminals.",
+      "description": "Since 1.2. Set B, optional: the devices a source may place on the carrier as system.macros entries, keyed by device name. Each row states the device's PCell, its terminals and the metal each surfaces on, its parameters with their units and defaults, optionally the PDK's own refusal function (named, never run by this validator), its DC-connected terminal sets, its views, the values derived from its parameters, and its Xschem symbol. The validator checks terminal layers against the stack file, defaults against their ranges, that no pcell.fixed name is also a parameter, the arguments of the refusal and of each derived value against the parameters, their files as member paths, dc_groups as sets of the device's own terminals, the Xschem symbol's pins against its file and the terminals, and its attributes against the parameters (not against the file).",
       "additionalProperties": {"$ref": "#/$defs/carrier_device"}
     }
   },
@@ -398,7 +398,35 @@
           }
         },
         "dc_groups": {"description": "A list of terminal-name lists, each one DC-connected set; [] when no two terminals are DC-connected; absent when the package does not say. Its shape is the validator's check, so this schema leaves it open."},
-        "views": {"type": "object", "additionalProperties": {"type": "string"}}
+        "views": {"type": "object", "additionalProperties": {"type": "string"}},
+        "derived": {
+          "type": "object",
+          "description": "Since 1.4. Values a tool may show for a device, by name, such as capacitance: each is what a function of the package returns for the parameters named in args, in their order and in the row's units. It returns one finite number in unit. This validator never runs it, and cannot tell a number in another unit.",
+          "minProperties": 1,
+          "propertyNames": {"minLength": 1},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "function", "args", "unit"],
+            "properties": {
+              "file": {"$ref": "#/$defs/member_path"},
+              "function": {"type": "string", "minLength": 1},
+              "args": {"type": "array", "items": {"type": "string", "minLength": 1}},
+              "unit": {"enum": ["F", "H", "ohm"]}
+            }
+          }
+        },
+        "xschem": {
+          "type": "object",
+          "description": "Since 1.4. The device on an Xschem sheet: its symbol file, each pin of that file with the terminal it stands for, and each attribute that holds a value with the parameter it holds, as in {\"len\": \"l\"}. Every terminal and every parameter is named once. The row's unit says how a value is written: um in metres, count as a whole number.",
+          "additionalProperties": false,
+          "required": ["symbol", "pins", "params"],
+          "properties": {
+            "symbol": {"$ref": "#/$defs/member_path"},
+            "pins": {"type": "object", "propertyNames": {"minLength": 1}, "additionalProperties": {"type": "string"}},
+            "params": {"type": "object", "propertyNames": {"minLength": 1}, "additionalProperties": {"type": "string"}}
+          }
+        }
       }
     },
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"},

@@ -18,7 +18,7 @@ import shutil
 import pytest
 
 from chiplet_system_description.classic_held import stated_ports
-from chiplet_system_description.classic_import import classic_edits
+from chiplet_system_description.classic_writeback import classic_edits
 from chiplet_system_description.classic_view import ClassicViewRefused, classic_view
 from chiplet_system_description.connectivity import CLASSIC, load_form
 from chiplet_system_description.source.document import check_text

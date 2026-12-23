@@ -10,12 +10,19 @@
 #include <yaml-cpp/eventhandler.h>
 #include <yaml-cpp/parser.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <fstream>
+#include <iomanip>
+#include <locale>
 #include <map>
+#include <optional>
 #include <set>
 #include <regex>
 #include <sstream>
+#include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -358,7 +365,107 @@ Dimensions3D parse_dimensions(const YAML::Node& node) {
     return d;
 }
 
-Technology parse_technology(const std::string& id, const YAML::Node& node) {
+// Whether a YAML 1.1 reader, PyYAML among them, takes `text` written without
+// quotes as text and not as a number, a boolean, a date or nothing. yaml-cpp
+// hands every scalar over as text, so the difference is decided here.
+bool plain_is_text(const std::string& text) {
+    static const std::regex other(
+        "|~|=|<<|null|Null|NULL"
+        "|yes|Yes|YES|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF"
+        "|[-+]?0b[01_]+|[-+]?0[0-7_]+|[-+]?(0|[1-9][0-9_]*)|[-+]?0x[0-9a-fA-F_]+"
+        "|[-+]?[1-9][0-9_]*(:[0-5]?[0-9])+"
+        "|[-+]?[0-9][0-9_]*\\.[0-9_]*([eE][-+][0-9]+)?|\\.[0-9][0-9_]*([eE][-+][0-9]+)?"
+        "|[-+]?[0-9][0-9_]*(:[0-5]?[0-9])+\\.[0-9_]*"
+        "|[-+]?\\.(inf|Inf|INF)|\\.(nan|NaN|NAN)"
+        "|[0-9]{4}-[0-9]{2}-[0-9]{2}"
+        "|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}([Tt]|[ \\t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(\\.[0-9]*)?"
+        "([ \\t]*(Z|[-+][0-9]{1,2}(:[0-9]{2})?))?");
+    return !std::regex_match(text, other);
+}
+
+// The non-empty text `node` holds, or nothing: a number, a boolean or a null
+// written without quotes is not text, as the Python reference reads it.
+std::optional<std::string> text_value(const YAML::Node& node) {
+    if (!node.IsScalar() || node.Scalar().empty()) return std::nullopt;
+    const std::string& tag = node.Tag();
+    const bool text = tag == "!" || tag == "tag:yaml.org,2002:str" ||
+                      ((tag == "?" || tag.empty()) && plain_is_text(node.Scalar()));
+    return text ? std::optional<std::string>(node.Scalar()) : std::nullopt;
+}
+
+// The number `node` holds, or nothing. Only a decimal written without quotes
+// that every YAML 1.1 reader takes as a number is one: 1e3, with no dot, is
+// text to PyYAML and is refused here too.
+std::optional<double> number_value(const YAML::Node& node) {
+    static const std::regex decimal(
+        "[-+]?(0|[1-9][0-9]*)|[-+]?[0-9]+\\.[0-9]*([eE][-+][0-9]+)?|\\.[0-9]+([eE][-+][0-9]+)?");
+    if (!node.IsScalar() || (node.Tag() != "?" && !node.Tag().empty()) ||
+        !std::regex_match(node.Scalar(), decimal)) {
+        return std::nullopt;
+    }
+    std::istringstream in(node.Scalar());
+    in.imbue(std::locale::classic());
+    double value = 0.0;
+    // A value no double holds is infinite to the Python reference; the caller
+    // refuses it the same way as .inf.
+    if (!(in >> value) || !std::isfinite(value)) return std::nullopt;
+    return value;
+}
+
+constexpr const char* kCarrierDeviceType = "carrier_macro";
+
+[[noreturn]] void refuse_component(const std::string& id, const std::string& says) {
+    throw ChipletFormatError("component " + id + ": " + says);
+}
+
+[[noreturn]] void refuse_device_key(const Component& c, const std::string& key) {
+    refuse_component(c.id, "the key " + key + " belongs to a carrier_macro, and this component is a " +
+                               c.type);
+}
+
+[[noreturn]] void refuse_param(const std::string& id, const std::string& name) {
+    refuse_component(id, "params." + name + " must be a finite number, written without quotes");
+}
+
+constexpr const char* kDeviceIsText =
+    "device must be a non-empty text, the device's name in the carrier's technology package";
+
+// A carrier_macro's `device` and `params` (format 1.7). A value the struct
+// cannot hold is refused here, under either setting of LoadOptions::validate;
+// what a complete device must state is check_carrier_devices'.
+void parse_carrier_device(const YAML::Node& node, Component& c) {
+    for (const char* key : {"device", "params"}) {
+        if (node[key] && c.type != kCarrierDeviceType) refuse_device_key(c, key);
+    }
+    if (node["device"]) {
+        c.device = text_value(node["device"]);
+        if (!c.device) refuse_component(c.id, kDeviceIsText);
+    }
+    const YAML::Node params = node["params"];
+    if (!params) return;
+    const std::string not_a_map = "params must map each parameter name to a number";
+    if (!params.IsMap()) refuse_component(c.id, not_a_map);
+    // Both would be kept here and the last one in Python, so neither reader takes it.
+    std::set<std::string> stated;
+    for (const auto& kv : params) {
+        const std::optional<std::string> name = text_value(kv.first);
+        if (name && !stated.insert(*name).second) {
+            refuse_component(c.id, "params states " + *name + " twice. Keep one of the two");
+        }
+    }
+    c.params.emplace();
+    for (const auto& kv : params) {
+        const std::optional<std::string> name = text_value(kv.first);
+        if (!name) refuse_component(c.id, not_a_map);
+        const std::optional<double> value = number_value(kv.second);
+        if (!value) refuse_param(c.id, *name);
+        c.params->emplace_back(*name, *value);
+    }
+}
+
+// `where` names the record in a refusal.
+Technology parse_technology(const std::string& id, const YAML::Node& node,
+                            const std::string& where) {
     Technology tech;
     tech.id = id;
     tech.description = as_or<std::string>(node, "description", "");
@@ -367,6 +474,12 @@ Technology parse_technology(const std::string& id, const YAML::Node& node) {
     if (node["dbu"] && !node["dbu"].IsNull()) {
         tech.dbu = node["dbu"].as<double>(0.001);
         tech.has_dbu = true;
+    }
+    if (node["package_revision"]) {
+        tech.package_revision = text_value(node["package_revision"]);
+        if (!tech.package_revision) {
+            throw ChipletFormatError(where + ": package_revision must be a non-empty text");
+        }
     }
     return tech;
 }
@@ -439,6 +552,8 @@ Component parse_component(const YAML::Node& node,
     if (node["anchor"] && !node["anchor"].IsNull()) {
         c.anchor = node["anchor"].as<std::string>();
     }
+
+    parse_carrier_device(node, c);
 
     if (node["dimensions"]) c.dimensions = parse_dimensions(node["dimensions"]);
 
@@ -810,6 +925,33 @@ void check_document_gate(const YAML::Node& root, const std::string& formatVersio
     }
 }
 
+// `text` so that every YAML 1.1 reader reads it back as text: 2.1 written
+// without quotes is a number.
+void emit_text(YAML::Emitter& out, const std::string& text) {
+    if (!plain_is_text(text)) out << YAML::DoubleQuoted;
+    out << text;
+}
+
+// `value` in the shortest decimal that reads back equal, always with a dot:
+// the emitter's own 1e-05 is text to PyYAML.
+std::string decimal_text(double value) {
+    std::string text;
+    for (int digits = 15; digits <= 17; ++digits) {
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        out << std::setprecision(digits) << value;
+        text = out.str();
+        std::istringstream in(text);
+        in.imbue(std::locale::classic());
+        double back = 0.0;
+        if (in >> back && back == value) break;
+    }
+    if (text.find('.') == std::string::npos) {
+        text.insert(std::min(text.find('e'), text.size()), ".0");
+    }
+    return text;
+}
+
 void emit_technology_fields(YAML::Emitter& out, const Technology& tech) {
     if (!tech.description.empty()) {
         out << YAML::Key << "description" << YAML::Value << tech.description;
@@ -825,6 +967,10 @@ void emit_technology_fields(YAML::Emitter& out, const Technology& tech) {
     }
     if (tech.has_dbu) {
         out << YAML::Key << "dbu" << YAML::Value << tech.dbu;
+    }
+    if (tech.package_revision) {
+        out << YAML::Key << "package_revision" << YAML::Value;
+        emit_text(out, *tech.package_revision);
     }
 }
 
@@ -869,6 +1015,126 @@ void for_each_vocabulary_member(const ChipletDocument& doc, Fn fn) {
         for (const auto& pad : c.io_pads) fn("io_pads[].io_class", pad.io_class);
     }
 }
+
+// Every technology record of the document with where it is.
+template <typename Fn>
+void for_each_technology(const ChipletDocument& doc, Fn fn) {
+    for (const auto& tech : doc.technologies) fn("technologies." + tech.id, tech);
+    if (doc.interconnect && doc.interconnect->technology) {
+        fn(std::string("interconnect.technology"), *doc.interconnect->technology);
+    }
+}
+
+// Every kDesignKeySince row whose key the document holds.
+std::vector<KeySince> design_keys(const ChipletDocument& doc) {
+    const auto any_component = [&](auto holds) {
+        return std::any_of(doc.components.begin(), doc.components.end(), holds);
+    };
+    const auto held = [&](const std::string_view path) {
+        if (path == "components[].device") {
+            return any_component([](const Component& c) { return c.device.has_value(); });
+        }
+        if (path == "components[].params") {
+            return any_component([](const Component& c) { return c.params.has_value(); });
+        }
+        if (path != "technologies.<id>.package_revision") {
+            throw std::logic_error("no check for the design key " + std::string(path));
+        }
+        bool found = false;
+        for_each_technology(doc, [&](const std::string&, const Technology& tech) {
+            found = found || tech.package_revision;
+        });
+        return found;
+    };
+    std::vector<KeySince> out;
+    for (const KeySince& row : kDesignKeySince) {
+        if (held(row.path)) out.push_back(row);
+    }
+    return out;
+}
+
+void check_carrier_device(const Component& c) {
+    if (c.type != kCarrierDeviceType) {
+        if (c.device) refuse_device_key(c, "device");
+        if (c.params) refuse_device_key(c, "params");
+        return;
+    }
+    if (!c.device) {
+        refuse_component(c.id, "a carrier_macro names its device. Add the key device, with a name "
+                               "from the carrier_devices list of the carrier's technology package");
+    }
+    if (c.device->empty()) refuse_component(c.id, kDeviceIsText);
+    if (!c.params) {
+        refuse_component(c.id, "a carrier_macro states the values its device is drawn with. Add "
+                               "the key params, or params: {} for a device with no parameters");
+    }
+    for (const auto& [name, value] : *c.params) {
+        if (!std::isfinite(value)) refuse_param(c.id, name);
+    }
+    if (c.anchor != std::string("bbox_center")) {
+        refuse_component(c.id, "a carrier_macro is placed by its centre. Write anchor: bbox_center");
+    }
+}
+
+// The package the design's carrier devices were read from: that of its one
+// interposer's technology, at the revision the technology's record states.
+void check_device_package(const ChipletDocument& doc, const std::string& id) {
+    const Component* carrier = nullptr;
+    int carriers = 0;
+    for (const auto& c : doc.components) {
+        if (c.type != "interposer") continue;
+        ++carriers;
+        carrier = &c;
+    }
+    if (carriers != 1) {
+        refuse_component(id, "a carrier_macro sits on the interposer, so the design needs exactly "
+                             "one component of type interposer; it has " + std::to_string(carriers));
+    }
+    const Technology* record = nullptr;
+    for (const auto& tech : doc.technologies) {
+        if (tech.id == carrier->technology) record = &tech;
+    }
+    if (record == nullptr) {
+        refuse_component(id, "a carrier_macro is read from the technology package of the "
+                             "interposer, so interposer " + carrier->id +
+                             " must name a technology that technologies lists");
+    }
+    if (!record->package_revision) {
+        refuse_component(id, "its values were read from the carrier's technology package, so "
+                             "technologies." + record->id + " must state which one. Add the key "
+                             "package_revision, the revision in that package's technology.json");
+    }
+}
+
+// The carrier devices of a design (format 1.7), in the sentences of the Python
+// reference; conformance/fixtures/carrier_device_cases.json holds the two
+// together.
+void check_carrier_devices(const ChipletDocument& doc) {
+    for (const auto& c : doc.components) check_carrier_device(c);
+    for_each_technology(doc, [](const std::string& where, const Technology& tech) {
+        if (tech.package_revision && tech.package_revision->empty()) {
+            throw ChipletFormatError(where + ": package_revision must be a non-empty text");
+        }
+    });
+    const auto have = parse_version_parts(doc.format_version);
+    for (const KeySince& row : design_keys(doc)) {
+        const auto need = parse_version_parts(row.since);
+        if (have && need && have->first == need->first && have->second < need->second) {
+            throw ChipletFormatError(
+                std::string(row.path) + " is format " + row.since +
+                "; this document is stamped '" + doc.format_version + "', and a key may not be "
+                "written below the minor that adds it (docs/VERSION_POLICY.md, \"What bumps "
+                "what\")");
+        }
+    }
+    for (const auto& c : doc.components) {
+        if (c.type == kCarrierDeviceType) {
+            check_device_package(doc, c.id);
+            return;
+        }
+    }
+}
+
 std::string units_refusal(const std::string& units) {
     std::string known;
     for (const char* u : kKnownUnits) known += (known.empty() ? "" : ", ") + std::string(u);
@@ -887,16 +1153,19 @@ bool is_known_unit(const std::string& u) {
 std::string content_format_floor(const ChipletDocument& doc) {
     std::optional<std::pair<int, int>> best;
     std::string text;
+    const auto raise = [&](const char* since) {
+        const auto parsed = parse_version_parts(since);
+        if (parsed && (!best || *parsed > *best)) {
+            best = parsed;
+            text = since;
+        }
+    };
     for_each_vocabulary_member(doc, [&](const char* field, const std::string& member) {
         for (const MemberSince& row : kMemberSince) {
-            if (member != row.member || std::string(field) != row.field) continue;
-            const auto parsed = parse_version_parts(row.since);
-            if (parsed && (!best || *parsed > *best)) {
-                best = parsed;
-                text = row.since;
-            }
+            if (member == row.member && std::string(field) == row.field) raise(row.since);
         }
     });
+    for (const KeySince& row : design_keys(doc)) raise(row.since);
     return text;
 }
 
@@ -1040,6 +1309,7 @@ void validate(const ChipletDocument& doc, bool allow_intermediate,
         }
     }
     check_pad_usage(doc);
+    check_carrier_devices(doc);
     for_each_vocabulary_member(doc, [&](const char* field, const std::string& member) {
         check_member_since(doc.format_version, field, member);
     });
@@ -1380,7 +1650,8 @@ ChipletDocument loads(const std::string& text, const LoadOptions& opts) {
         }
         for (const auto& item : root["technologies"]) {
             doc.technologies.push_back(
-                parse_technology(item.first.as<std::string>(), item.second));
+                parse_technology(item.first.as<std::string>(), item.second,
+                                 "technologies." + item.first.as<std::string>()));
         }
     }
 
@@ -1411,7 +1682,8 @@ ChipletDocument loads(const std::string& text, const LoadOptions& opts) {
         ic.adapter = root["interconnect"]["adapter"].as<std::string>();
         if (root["interconnect"]["technology"]) {
             ic.technology =
-                parse_technology(ic.adapter, root["interconnect"]["technology"]);
+                parse_technology(ic.adapter, root["interconnect"]["technology"],
+                                 "interconnect.technology");
         }
         doc.interconnect = std::move(ic);
     }
@@ -1471,6 +1743,7 @@ ChipletDocument loads(const std::string& text, const LoadOptions& opts) {
             }
         }
         check_pad_usage(doc);
+        check_carrier_devices(doc);
         for_each_vocabulary_member(doc, [&](const char* field, const std::string& member) {
             check_member_since(doc.format_version, field, member);
         });
@@ -1640,6 +1913,20 @@ static std::string dumps_text(const ChipletDocument& doc,
             out << YAML::Key << "type" << YAML::Value << comp.type;
             if (comp.anchor) {
                 out << YAML::Key << "anchor" << YAML::Value << comp.anchor.value();
+            }
+            if (comp.device) {
+                out << YAML::Key << "device" << YAML::Value;
+                emit_text(out, *comp.device);
+            }
+            if (comp.params) {
+                out << YAML::Key << "params" << YAML::Value << YAML::Flow
+                    << YAML::BeginMap;
+                for (const auto& [name, value] : *comp.params) {
+                    out << YAML::Key;
+                    emit_text(out, name);
+                    out << YAML::Value << YAML::Auto << decimal_text(value);  // never quoted
+                }
+                out << YAML::EndMap;
             }
             if (!comp.technology.empty())
                 out << YAML::Key << "technology" << YAML::Value << comp.technology;

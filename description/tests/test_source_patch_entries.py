@@ -98,6 +98,15 @@ def test_an_empty_params_takes_its_first_value():
     assert "params: {w: 9}, at: [500, 1600]" in patched
 
 
+@pytest.mark.parametrize("written, after", [("&a {}", "&a {w: 9}"), ("!!map {}", "!!map {w: 9}")],
+                         ids=["anchor", "tag"])
+def test_an_empty_params_takes_its_first_value_inside_its_braces_after_an_anchor_or_a_tag(written, after):
+    text = MACROS.replace("params: {w: 10.0}", f"params: {written}")
+    patched, _, params = _patched(text, _w("C1", 9.0))
+    assert f"params: {after}, at: [500, 1600]" in patched
+    assert params["C1"] == {"w": 9.0}
+
+
 def test_the_same_value_changes_no_byte():
     patch = patch_system(MACROS.encode(), [_w("C1", 10)])
     assert patch.text == MACROS.encode() and patch.changes == ()

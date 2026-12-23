@@ -70,7 +70,8 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   into its project file (the source holding the carrier, registry, external
   profile, fill keep-out and flow): `read_classic_sheet` checks the form
   against the die folders its `Die` fields name and returns the system, and
-  `classic_edits` (which `schematic_edits` calls for a classic form) gives the
+  `classic_edits` in `classic_writeback.py` (which `schematic_edits` calls for a
+  classic form) gives the
   patch edits that write its dies, links, rails, open lines and external
   entries, an `EXT_PAD` with no `Edge` waiting in `unplaced.pins`. An entry
   the file already puts on an edge keeps it: an `Edge` that names another
@@ -91,16 +92,24 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   value. A stated port left bare is refused as before, and so is an empty field
   the file states a value for on a die moved to another folder (a moved die is
   a new die), or any empty field on a die new on the sheet.
-- `src/chiplet_system_description/classic_view.py` -- `classic_view(path)`:
+- `src/chiplet_system_description/classic_view.py` -- `classic_view(path, devices)`:
   the view of a project file that a classic sheet is drawn from, so the
   untouched sheet reads back as no edit. It holds `view` (`classic/1`),
-  `body_form`, `body` (one symbol per die and per external entry, the nets
+  `body_form` (1.5 when the file has a carrier device, else 1.4), `body` (one
+  symbol per die, per carrier device and per external entry, the nets
   lane by lane with the planner's names, the rails and the open pins),
   `bare` (the pins of ports the file leaves unaccounted) and `stamp` (the
   file's sheet digest). A view is not a form: `body` sits under its own key
   and the view has no `format`, so every form reader refuses it. A file
   whose sheet would not read back is refused in its own words, among them
-  an `alone` port, a thickness of 0 and a name no sheet label can carry.
+  an `alone` port, a thickness of 0 and a name no sheet label can carry. A file
+  with carrier devices needs `devices`, what `read_package_devices` gives for its
+  technology package; one that wires a device is refused with the code
+  `device_wired`.
+- `src/chiplet_system_description/classic_devices.py` -- the carrier devices of a
+  classic sheet against the file's: the values to write, and the refusal of a
+  device the sheet removes, adds, changes or wires. The view and the import both
+  ask it which terminals a file already wires.
 - `src/chiplet_system_description/source/compare.py` -- `compare_nets`: two sources
   compared as the systems they elaborate to, one coded difference per connection that
   differs, ports named as the dies serve them. `scope="connections"` compares only
@@ -145,6 +154,7 @@ pip install -e ../../interposer-pnr     # optional sibling: without it its cases
 chiplet-system-description check path/to/system.chiplet   # tiers 0 and 1 over a source
 chiplet-system-description show --json path/to/system.chiplet   # then the source as one JSON document
 chiplet-system-description show --json --json-out show.json path/to/system.chiplet   # the same document in a file too
+chiplet-system-description show --json --package path/to/package path/to/system.chiplet   # a source with carrier device entries, read with its technology package
 INTERPOSER_PDK_ROOT=../../interposer python examples/two_die_ihp.py --out build/two_die_ihp.chiplet
 python -m pytest -q                     # Tier 1: hermetic, starts no tool
 HCDP_STRICT_LIVE=1 python -m pytest -m live_openroad   # the live cases alone
