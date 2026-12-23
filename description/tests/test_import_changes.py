@@ -64,3 +64,19 @@ def test_a_sheet_the_file_cannot_hold_is_refused_as_the_edits_are(tmp_path):
     d.fields("U2", die="dies/ECHO_B", thickness=None)
     with pytest.raises(EditRefused):
         _lift(d)
+
+
+def test_a_renamed_rail_on_one_pin_is_a_row_for_each_name(tmp_path):
+    d = two_die(tmp_path)
+    d.unwire("VDD")
+    d.rails[0]["name"] = "U1_VDD"
+    d.net("U1_VDD", "U1.PAD_VDD_0", "U1.PAD_VDD_1", "J1.1")
+    d.pad("J5")
+    d.rail("U2_VDD", "power", "1.2", "U2.PAD_VDD_0", "J5.1")
+    d.write()
+    for item in (*d.rails, *d.nets):
+        if item["name"] == "U1_VDD":
+            item["name"] = "VCORE"
+    assert [row.as_row() for row in _lift(d).nets] == [
+        {"net": "U1_VDD", "change": "removed", "pins": ["U1.VDD"]},
+        {"net": "VCORE", "change": "added", "pins": ["U1.VDD"]}]

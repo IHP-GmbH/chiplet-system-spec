@@ -13,7 +13,7 @@ from chiplet_system_description.source.compare import (CompositionChange, NetCha
 from chiplet_system_description.source.document import read_source
 from chiplet_system_description.source.sheet_digest import sheet_digest
 
-from tests.source_dies import DRIVER, ECHO, write_die, write_source
+from tests.source_dies import DRIVER, ECHO, SOURCE, write_die, write_source
 from tests.test_compare_connections import BUS, LANES, MOVED, REFERENCE, UNPLACED, _volts
 
 
@@ -21,6 +21,14 @@ def _rows(tmp_path, sheet, source=REFERENCE):
     got = write_source(tmp_path / "sheet", sheet)
     ref = write_source(tmp_path / "source", source)
     return [change.as_row() for change in net_changes(got, ref)]
+
+
+def _split_vdd(text):
+    """``text`` with U2's VDD on a rail of its own, VCC."""
+    both = "    - {name: VDD, class: power, ports: [U1.VDD, U2.VDD]}\n"
+    assert both in text
+    return text.replace(both, "    - {name: VDD, class: power, ports: [U1.VDD]}\n"
+                              "    - {name: VCC, class: power, ports: [U2.VDD]}\n")
 
 
 def test_a_sheet_that_connects_what_its_file_connects_has_no_rows(tmp_path):
@@ -71,6 +79,19 @@ def test_joining_two_ports_the_file_leaves_alone_is_one_net_added(tmp_path):
     assert _rows(tmp_path, file, source=UNPLACED) == [
         {"net": "d2d_r1_n", "change": "removed", "pins": ["U1.d2d_r1", "U2.d2d_r1"]},
     ]
+
+
+def test_a_rail_on_one_pin_is_a_row_when_its_pin_goes_elsewhere(tmp_path):
+    split = _split_vdd(REFERENCE).replace("[U1.CLK, VDD,", "[U1.CLK, VDD, VCC,")
+    assert _rows(tmp_path, split) == [
+        {"net": "VCC", "change": "added", "pins": ["U2.VDD"]},
+        {"net": "VDD", "change": "changed", "pins": ["U1.VDD"]}]
+    assert _rows(tmp_path, REFERENCE, source=split) == [
+        {"net": "VCC", "change": "removed", "pins": ["U2.VDD"]},
+        {"net": "VDD", "change": "changed", "pins": ["U1.VDD", "U2.VDD"]}]
+    assert _rows(tmp_path, split.replace("VCC,", "VCORE,"), source=split) == [
+        {"net": "VCC", "change": "removed", "pins": ["U2.VDD"]},
+        {"net": "VCORE", "change": "added", "pins": ["U2.VDD"]}]
 
 
 def test_a_die_with_other_pads_on_the_same_ports_changes_no_net(tmp_path):
@@ -176,6 +197,9 @@ _PAIRS = {
     "volts": (_volts(REFERENCE, 3.3), _volts(REFERENCE, 1.2)),
     "renamed_rail": (REFERENCE.replace("{name: VDD,", "{name: VCC,")
                      .replace("U1.CLK, VDD, VSS", "U1.CLK, VCC, VSS"), REFERENCE),
+    # With no pads outside, only the net rows can tell.
+    "renamed_one_pin_rail": (_split_vdd(SOURCE).replace("{name: VCC,", "{name: VCORE,"),
+                             _split_vdd(SOURCE)),
     "crossed": (REFERENCE.replace(BUS, '    - {ends: [U1, U2], ports: [d2d_f2, "d2d_r[0..1]"], '
                                        'net_suffix: _n}\n  links:\n'
                                        '    - {a: U1.d2d_f0, b: U2.d2d_f1, net: d2d_f0_n}\n'

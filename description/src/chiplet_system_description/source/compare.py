@@ -244,9 +244,11 @@ def net_changes(sheet: Readable, source: Readable) -> Tuple[NetChange, ...]:
     :func:`compare_nets`), the sheet as a sheet base, so neither need be placed.
     Nets are matched by name: a net renamed is one removed and one added. What
     is not a net (a die, a rail's volts or requirement, external pads) gives no
-    row. Either may be a :class:`Source` already read, such as the text an
-    importer would write read at the file's path, so die folders resolve as
-    the file's. Either file failing to read raises its :class:`SourceError`."""
+    row. A signal port alone on one side and joined on the other gives only the
+    joining net's row; a rail always has its own. Either may be a
+    :class:`Source` already read, such as the text an importer would write
+    read at the file's path, so die folders resolve as the file's. Either
+    file failing to read raises its :class:`SourceError`."""
     # The file is the sheet's base: a blank sheet's file may leave the ports
     # a bus would take to the sheet. Only refusals differ; a whole file's
     # nets are the same read either way.
@@ -255,19 +257,17 @@ def net_changes(sheet: Readable, source: Readable) -> Tuple[NetChange, ...]:
     on_mine = {pin for pins in mine.values() for pin in pins}
     on_theirs = {pin for pins in theirs.values() for pin in pins}
 
-    def lone_joined(pins: FrozenSet[str], other_side: set) -> bool:
-        # A one-pin net whose pin the other side joins to a net: the port was
-        # alone (or is now), which that net's own row already says.
-        return len(pins) == 1 and next(iter(pins)) in other_side
+    def lone_joined(side: _Side, name: str, pins: FrozenSet[str], other_side: set) -> bool:
+        return side.nets[name][0] == "signal" and len(pins) == 1 and pins <= other_side
 
     rows = []
     for name in set(mine) | set(theirs):
         now, was = mine.get(name), theirs.get(name)
         if was is None:
-            if not lone_joined(now, on_theirs):
+            if not lone_joined(got, name, now, on_theirs):
                 rows.append(NetChange(name, "added", tuple(sorted(now))))
         elif now is None:
-            if not lone_joined(was, on_mine):
+            if not lone_joined(ref, name, was, on_mine):
                 rows.append(NetChange(name, "removed", tuple(sorted(was))))
         elif now != was:
             rows.append(NetChange(name, "changed", tuple(sorted(now))))
