@@ -319,7 +319,8 @@ starts at `"1.0"` and follows the same rule. Its reader refuses another major, a
 at a higher minor than its own it ignores and reports each unknown top-level
 member before the schema check, so a later minor may add a member and an older
 reader still judges the sets it knows. A key added inside an existing member needs the
-reader's next minor, because those objects are closed. The routing descriptors a
+reader's next minor, because those objects are closed; a derived value is open from
+`"1.5"` on, see below. The routing descriptors a
 package names keep their own version, interposer-pnr's: the manifest states the
 range it accepts, and a descriptor outside it fails set A rather than refusing
 the package.
@@ -382,6 +383,23 @@ A package that states either member and a format below `"1.4"` is refused, and a
 at `"1.3"` refuses the key, so a package writes them only once its readers carry this
 minor.
 
+Minor `"1.5"` adds two optional keys to a value in `derived`, for what a reader of the
+number has to know beside it. `assumed` is `true` when the value rests on a number that
+nobody has confirmed for this process, such as one taken from another process. `backside`
+names the one case of the carrier's backside the value holds for: `none` (no metal there),
+`grounded` (metal connected to ground) or `not_connected` (metal connected to nothing). The
+value for another case is a value of its own, with its own name. A tool that shows the
+value shows both with it.
+
+A package that states either key and a format below `"1.5"` is refused, and a reader at
+`"1.4"` refuses the whole package. A tool that shows derived values and does not know
+the two keys must not move to this reader before it shows them. From
+this minor on a derived value is the one place below the top level where a reader takes
+what a newer format adds: a key it does not know, or another word for `backside`, stays in
+the manifest and is reported. It may say when the value holds, so a tool that finds one
+it cannot show leaves the number out and says why. In a package of the reader's own
+format both are refused, as a mistake in the package.
+
 ## Reader releases
 
 `chiplet_format_io.__version__` / the C++ `READER_RELEASE` is the release of the
@@ -402,6 +420,7 @@ number too, so several rows below change nothing in the reader.
 
 | Release | What moved, and why it is a READER minor rather than a format one |
 |---|---|
+| 1.42.0 | Implements technology package 1.5: `SUPPORTED_TECHNOLOGY_PACKAGE_VERSION` moves to `"1.5"`, and a value in `derived` may state `assumed` and `backside`. In a package of a newer format, a key or a `backside` word this reader does not know is kept in the manifest and reported there, where 1.41.0 refuses the package. No message id is added. IMPACT ON CONSUMERS: a package that states neither key reads as before, and no `.chiplet` document changes. A tool that shows a derived value shows the two keys with it, and leaves the number out when it cannot. The C++ reader changes only its release. |
 | 1.41.0 | Implements format 1.7, carrier devices in a design, a format MINOR like 1.34.0. `ACCEPTED_FORMAT_VERSIONS` becomes `("1.7",)` in both readers, so `"1.7"` reads silently and `"1.8"` is the first minor that warns. Both readers check a `carrier_macro` component and the interposer's `package_revision`, and refuse the document with the component and the key named; both writers write them and stamp `"1.7"`. The Python reader exports `DESIGN_KEY_SINCE`, the C++ one `kDesignKeySince`, and `Component` gains `device` and `params` and `Technology` gains `package_revision` in C++. A parameter is written as a decimal, with a dot and a signed exponent when it needs one (`1.0e-05`), and the C++ reader refuses any other YAML spelling of a number there. The Python reader exports `CARRIER_DEVICE_TYPE`. Implements technology package 1.4 too: `SUPPORTED_TECHNOLOGY_PACKAGE_VERSION` moves to `"1.4"`, and a row of `carrier_devices` may state `derived` and `xschem`, with four new set B findings, `PACKAGE_DEVICE_XSCHEM_TERMINAL`, `_PARAM`, `_RESERVED` and `_PIN`; `PACKAGE_DEVICE_ARG` also covers the arguments of a derived value. New is `technology_package_refusal.carrier_derived`, which returns a derived value or raises the same `CarrierCheckFault` as `carrier_refusal`. On Linux both now end the package's function when the caller is stopped, and neither writes a compiled file into the package. IMPACT ON CONSUMERS: a document without a carrier device reads and writes byte for byte as before, and a package that states neither new member is judged as before; readers from 1.34.0 to 1.40.0 refuse a package that states one, and earlier ones ignore `carrier_devices` with a warning. A `carrier_macro` component that lacks `device`, `params` or the anchor, which earlier readers carried, is refused; a consumer that vendors this package's bytes re-vendors at its next pin and moves its release tripwire to 1.41.0. |
 | 1.40.0 | Implements technology package 1.3: `SUPPORTED_TECHNOLOGY_PACKAGE_VERSION` moves to `"1.3"`. A row of `carrier_devices` may state `pcell.fixed`, arguments its cell is always drawn with; a name in both `fixed` and `params` is the new set B finding `PACKAGE_DEVICE_FIXED`, and the key in a package below 1.3 is refused (`PACKAGE_SCHEMA_VERSION`). From 1.3 on a package that lists devices and states no finite `manufacturing_grid_um` above 0 is refused (`PACKAGE_SCHEMA_INVALID`), as is a number in `fixed` that is not finite. A 1.2 package reads as before. The validator's command names the manifest before the place in each finding and note it prints, so those lines on stdout change form; `Finding.line()` without an argument, the JSON report and every message id keep their form. No `.chiplet` changes shape. The C++ reader gains nothing; its release label and CMake VERSION move with the Python release. IMPACT ON CONSUMERS: readers 1.34.0 to 1.39.0 refuse a package that states `pcell.fixed`, and older ones ignore `carrier_devices` as a whole with a warning, so a consumer moves its pin before its carrier package writes the key; a consumer that vendors this package's bytes re-vendors at its next pin and moves its release tripwire to 1.40.0. |
 | 1.39.0 | `patch_system` writes a number into a carrier device entry's parameter: a `Replace` on `macros` with the field `params.<name>`. A parameter the entry states is replaced in place, one it leaves to the device's default is added after those it states, and the same number changes no byte. An entry's id, device, at and rotation are not this edit's to write and are refused, as are a value that is not a finite number, a parameter set twice in one patch, an entry the file lacks, and a file that uses YAML aliases, where one value may be two entries'; no edit inserts or deletes an entry. Whether the device has the parameter, and whether its value is one the device takes, is the caller's to check against the package. A file with no entry is patched as before. No format, schema or fixture moves. IMPACT ON CONSUMERS: none on any document; packaging-flow's edit --param uses it; a consumer that vendors this package's bytes re-vendors at its next pin and moves its release tripwire to 1.39.0. |
