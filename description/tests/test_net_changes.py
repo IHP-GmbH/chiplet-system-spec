@@ -11,6 +11,7 @@ import pytest
 from chiplet_system_description.source.compare import (CompositionChange, NetChange,
                                                         composition_changes, net_changes)
 from chiplet_system_description.source.document import read_source
+from chiplet_system_description.source.plan import PlanRefused
 from chiplet_system_description.source.sheet_digest import sheet_digest
 
 from tests.source_dies import DRIVER, ECHO, SOURCE, write_die, write_source
@@ -54,6 +55,19 @@ def test_a_renamed_rail_is_one_net_added_and_one_removed(tmp_path):
         {"net": "VCC", "change": "added", "pins": ["U1.VDD", "U2.VDD"]},
         {"net": "VDD", "change": "removed", "pins": ["U1.VDD", "U2.VDD"]},
     ]
+
+
+def test_a_port_only_the_file_may_leave_out(tmp_path):
+    """The file may not account for a port yet: the sheet connects it. A sheet
+    that leaves one out is refused."""
+    whole = "ports: [U1.VDD, U2.VDD]"
+    assert REFERENCE.count(whole) == 1
+    short = REFERENCE.replace(whole, "ports: [U1.VDD]")
+    assert _rows(tmp_path / "file", REFERENCE, short) == [
+        {"net": "VDD", "change": "changed", "pins": ["U1.VDD", "U2.VDD"]}]
+    with pytest.raises(PlanRefused) as refused:
+        _rows(tmp_path / "sheet", short, REFERENCE)
+    assert [finding.code for finding in refused.value.findings] == ["ports_unaccounted"]
 
 
 def test_a_net_the_sheet_does_not_draw_is_removed_with_the_files_pins(tmp_path):

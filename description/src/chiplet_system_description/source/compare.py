@@ -173,13 +173,14 @@ def _with_devices(given: Readable, devices: Optional[PackageDevices]) -> Source:
     return source
 
 
-def _planned(path: Readable, *, sheet_base: bool, unplaced: bool = False,
+def _planned(path: Readable, *, sheet_base: bool, unplaced: bool = False, unwired: bool = False,
              devices: Optional[PackageDevices] = None):
-    """The source, its plan and the nets that plan names. A refusal is
+    """The source, its plan and the nets that plan names. With ``unwired`` a
+    port the file does not account for is on no net. A refusal is
     :class:`~.plan.PlanRefused`, which is a :class:`SourceError`."""
     source = _read(path)
     topology, nets = planned_nets(source, unplaced=unplaced, sheet_base=sheet_base,
-                                  devices=devices)
+                                  unwired=None if unwired else frozenset(), devices=devices)
     return source, topology, nets
 
 
@@ -200,12 +201,12 @@ def _nets(doc: Mapping) -> Nets:
             for row in (doc.get("netlist") or {}).get("nets") or []}
 
 
-def _connections(path: Readable, *, sheet_base: bool = False,
+def _connections(path: Readable, *, sheet_base: bool = False, unwired: bool = False,
                  devices: Optional[PackageDevices] = None) -> _Side:
     """The file at ``path`` as connections, from its plan with the unplaced
     opt-in: the nets the elaborator would draw, and what reaches them."""
     source, topology, planned = _planned(path, sheet_base=sheet_base, unplaced=True,
-                                         devices=devices)
+                                         unwired=unwired, devices=devices)
     nets: Nets = {net.name: (net.net_class, net.endpoints) for net in planned}
     # A tie or a supply the planner recorded as leaving the carrier. The name
     # is the one the planner gave the tie, not one rebuilt from the pad.
@@ -273,13 +274,12 @@ def net_changes(sheet: Readable, source: Readable, *,
     joining net's row; a rail always has its own. Either may be a
     :class:`Source` already read, such as the text an importer would write
     read at the file's path, so die folders resolve as the file's. A file with
-    carrier devices is read with ``devices``, its package's. Either
-    file failing to read raises its :class:`SourceError`."""
-    # The file is the sheet's base: a blank sheet's file may leave the ports
-    # a bus would take to the sheet. Only refusals differ; a whole file's
-    # nets are the same read either way.
-    got, ref = (_connections(side, sheet_base=True, devices=devices)
-                for side in (sheet, source))
+    carrier devices is read with ``devices``, its package's. A port
+    ``source`` does not account for yet is on no net there, since the sheet is
+    what connects it. Any other fault of either file raises its
+    :class:`SourceError`."""
+    got = _connections(sheet, sheet_base=True, devices=devices)
+    ref = _connections(source, unwired=True, devices=devices)
     mine, theirs = _port_nets(got), _port_nets(ref)
     on_mine = {pin for pins in mine.values() for pin in pins}
     on_theirs = {pin for pins in theirs.values() for pin in pins}
