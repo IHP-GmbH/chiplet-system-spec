@@ -104,8 +104,9 @@ ABSENT = object()
 VALUES = (PASS, NOT_NEEDED, FAIL, NOT_CHECKED, XOR_DIFFERS, XOR_TIMEOUT, None, True, 1,
           "PASS", "pass ", ABSENT)
 VERSIONS = (CHECKS_VERSION, CHECKS_VERSION_NOT_CHECKED, None, "1.2", 1.1)
-COUNTED_VIEWS = ("state_gds", "fill_flattened")
-OTHER_VIEWS = ("masters_unified", None)
+ADMISSION_VIEWS = ("state_gds", "fill_flattened")
+RENAMED_VIEWS = ("masters_renamed", "fill_flattened+masters_renamed")
+OTHER_VIEWS = ("masters_unified", *RENAMED_VIEWS, None)
 TREES = (GF180_TREE, SG13G2_TREE, "0" * 64)
 
 
@@ -158,7 +159,7 @@ def _block(view, tree, run_checks):
 
 
 def _admission_cases():
-    for view in COUNTED_VIEWS:
+    for view in ADMISSION_VIEWS:
         for tree in TREES:
             for run_checks in _run_checks(view):
                 for version in VERSIONS:
@@ -166,7 +167,7 @@ def _admission_cases():
 
 
 def _gate_cases():
-    for view in COUNTED_VIEWS + OTHER_VIEWS + (ABSENT,):
+    for view in ADMISSION_VIEWS + OTHER_VIEWS + (ABSENT,):
         for tree in TREES + (None, ["list"], ABSENT):
             for run_checks in _run_checks(view if isinstance(view, str) else None):
                 for version in VERSIONS:
@@ -223,7 +224,7 @@ def test_letting_ports_go_moves_the_gate_only_where_admission_lets_them_go():
     (CHECKS_VERSION_NOT_CHECKED, ["list"], False),
 ])
 def test_not_checked_counts_only_for_ports_under_1_1_over_a_listed_tree(version, tree, counts):
-    for view in COUNTED_VIEWS:
+    for view in ADMISSION_VIEWS:
         for may in (True, False):
             lvs = {"view": view, "deck_tree_sha256": tree,
                    "run_checks": _set(_passing(view), "ports", NOT_CHECKED)}
@@ -238,7 +239,8 @@ def test_not_checked_counts_only_for_ports_under_1_1_over_a_listed_tree(version,
 
 def test_view_xor_passes_on_not_needed_only_over_the_state_layout():
     for view, passing, other in (("state_gds", NOT_NEEDED, PASS),
-                                 ("fill_flattened", PASS, NOT_NEEDED)):
+                                 *((view, PASS, NOT_NEEDED)
+                                   for view in ("fill_flattened", *RENAMED_VIEWS))):
         for may in (True, False):
             lvs = {"view": view, "run_checks": _passing(view)}
             assert lvs["run_checks"]["view_xor"] == passing

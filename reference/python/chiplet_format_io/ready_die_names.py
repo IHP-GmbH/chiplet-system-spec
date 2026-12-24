@@ -344,10 +344,14 @@ LVS_UNREADABLE = "unreadable"
 #: leaves green as it was.
 LVS_NOT_RUN = "not_run"
 #: Every comparison view that normalization can prove, named as its receipt
-#: names it: the fill expansion, the unification of the duplicate masters a
-#: stream-out name collision left, both passes, and the state layout itself when
-#: neither changed anything. The vocabulary is closed on purpose: a verdict over
-#: a view nobody here knows is not a verdict this format can read.
-LVS_VIEWS = ("fill_flattened", "fill_flattened+masters_unified",
+#: names it: the fill expansion, what was done to the masters a stream-out name
+#: collision left under a suffixed name, both passes, and the state layout
+#: itself when neither changed anything. ``masters_unified`` says that a copy
+#: was joined with the master it duplicates, whether or not another cell was
+#: also given its name back; ``masters_renamed`` says that cells were given
+#: their names back and none was joined. The vocabulary is closed on purpose: a
+#: verdict over a view nobody here knows is not a verdict this format can read.
+LVS_VIEWS = ("fill_flattened", "fill_flattened+masters_renamed",
+             "fill_flattened+masters_unified", "masters_renamed",
              "masters_unified", "state_gds")
 LVS_VIEW_UNRECORDED = "unrecorded"

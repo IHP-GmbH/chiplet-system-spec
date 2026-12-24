@@ -92,7 +92,7 @@ preserved, and `allow_unicode=True`. This is semantic, not byte-exact to the GPL
 ### Intermediate documents
 
 A document carrying `_metadata.finalize_required: true` is an intermediate file that still needs
-its finalizer (for example, `hyp_to_gds --update-chiplet-file`). On read, such a document is
+its finalizer (for example, `hyp-to-gds --update-chiplet-file`). On read, such a document is
 refused by default; pass `allow_intermediate=True` to load it anyway. Writing an intermediate
 document is always permitted (`dump`/`dumps` validate with intermediates allowed).
 
