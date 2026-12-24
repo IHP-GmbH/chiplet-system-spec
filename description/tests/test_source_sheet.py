@@ -9,6 +9,7 @@ Tests assert codes, never messages.
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -42,11 +43,11 @@ class Run:
         self.design = cfio.dumps(elaborate(system))
         self.case = Case(tmp_path / "run", self.design, pins=PADS)
 
-    def edits(self, design=None):
+    def edits(self, design=None, note=None):
         self.case.form_path.write_text(json.dumps(self.case.form, indent=2))
         return schematic_edits(self.path.read_bytes(), path=self.path, resolver=Resolver(),
                                form=self.case.form_path,
-                               design=(design or self.design).encode("utf-8"))
+                               design=(design or self.design).encode("utf-8"), note=note)
 
     def refusal(self, design=None):
         with pytest.raises(EditRefused) as info:
@@ -81,6 +82,24 @@ def test_a_rail_gaining_a_port_keeps_its_line_and_comment(tmp_path):
                            Delete("rails", "VDD_ECHO"))
     assert ("    - {name: VDD, class: power, ports: [U1.VDD, U2.VDD]}   # the driver's core\n"
             "    - {name: VSS,") in run.patched()
+
+
+@pytest.mark.parametrize("limit, said", [
+    ("ir_drop_limit_percent: 5, ", [
+        "Rail VDD_ECHO is removed from the file, and its voltage drop limit goes with it "
+        "(ir_drop_limit_percent: 5). Its pins are now on VDD. If the limit is meant for these "
+        "pins, add it to that rail."]),
+    ("", []),
+])
+def test_a_limit_lost_with_a_joined_rail_is_said(tmp_path, limit, said):
+    text = SPLIT_RAIL.replace("{name: VDD_ECHO, class: power, ",
+                              "{name: VDD_ECHO, class: power, volts: 1.2, " + limit)
+    head = re.search(r'format_version: "[^"]+"', text).group()
+    run = Run(tmp_path, text.replace(head, 'format_version: "1.8"'))
+    run.case.move("U2", "PAD_VDD_0", "VDD")
+    notes = []
+    assert Delete("rails", "VDD_ECHO") in run.edits(note=notes.append)
+    assert notes == said
 
 
 def test_a_rail_renamed_on_the_sheet_renames_the_rail(tmp_path):

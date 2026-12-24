@@ -22,7 +22,8 @@ volts where both files declare one, each rail's routing requirement where
 either states one (a width the other lacks routes another way), and how many
 external pads reach each net.
 Placement, rotation, carrier size, which edge a pad is on and its order there,
-fill keep-out, method and thickness are left out, so a classic file placed by
+fill keep-out, method and thickness are left out, and so are the current of a die
+and the voltage drop limit of a rail (format 1.8), which route nothing, so a classic file placed by
 ``packaging-flow place``, or not placed yet, equals the reference it was drawn
 from when it connects the same pins and its rails state the same requirements
 (the sheet shows none; a re-import carries the file's own).

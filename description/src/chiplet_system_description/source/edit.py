@@ -79,7 +79,7 @@ from .patch import (
     refuse_unhandled_entries,
 )
 from .lanes import read_lanes
-from .lift import Policy, Rail, Wanted, item_edits
+from .lift import Policy, Rail, Wanted, item_edits, lost_limits
 from .plan import Plan, plan, tie_net
 from .plan_entries import PackageDevices
 from .scalars import quantized
@@ -479,7 +479,7 @@ class _Lift:
             rails={name: Rail(net_class, None, [self.text(p) for p in ports])
                    for name, (net_class, ports) in rails.items()},
             pairs=links, alone=ranked(alone), open=ranked(open_),
-            held=frozenset(self.sheet.held), renamed=self.sheet.renamed)
+            held=frozenset(self.sheet.held))
         return item_edits(self.source, wanted, self.policy)
 
 
@@ -563,9 +563,10 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
     other kind than ``design`` says is refused (``sheet_kind``). ``previous``
     is the form that produced the current source, passed on to a classic sheet.
     On a blank or generated sheet it is refused (``sheet_kind``). ``note``
-    is passed on to a classic sheet: it gets each line about what the file
-    keeps against the sheet (a placed die's place when its folder changes, a
-    pad's edge), as :func:`classic_edits` gives them. ``devices``, the carrier
+    gets a line for each removed rail that stated a voltage drop limit, and on a
+    classic sheet also each line about what the file keeps against the sheet (a
+    placed die's place when its folder changes, a pad's edge), as
+    :func:`classic_edits` gives them. ``devices``, the carrier
     devices of the file's package, is passed on to a classic sheet too: no other
     sheet reads a file that has them.
     """
@@ -619,6 +620,8 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
     edits = _Lift(source, topology, sheet, blank=blank).run()
     if edits:
         _prove_sheet(patch_system(data, edits).text, path, resolver, old_design, sheet.nets)
+    for line in lost_limits(source, edits) if note is not None else ():
+        note(line)
     return edits
 
 

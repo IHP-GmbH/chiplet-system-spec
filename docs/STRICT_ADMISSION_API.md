@@ -1,6 +1,6 @@
 # Strict admission library capability
 
-`chiplet_format_io.die_contract.STRICT_ADMISSION_API_VERSION` is the integer `4`.
+`chiplet_format_io.die_contract.STRICT_ADMISSION_API_VERSION` is the integer `5`.
 It identifies the reviewed strict reader boundary, not a new document field,
 schema version, physical qualification or authenticated provenance receipt.
 
@@ -229,6 +229,29 @@ under revision 4. A `1.3` document is read element by element as `1.2` was, the
 every verdict. When revision 4 shipped no producer stamped `1.2`, so the move
 reached the ledger's fixtures and no die anyone had built.
 
+Revision 5 moves the accepted minor to `1.3` and reads the current of a supply
+domain: `avg_amps`, `peak_amps` and `basis` in an entry of `supply_domains`, on
+power and ground domains alike. The schema holds the shape (both currents above
+0; `basis` one of `assumed` and `stated`, beside `avg_amps` always; `peak_amps`
+only beside `avg_amps`), and the reader refuses a `peak_amps` below `avg_amps`
+and a number that is not finite. The rules of the three keys are also one
+function, `chiplet_format_io.supply_current_refusal`, since the system
+description's raw contract reader runs no schema and a source `.chiplet` states
+the same keys. Above the floor a `basis` this reader does
+not know, or one of the keys without the one it needs here, is reported as
+ignored and the domain reads as one that states no current. It is never read as
+a current on another basis than the one written. Its numbers are still checked
+there: one that is not a finite number above 0, or a `peak_amps` below
+`avg_amps`, is refused whatever the basis.
+
+The verdicts that move are the same three classes, on a document stamped `1.3`,
+with one more: a `1.3` document whose current breaks a rule was admitted by
+revision 4, which ignored the keys, and is refused by revision 5. A `1.4`
+document is read element by element as `1.3` was. Documents stamped `1.2` or
+below keep every verdict, which the ledger's test holds row against row; one
+that carries a current was refused for a key its minor does not define, and
+still is.
+
 Strict consumers should require a supported capability revision as well as the
 `chiplet-format-io[strict]` dependency and the qualified package/source
 identity. A consumer should accept exactly the revisions it was written against:
@@ -244,7 +267,8 @@ this reader does not know is admitted under revision 2 and refused whole under
 revision 3. A consumer that accepts both revisions is accepting both answers, so
 it widens because it can live with either, never by default. Revision 4 is the
 same window one minor on: the consumers that pin `{3}` widen to `{3, 4}` while
-the reader move is in flight and close to `{4}` once they ship it. Earlier
+the reader move is in flight and close to `{4}` once they ship it. Revision 5 is
+the same again: `{4}` widens to `{4, 5}` before the reader reaches them. Earlier
 development commits exposed `bind` and `admit_component` under the same package
 version without the complete boundary; those callable names or a package version
 alone cannot discriminate them. Missing/unsupported capability must not silently
@@ -253,6 +277,6 @@ not successful admission. This marker does not authenticate arbitrary code that
 copies it; freeze and qualify the actual distribution at execution.
 
 Ordinary legacy readers need not import this optional strict API. The die
-contract document version moves to `1.1` with revision 3 and to `1.2` with
-revision 4, additively and in the die contract only; this library marker changes
+contract document version moves to `1.1` with revision 3, to `1.2` with
+revision 4 and to `1.3` with revision 5, additively and in the die contract only; this library marker changes
 no assembly or sidecar format.

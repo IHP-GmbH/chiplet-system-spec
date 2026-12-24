@@ -239,8 +239,8 @@ def test_the_same_sheet_read_again_keeps_a_die_s_admission(tmp_path):
 
 def test_the_same_sheet_read_again_keeps_a_rail_s_routing_requirement(tmp_path):
     """The sheet does not show a rail's width (format 1.5): read again, a rail
-    it still names keeps the key and its stamp. A rail renamed on the sheet is
-    another rail to the file, so the width is not carried to it."""
+    it still names keeps the key and its stamp, and so does a rail renamed on
+    the sheet (``test_rail_rename.py`` holds the rule)."""
     d = two_die(tmp_path)
     d.write()
     _place(d)
@@ -254,7 +254,7 @@ def test_the_same_sheet_read_again_keeps_a_rail_s_routing_requirement(tmp_path):
         if item["name"] == "GND":
             item["name"] = "VSS"
     renamed = d.write()
-    assert "{name: VSS, class: ground, ports:" in renamed and "width_um" not in renamed
+    assert renamed == text.replace("GND", "VSS")
 
 
 BUS = '    - {ends: [U1, U2], ports: ["d2d_f[0..2]", "d2d_r[0..1]"], net_suffix: _n}\n'

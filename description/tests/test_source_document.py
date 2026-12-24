@@ -333,14 +333,14 @@ def test_routing_requirement_lines(old, new, needle, line, index, vendored, vers
 def test_a_rail_key_from_a_newer_minor_is_skipped_with_a_note():
     """The promise of a minor: a reader skips what it does not know. At or
     below the minor this reader implements, an unknown key is still refused."""
-    newer = V12.replace('format_version: "1.2"', 'format_version: "1.8"').replace(
+    newer = V12.replace('format_version: "1.2"', 'format_version: "1.9"').replace(
         'volts: 1.2,', 'volts: 1.2, tolerance: 0.05,')
     source, findings = check_text(newer)
     assert [(f.line, f.note) for f in findings] == [(20, True)]
-    assert "key 'tolerance' is not in format 1.7" in findings[0].message
+    assert "key 'tolerance' is not in format 1.8" in findings[0].message
     assert loads_source(newer).notes == tuple(findings)
     assert source.rails[0].volts == 1.2
-    current = newer.replace('format_version: "1.8"', 'format_version: "1.2"')
+    current = newer.replace('format_version: "1.9"', 'format_version: "1.2"')
     assert _one(current, "unknown key 'tolerance'") == [20]
     with pytest.raises(SourceError):
         loads_source(current)
@@ -348,14 +348,14 @@ def test_a_rail_key_from_a_newer_minor_is_skipped_with_a_note():
 
 @pytest.mark.filterwarnings("ignore:format_version")
 def test_a_system_key_from_a_newer_minor_is_skipped_with_a_note():
-    newer = V12.replace('format_version: "1.2"', 'format_version: "1.8"').replace(
+    newer = V12.replace('format_version: "1.2"', 'format_version: "1.9"').replace(
         "  alone:\n", "  probes: {count: 2}\n  alone:\n")
     source, findings = check_text(newer)
     assert [(f.note, f.message) for f in findings] == [
-        (True, "system: key 'probes' is not in format 1.7, which this reader implements; "
+        (True, "system: key 'probes' is not in format 1.8, which this reader implements; "
                "skipped")]
     assert len(source.alone) == 2
-    current = newer.replace('format_version: "1.8"', 'format_version: "1.2"')
+    current = newer.replace('format_version: "1.9"', 'format_version: "1.2"')
     assert len(_one(current, "system: unknown key 'probes'")) == 1
 
 

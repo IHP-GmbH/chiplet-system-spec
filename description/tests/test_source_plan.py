@@ -36,6 +36,7 @@ from chiplet_system_description import (
 from chiplet_system_description._cfio import cfio
 from chiplet_system_description.source import SourceError, read_source, supply_pins
 from chiplet_system_description.source.elaborate import elaborate_source
+from chiplet_system_description.source.inventory import InventoryError, read_die_folder
 from chiplet_system_description.source.check import paste_block, run as check_run
 from chiplet_system_description.source.plan import collapse, plan
 
@@ -100,6 +101,7 @@ TIER_1_CODES = {
     "ground_rail_reaches_supply", "rail_volts_mixed", "rail_volts_mismatch",
     "rail_volts_not_checked", "rail_not_external", "net_name_repeated", "die_off_carrier",
     "die_overlap", "thickness_not_given", "ports_unaccounted", "die_folder_refused",
+    "power_domain_unknown",
     # plan_entries.py, through the planner's finding
     "terminal_unknown", "package_not_given", "device_unknown", "parameter_unknown",
     # admission.py and elaborate.py
@@ -666,8 +668,12 @@ def test_a_contract_s_terminals_that_are_not_a_list_name_no_domain(tmp_path):
     assert _read(path).findings == ()
 
 
+def _drawn(**current):
+    return {"VDD": {"volts": 3.3, **current}, "VSS": {"volts": 0}}
+
+
 @pytest.mark.parametrize("change, said", [
-    ({"version": "1.1"}, "supply_domains is a die contract 1.2 key, and this contract is '1.1'"),
+    ({"version": "1.1"}, "supply_domains needs die contract 1.2, and this contract says '1.1'"),
     ({"supply_domains": {"VDD": {"volts": "3.3"}, "VSS": {"volts": 0}}},
      "supply_domains is not {domain: {volts: number}}"),
     ({"supply_domains": {"VDD": {"volts": 3.3}, "AVDD": {"volts": 3.3}}},
@@ -675,6 +681,27 @@ def test_a_contract_s_terminals_that_are_not_a_list_name_no_domain(tmp_path):
      "no power or ground terminal"),
     ({"supply_domains": {"VDD": {"volts": 3.3}, "VSS": {"volts": 0.5}}},
      "supply domain 'VSS' is a ground domain at 0.5 volts; a ground domain is 0"),
+    ({"supply_domains": _drawn(avg_amps=0.1, basis="stated")},
+     "a current in supply_domains needs die contract 1.3, and this contract says '1.2'"),
+    ({"version": "1.2.9", "supply_domains": _drawn(avg_amps=0.1, basis="stated")},
+     "a current in supply_domains needs die contract 1.3, and this contract says '1.2.9'"),
+    ({"version": "1.1.0"}, "supply_domains needs die contract 1.2, and this contract says '1.1.0'"),
+    ({"version": "1.3", "supply_domains": _drawn(avg_amps=0, basis="stated")},
+     "supply domain 'VDD': avg_amps is 0; a current is a number of amperes above 0"),
+    ({"version": "1.3", "supply_domains": _drawn(avg_amps=0.1, peak_amps=-1, basis="stated")},
+     "supply domain 'VDD': peak_amps is -1; a current is a number of amperes above 0"),
+    ({"version": "1.3", "supply_domains": _drawn(avg_amps=0.1, peak_amps=0.05, basis="stated")},
+     "supply domain 'VDD': peak_amps 0.05 is below avg_amps 0.1; a peak is not below the average"),
+    ({"version": "1.3", "supply_domains": _drawn(peak_amps=0.1)},
+     "supply domain 'VDD': peak_amps stated without avg_amps; state the average current too"),
+    ({"version": "1.3", "supply_domains": _drawn(avg_amps=0.1)},
+     "supply domain 'VDD': avg_amps is stated without basis; write"),
+    ({"version": "1.3", "supply_domains": _drawn(avg_amps=0.1, basis="measured")},
+     "supply domain 'VDD': basis is 'measured'; write"),
+    ({"version": "1.3", "supply_domains": {**_drawn(avg_amps=0.1, basis="stated"),
+                                           "AVDD": {"volts": 3.3}}},
+     "supply_domains does not match the terminals' domains: AVDD named by no power or ground "
+     "terminal"),
 ])
 def test_a_contract_admission_refuses_for_its_domains_is_refused(tmp_path, change, said):
     path = write_source(tmp_path, VOLTED)
@@ -683,6 +710,48 @@ def test_a_contract_admission_refuses_for_its_domains_is_refused(tmp_path, chang
     contract = json.loads((echo / "die-contract.json").read_text(encoding="utf-8"))
     (echo / "die-contract.json").write_text(json.dumps({**contract, **change}), encoding="utf-8")
     assert _has(plan(read_source(path)), said) == [16]
+
+
+def _contract(folder, **change):
+    path = folder / "die-contract.json"
+    contract = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**contract, **change}), encoding="utf-8")
+    return read_die_folder(folder)
+
+
+def test_a_die_folder_reads_the_current_of_each_domain_that_states_one(tmp_path):
+    echo = write_die(tmp_path / "ECHO", "ECHO", ECHO, supply=U2_SUPPLY)
+    assert read_die_folder(echo).supply_currents == {}
+    states = _drawn(avg_amps=0.1, peak_amps=0.3, basis="assumed")
+    read = _contract(echo, version="1.3", supply_domains=states)
+    assert read.supply_currents == {"VDD": (0.1, 0.3, "assumed")}
+    assert read.supply_volts == {"VDD": 3.3, "VSS": 0}
+    states["VSS"].update(avg_amps=0.1, basis="stated")
+    assert _contract(echo, supply_domains=states).supply_currents["VSS"] == (0.1, None, "stated")
+
+
+def test_a_newer_contract_s_current_on_an_unknown_basis_is_no_current(tmp_path):
+    echo = write_die(tmp_path / "ECHO", "ECHO", ECHO, supply=U2_SUPPLY)
+    read = _contract(echo, version="1.4", supply_domains=_drawn(avg_amps=0.1, basis="measured"))
+    assert read.supply_currents == {} and read.supply_volts == {"VDD": 3.3, "VSS": 0}
+
+
+@pytest.mark.parametrize("stated, said", [
+    ({"avg_amps": float("nan")}, "avg_amps is nan"),
+    ({"avg_amps": 0.1, "peak_amps": 0.05}, "peak_amps 0.05 is below avg_amps 0.1"),
+    ({"peak_amps": -1}, "peak_amps is -1"),
+])
+def test_the_numbers_of_a_current_hold_on_a_basis_not_known_too(tmp_path, stated, said):
+    echo = write_die(tmp_path / "ECHO", "ECHO", ECHO, supply=U2_SUPPLY)
+    with pytest.raises(InventoryError, match=f"supply domain 'VDD': {said}"):
+        _contract(echo, version="1.4", supply_domains=_drawn(**stated, basis="measured"))
+
+
+@pytest.mark.parametrize("basis", ["", None, ["stated"], 3])
+def test_a_basis_that_is_no_name_is_refused_at_a_newer_minor_too(tmp_path, basis):
+    echo = write_die(tmp_path / "ECHO", "ECHO", ECHO, supply=U2_SUPPLY)
+    with pytest.raises(InventoryError, match="supply domain 'VDD': basis is"):
+        _contract(echo, version="1.4", supply_domains=_drawn(avg_amps=0.1, basis=basis))
 
 
 def _row(instance, pad, port, domain, rail, volts):
@@ -768,12 +837,12 @@ def test_the_source_elaborates_to_the_bytes_the_builder_gives(tmp_path):
 
 @pytest.mark.filterwarnings("ignore:format_version")
 def test_a_key_the_reader_skipped_reaches_the_elaboration_s_notes(tmp_path):
-    newer = SOURCE.replace('format_version: "1.1"', 'format_version: "1.8"').replace(
+    newer = SOURCE.replace('format_version: "1.1"', 'format_version: "1.9"').replace(
         "{name: VSS, class: ground,", "{name: VSS, class: ground, tolerance: 0.05,")
     path = write_source(tmp_path, newer)
     _, extras = elaborate_source(path, Resolver())
     assert checked(extras.notes) == (f"{path}:21: note: rails: key 'tolerance' is not in "
-                                     "format 1.7, which this reader implements; skipped",)
+                                     "format 1.8, which this reader implements; skipped",)
 
 
 def test_a_build_binding_in_the_flow_block_changes_nothing_the_source_says(tmp_path, monkeypatch):

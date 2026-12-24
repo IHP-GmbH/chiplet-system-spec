@@ -363,13 +363,13 @@ def test_the_1_3_reader_refuses_a_file_with_entries_at_its_root_key(tmp_path):
 
 
 def test_a_requires_reader_above_this_reader_is_refused(tmp_path):
-    # A file stamped 1.8 that states 1.8: the case this refusal is for.
+    # A file stamped 1.9 that states 1.9: the case this refusal is for.
     text = MACROS.replace('format_version: "1.6"\nrequires_reader: "1.6"',
-                          'format_version: "1.8"\nrequires_reader: "1.8"')
+                          'format_version: "1.9"\nrequires_reader: "1.9"')
     path = write_source(tmp_path, text)
     code, out = _check(path, "--package", str(_package(tmp_path)))
     assert code == 1
-    assert NEWER_READER.format(needed="1.8", implements="1.7") in out
+    assert NEWER_READER.format(needed="1.9", implements="1.8") in out
 
 
 def test_a_requires_reader_above_the_files_format_version_is_refused(tmp_path):

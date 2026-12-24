@@ -853,11 +853,11 @@ the marker, any caller that allows intermediate files still would.
 |-----|-------|
 | `carrier` | `technology`, `top_cell`, `size: [w, h]` in um (optional from 1.3) |
 | `registry` | interconnect registry root, relative to the file; absent means the consuming flow's own |
-| `dies` | one item per instance: `id`, `die` (the folder holding its contract, relative), `at: [x, y]` (die centre, canonical frame, um; optional from 1.3), `rotation` (0, 90, 180 or 270, default 0; never written without `at`), `method` (interconnect method id), `thickness` (um, as written; absent is 0.0), `admission` (optional, format 1.4: a relative `.json` holding the die's admission, see [Format 1.4](#format-14-a-dies-admission)) |
+| `dies` | one item per instance: `id`, `die` (the folder holding its contract, relative), `at: [x, y]` (die centre, canonical frame, um; optional from 1.3), `rotation` (0, 90, 180 or 270, default 0; never written without `at`), `method` (interconnect method id), `thickness` (um, as written; absent is 0.0), `admission` (optional, format 1.4: a relative `.json` holding the die's admission, see [Format 1.4](#format-14-a-dies-admission)), `power` (optional, format 1.8: the current the die draws, by supply domain, see [Format 1.8](#format-18-the-currents-of-a-die-and-the-voltage-drop-of-a-rail)) |
 | `macros` | format 1.6: one carrier device entry per line, `id`, `device`, `params`, `at`, `rotation` (see [Format 1.6](#format-16-carrier-device-entries)) |
 | `buses` | `ends: [inst, inst]`, `ports`, optional `net_prefix`, `net_suffix` |
 | `links` | `a`, `b` (port refs), optional `net` |
-| `rails` | `name`, `class` (`power` or `ground`), `volts` (optional, format 1.2: the rail's nominal supply in volts, a positive number, on a `power` rail only), `width_um`, `amps`, `current_density_ma_per_um` (optional, format 1.5, on a rail of either class: the width it is routed at in um, or the current in A with the density in mA/um it is drawn at, never both forms, see [Format 1.5](#format-15-a-rails-routing-requirement)), `ports` |
+| `rails` | `name`, `class` (`power` or `ground`), `volts` (optional, format 1.2: the rail's nominal supply in volts, a positive number, on a `power` rail only), `width_um`, `amps`, `current_density_ma_per_um` (optional, format 1.5, on a rail of either class: the width it is routed at in um, or the current in A with the density in mA/um it is drawn at, never both forms, see [Format 1.5](#format-15-a-rails-routing-requirement)), `ir_drop_limit_percent` (optional, format 1.8, on a rail of either class: the largest voltage drop allowed) and `power_rail` (optional, format 1.8, on a `ground` rail only: the power rail that limit is a percentage of; see [Format 1.8](#format-18-the-currents-of-a-die-and-the-voltage-drop-of-a-rail)), `ports` |
 | `alone` | port refs whose pads each get their own net |
 | `open` | port refs that get no net and no connection |
 | `external` | `profile` (a shipped profile name or a relative `.json`), `edges` (`north`, `south`, `west`, `east`, each at most once, each a list of port refs or rail names; optional from 1.3) |
@@ -872,8 +872,9 @@ ABOVE the minor it implements skips an item or `system` key it does not know and
 reports it,
 because the minor's promise is that a reader may skip it; at or below its own
 minor an unknown key is still refused. The keys are `rails[].volts` (1.2),
-`dies[].admission` (1.4), and `rails[].width_um`, `rails[].amps` and
-`rails[].current_density_ma_per_um` (1.5). Format 1.3 adds no `system` key: it adds the root key `unplaced` and lets
+`dies[].admission` (1.4), `rails[].width_um`, `rails[].amps` and
+`rails[].current_density_ma_per_um` (1.5), and `dies[].power`,
+`rails[].ir_drop_limit_percent` and `rails[].power_rail` (1.8). Format 1.3 adds no `system` key: it adds the root key `unplaced` and lets
 a source leave keys out, and a writer stamps `"1.3"` only when the file uses one
 of those, so the rule is the same one, the lowest minor the content needs.
 
@@ -932,8 +933,8 @@ tolerance, since they are nominal.
    so a source or a die from before 1.2 checks as it did.
 
 A die folder whose contract carries `supply_domains` that admission would refuse
-(a 1.0 or 1.1 contract, or one breaking a supply-domain rule of
-STRICT_ADMISSION_API.md revision 4, which `chiplet_format_io.supply_domains`
+(a 1.0 or 1.1 contract, a 1.2 contract that states a current, or one breaking a
+supply-domain rule of STRICT_ADMISSION_API.md revisions 4 and 5, which `chiplet_format_io.supply_domains`
 holds for both readers) is refused as unreadable. Rule 3 therefore meets only a pad the inventory serves as
 ground whose terminal the contract names as power. The Python reference gives
 the labels these checks rest on as
@@ -1694,6 +1695,80 @@ one.
 
 ---
 
+## Format 1.8: the currents of a die and the voltage drop of a rail
+
+A supply net that is connected and wide enough by a rule can still lose too much
+voltage between the pad that feeds it and the die that uses it. To check that, a
+tool needs the current each die draws and the drop that is allowed. From format
+1.8 a source can state both. The three keys are optional, and a source that
+writes none keeps its bytes and its stamp.
+
+| Key | Holds |
+|-----|-------|
+| `dies[].power` | a map from a supply domain of the die to its current: `avg_amps`, `peak_amps` (optional) and `basis` |
+| `rails[].ir_drop_limit_percent` | the largest voltage drop allowed on the rail, in percent; above 0 and at most 100 |
+| `rails[].power_rail` | on a `ground` rail only: the name of the power rail whose `volts` the limit is a percentage of |
+
+```yaml
+format_version: "1.8"
+# _metadata and assembly as in any source
+system:
+  # carrier and the other wiring as in any source
+  dies:
+    - {id: U1, die: dies/DRIVER, at: [1000, 2200], rotation: 90, method: cupillar_opt1, thickness: 750, power: {VDD: {avg_amps: 0.05, peak_amps: 0.12, basis: assumed}, VSS: {avg_amps: 0.05, basis: assumed}}}
+    - {id: U2, die: dies/ECHO, at: [1000, 1000], method: cupillar_opt1, thickness: 725.5}
+  rails:
+    - {name: GND, class: ground, ir_drop_limit_percent: 2.5, power_rail: VDD, ports: [U1.VSS, U2.VSS]}
+    - {name: VDD, class: power, volts: 1.2, ir_drop_limit_percent: 5, ports: [U1.VDD, U2.VDD]}
+```
+
+**The current of a die.** Die contract 1.3 states the current of each supply
+domain, with the same keys and the same rules
+([STRICT_ADMISSION_API.md](./STRICT_ADMISSION_API.md), revision 5). `power` is
+for a source that uses the die in a different way, or whose contract states no
+current.
+1. `avg_amps` is the sustained average current in A, leakage included. It is
+   above 0, on a ground domain too, where it is the current that returns. It is
+   not a worst case.
+2. `peak_amps` is the highest current in A, not below `avg_amps`. It says nothing
+   about how long the peak lasts, so it does not serve a heat or a spectrum
+   estimate.
+3. `basis` says where the numbers come from: `assumed` for an estimate, `stated`
+   for a value the owner of the die gives. It is required.
+4. An entry replaces the contract's whole entry for that domain, its `basis`
+   included. Nothing is merged, so a stated average is never read with an
+   assumed peak.
+5. A domain the contract does not name is refused by tier 1, with the domains it
+   has (`power_domain_unknown`). A contract from before 1.3 is no obstacle: it
+   names its domains and states no current.
+
+**The voltage drop of a rail.** On a power rail the limit is a percentage of the
+rail's own `volts`. A ground rail is 0 V, so its limit needs a reference:
+`power_rail` names a power rail of the same source. A name that is no rail, or
+that is a ground rail, is refused, and so is `power_rail` on a power rail. A
+`power_rail` with no limit beside it is legal and has no effect. A limit on a
+power rail with no `volts`, or on a ground rail with no `power_rail`, is legal
+too, so that a source can be written step by step; it is a percentage of nothing
+yet, and a tool that judges the drop says what is missing and gives no verdict.
+
+**What an edit does with them.** A schematic sheet does not show the three keys.
+An edit taken from a sheet leaves them as they are, and a rail that is renamed is
+renamed in every `power_rail` too. Removing a rail that a `power_rail` still
+names is refused with both names (`power_rail_removed`). A rail that keeps its
+name and none of its pins, as when two rails exchange their names or a new rail
+takes the old name of another, is refused when a limit is stated for it, against
+it, or for the rail whose pins it takes (`rail_limit_unclear`). A removed rail
+that stated a limit is named in a note, with the limit; a rail renamed along with
+any other change is one removed and one added. A die moved to another
+folder keeps its `power`, and tier 1 then refuses a domain the new contract does
+not have.
+
+**Who reads it.** The source reader checks the rules above and calculates nothing.
+A power analysis takes the currents and the limits, and reports the drop. A
+source reader before 1.8 skips the keys with a note. A flow that judges a supply
+from a source therefore requires a reader that knows them, as a flow that routes
+does for the keys of 1.5.
+
 ## YAML Formatting
 
 Both compact (flow) and expanded (block) styles are supported:
@@ -2011,3 +2086,4 @@ components:
 | 1.5 | 2026-10-30 | Added the optional routing requirement of a rail of the `system` block, on either class: `width_um`, or `amps` with `current_density_ma_per_um` (see [Format 1.5](#format-15-a-rails-routing-requirement)), written after `volts` and before `ports`. `amps` without the density, the density without `amps`, `width_um` beside either, and a value that is not a positive finite number are refused at every minor that has the keys. Each key carries its minor as schema data (`x-since` on the property, `SOURCE_KEY_SINCE`), so a source stamped below 1.5 that writes one is refused, and a writer stamps a source that writes one `"1.5"`; the schema states the same as an `allOf` branch on the stamp. The width a rail is routed at, its rounding and the cap of each layer are the router's; the format holds none of them. A source reader before 1.5 skips the keys with a note, which would route the rail narrow, so the consumer that routes from the source refuses such a reading. Readers implement 1.5, so a `"1.5"` document reads without a warning and `"1.6"` is the first that warns. No assembly key changed; an assembly is still stamped `"1.0"`. Reader release 1.20.0. |
 | 1.6 | 2026-12-20 | Added carrier device entries, `system.macros`, written after `dies` (see [Format 1.6](#format-16-carrier-device-entries)): each entry is a device of the technology package's `carrier_devices` (technology package 1.2), with its parameters, `at` and `rotation`; its terminals are port references in `links` and `rails`. A writer stamps the root key `requires_reader` on a source that holds an entry, so a reader before 1.6, whose root keys are closed, refuses the file rather than reading the carrier with its devices left out; a reader below the value refuses it too. Both keys carry their minor as schema data (`x-since`, `SOURCE_KEY_SINCE`) and the schema's `allOf` branch on the stamp. A source with no entry keeps its bytes, its stamp and its keys. Readers implement 1.6, so `"1.7"` is the first minor that warns. No assembly key changed. Reader release 1.34.0. |
 | 1.7 | 2026-12-23 | Added carrier devices to a design: a component of type `carrier_macro` with `device` and `params`, and `package_revision` on the interposer's technology (see [Format 1.7](#format-17-carrier-devices-in-a-design)). `position` places the centre of everything the device's cell draws, texts left out, rounded toward minus infinity to the manufacturing grid. The three keys carry their minor as schema data (`x-since`, `DESIGN_KEY_SINCE`) and in the schema's `allOf` branch on the stamp; a design stamped below 1.7 that holds one is refused. A design without a device keeps its bytes and its `"1.0"` stamp, and no source key changed. Readers implement 1.7, so `"1.8"` is the first minor that warns. Reader release 1.41.0. |
+| 1.8 | 2026-12-23 | Added the current of a die and the voltage drop a rail allows to the `system` block (see [Format 1.8](#format-18-the-currents-of-a-die-and-the-voltage-drop-of-a-rail)): `dies[].power`, by supply domain, with the keys and rules of die contract 1.3, and `rails[].ir_drop_limit_percent`, with `power_rail` on a ground rail. An entry of `power` replaces the contract's whole entry for that domain. Each key carries its minor as schema data (`x-since`, `SOURCE_KEY_SINCE`) and in the schema's `allOf` branch on the stamp; a source stamped below 1.8 that writes one is refused, and a writer stamps `"1.8"` only on a source that writes one. Readers implement 1.8, so `"1.9"` is the first minor that warns. No assembly key changed. Reader release 1.43.0. |
