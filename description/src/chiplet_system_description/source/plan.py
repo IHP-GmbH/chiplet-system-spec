@@ -219,11 +219,11 @@ class Plan:
         file's to state."""
         return tuple(f for f in self.refusals if f not in self.drawable)
 
-    def refusals_leaving(self, unwired: AbstractSet[str]) -> Tuple[Finding, ...]:
+    def refusals_leaving(self, unwired: Optional[AbstractSet[str]]) -> Tuple[Finding, ...]:
         """The refusals of a file that leaves the die ports ``unwired``
-        (``U1.CLK``) unaccounted on purpose: a finding that only says some of
-        them are unaccounted is not one."""
-        excused = [f for f, refs in self.unaccounted if refs <= unwired]
+        (``U1.CLK``, None for any port) unaccounted on purpose: a finding that
+        only says some of them are unaccounted is not one."""
+        excused = [f for f, refs in self.unaccounted if unwired is None or refs <= unwired]
         return tuple(f for f in self.refusals if f not in excused)
 
     @property
@@ -271,21 +271,23 @@ class PlanRefused(SourceError):
 
 
 def planned_nets(source: Source, *, unplaced: bool = False, sheet_base: bool = False,
-                 unwired: AbstractSet[str] = frozenset(),
+                 unwired: Optional[AbstractSet[str]] = frozenset(),
                  devices: Optional[PackageDevices] = None
                  ) -> Tuple[Plan, Tuple[PlannedNet, ...]]:
     """The nets :func:`plan` names, or :class:`PlanRefused` when it refuses.
 
     ``sheet_base`` keeps the refusals a blank sheet may leave undrawn out of
     the check (:attr:`Plan.sheet_base_refusals`), and ``unwired`` the ports
-    the file leaves unaccounted on purpose (:meth:`Plan.refusals_leaving`).
-    ``devices`` is the package's carrier devices, as :func:`plan` takes them.
+    the file leaves unaccounted on purpose, None for any port
+    (:meth:`Plan.refusals_leaving`); each is then on no net. ``devices`` is
+    the package's carrier devices, as :func:`plan` takes them.
     Nothing of the connectivity form is read here.
     """
     topology = plan(source, unplaced=unplaced, devices=devices)
     refusals = topology.sheet_base_refusals if sheet_base else topology.refusals
-    if unwired:
-        refusals = tuple(f for f in refusals if f in topology.refusals_leaving(unwired))
+    if unwired is None or unwired:
+        left = topology.refusals_leaving(unwired)
+        refusals = tuple(f for f in refusals if f in left)
     if refusals:
         raise PlanRefused(source.path, refusals)
     return topology, nets_of(topology)
