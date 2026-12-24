@@ -217,12 +217,12 @@ def test_a_source_may_leave_its_placement_open_from_1_3(mutate, says):
     events = []
     cfio.validate(data, allow_source=True, on_warn=events.append)
     assert events == []
-    data = _stamped(_source(), "1.8")
+    data = _stamped(_source(), "1.9")
     mutate(data)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         cfio.validate(data, allow_source=True, on_warn=events.append)
-    assert len(events) == 1 and "1.8" in events[0]
+    assert len(events) == 1 and "1.9" in events[0]
 
 
 @pytest.mark.parametrize("mutate, says", LEFT_OPEN)
@@ -459,3 +459,87 @@ def test_a_non_finite_value_read_from_yaml_is_refused():
         source = source.replace('format_version: "1.1"', 'format_version: "1.5"')
         with pytest.raises(cfio.SystemBlockError, match="width_um must be a positive, finite"):
             cfio.loads(source, allow_source=True)
+
+
+# --- format 1.8: the currents of a die and the voltage drop of a rail --------
+CURRENT = {"avg_amps": 0.1, "peak_amps": 0.3, "basis": "assumed"}
+#: Each key as (list, index, key, value): the ground rail is 0, the power rail 1.
+KEYS_1_8 = [("dies", 0, "power", {"VDD": CURRENT}),
+            ("rails", 1, "ir_drop_limit_percent", 5),
+            ("rails", 0, "power_rail", None)]
+
+
+def _stating(block, index, key, value, version="1.8"):
+    data = _stamped(_source(), version)
+    rails = data["system"]["rails"]
+    assert [r["class"] for r in rails[:2]] == ["ground", "power"]
+    data["system"][block][index][key] = rails[1]["name"] if key == "power_rail" else value
+    return data
+
+
+@pytest.mark.parametrize("case", KEYS_1_8, ids=[case[2] for case in KEYS_1_8])
+def test_each_key_of_1_8_is_refused_below_it_and_floors_the_writer(case):
+    path = f"system.{case[0]}[].{case[2]}"
+    assert cfio.SOURCE_KEY_SINCE[path] == "1.8"
+    for version in ("1.1", "1.7"):
+        with pytest.raises(cfio.SystemBlockError,
+                           match=re.escape(f"{path} is format 1.8; this source is stamped "
+                                           f"'{version}'")):
+            cfio.validate(_stating(*case, version=version), allow_source=True)
+    events = []
+    data = _stating(*case)
+    cfio.validate(data, allow_source=True, on_warn=events.append)
+    assert events == [] and cfio.content_format_floor(data) == "1.8"
+    low = _stating(*case, version="1.1")
+    again = cfio.loads(cfio.dumps(low, validate=False), allow_source=True)
+    assert again["format_version"] == "1.8" and again["system"] == low["system"]
+
+
+@pytest.mark.parametrize("entry, said", [
+    ({"peak_amps": 0.1}, "peak_amps stated without avg_amps"),
+    ({"basis": "stated"}, "basis stated without avg_amps"),
+    ({}, "avg_amps is missing; state the average current"),
+    ({"avg_amps": 0.1}, "avg_amps is stated without basis; write"),
+    ({"avg_amps": 0.1, "basis": "measured"}, "basis is 'measured'; write"),
+    ({"avg_amps": 0.1, "basis": ["stated"]}, "basis is ['stated']; write"),
+    ({"avg_amps": 0.1, "peak_amps": 0.05, "basis": "stated"},
+     "peak_amps 0.05 is below avg_amps 0.1; a peak is not below the average"),
+] + [({"avg_amps": value, "basis": "stated"},
+      f"avg_amps is {value!r}; a current is a number of amperes above 0")
+     for value in (0, -1, float("inf"), float("nan"), 10 ** 400, True, "0.1")])
+def test_a_die_s_current_that_breaks_its_rules_is_refused(entry, said):
+    data = _stating("dies", 0, "power", {"VDD": entry})
+    with pytest.raises(cfio.SystemBlockError, match=re.escape(f"power 'VDD': {said}")):
+        cfio.validate(data, allow_source=True)
+
+
+@pytest.mark.parametrize("power, said", [
+    ({}, "power is a mapping of one or more supply domains"),
+    ([], "power is a mapping of one or more supply domains"),
+    ({33: CURRENT}, "the supply domain 33 is not text"),
+    ({"VDD": 0.1}, "power 'VDD' must be a mapping with avg_amps and basis"),
+])
+def test_a_die_s_power_that_is_not_currents_by_domain_is_refused(power, said):
+    with pytest.raises(cfio.SystemBlockError, match=re.escape(said)):
+        cfio.validate(_stating("dies", 0, "power", power), allow_source=True)
+
+
+@pytest.mark.parametrize("value", [0, -5, 100.01, float("nan"), True, "5"])
+def test_a_voltage_drop_limit_is_a_percentage(value):
+    with pytest.raises(cfio.SystemBlockError, match="ir_drop_limit_percent must be a number above "
+                                                    "0 and at most 100"):
+        cfio.validate(_stating("rails", 0, "ir_drop_limit_percent", value), allow_source=True)
+
+
+def test_a_power_rail_is_a_power_rail_of_the_file_named_on_a_ground_rail():
+    data = _stating("rails", 0, "power_rail", None)
+    ground, power = data["system"]["rails"][:2]
+    for rail, named, said in (
+            (ground, "NONE", "power_rail names 'NONE', which is not a rail of this source"),
+            (ground, ground["name"], f"names {ground['name']}, which is not a power rail"),
+            (power, power["name"],
+             f"power_rail belongs on a ground rail, and {power['name']} is not one")):
+        trial = copy.deepcopy(data)
+        next(r for r in trial["system"]["rails"] if r["name"] == rail["name"])["power_rail"] = named
+        with pytest.raises(cfio.SystemBlockError, match=re.escape(said)):
+            cfio.validate(trial, allow_source=True)

@@ -383,7 +383,7 @@ IMPORTED = {
     "eda_views": {
         "CONTRACT": "die-contract.json",
         "CONTRACT_SCHEMA": "die-output-contract",
-        "CONTRACT_VERSION": "1.2",
+        "CONTRACT_VERSION": "1.3",
     },
 }
 

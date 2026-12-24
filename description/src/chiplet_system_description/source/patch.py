@@ -70,6 +70,7 @@ from .document import (
 )
 from .macros import entries_not_handled
 from .plan import collapse
+from .die_power import power_text
 from .rail_requirement import RAIL_REQUIREMENT_KEYS
 from .rows import _ExternalRows, flow_list, inserted_at_end, last_row
 from .scalars import (KEPT_AS_WRITTEN, exact, is_number, number, quantized, quote, same_exact,
@@ -377,8 +378,10 @@ def _value_text(block: str, key: str, value: Any) -> str:
         return str(int(value))
     if key in KEPT_AS_WRITTEN:
         return exact(value)
-    if key in RAIL_REQUIREMENT_KEYS:
+    if key in RAIL_REQUIREMENT_KEYS or key == "ir_drop_limit_percent":
         return number(value)
+    if key == "power":
+        return power_text(value)
     if key == "ports":
         return flow_list(ref_list(value) if block == "rails" else collapse(list(value)))
     if key == "ends":
@@ -458,6 +461,9 @@ class _Patcher(_ExternalRows):
         self.inserts: Dict[str, List[Tuple[str, str]]] = {}
         #: External rows written whole, by row (:class:`SetEntries`).
         self.whole_rows: Dict[str, Tuple[str, ...]] = {}
+        #: Rails an edit renames, old name to new; their entries follow in
+        #: :meth:`place_entries`.
+        self.renamed: Dict[str, str] = {}
         #: Parameters added to an entry that did not state them, by entry id.
         self.added_params: Dict[str, Dict[str, str]] = {}
         #: Each parameter an edit set, by (entry id, name).
@@ -465,6 +471,16 @@ class _Patcher(_ExternalRows):
 
     def change(self, block, item, field, old, new, line):
         self.changes.append(Change(block, item, field, old, new, line))
+
+    def no_aliases(self, what: str) -> None:
+        """Refuse ``what`` in a file that uses YAML aliases. A value held by
+        reference is another place's too, so writing it here would change both,
+        or land on the place that holds it."""
+        if any(isinstance(token, yaml.AliasToken) for token in yaml.scan(self.text)):
+            raise EditRefused([EditFinding(
+                "not_expressible", 0, None,
+                f"{what} cannot be written in a file that uses YAML "
+                "aliases (*name); write each value out where it is used")])
 
     # --- replace ------------------------------------------------------------
     def entry_param(self, edit: Replace) -> None:
@@ -478,13 +494,7 @@ class _Patcher(_ExternalRows):
         if not is_number(float(value) if isinstance(value, Decimal) else value):
             raise ValueError(f"macros: {edit.field} takes a number, not {value!r}")
         entry = self.doc.item("macros", edit.item)
-        if any(isinstance(token, yaml.AliasToken) for token in yaml.scan(self.text)):
-            # A value held by reference is another entry's too, so writing it here
-            # would change both, or land on the entry that holds it.
-            raise EditRefused([EditFinding(
-                "not_expressible", 0, None,
-                f"macros: {edit.item} {edit.field} cannot be written in a file that uses YAML "
-                "aliases (*name); write each value out where it is used")])
+        self.no_aliases(f"macros: {edit.item} {edit.field}")
         if (edit.item, name) in self.set_params:
             raise ValueError(f"macros: {edit.item} {edit.field} is set twice")
         self.set_params.add((edit.item, name))
@@ -579,10 +589,19 @@ class _Patcher(_ExternalRows):
             self.spans.put(after.end_mark.index, after.end_mark.index, f", {edit.field}: {new}")
         self.change(edit.block, edit.item, edit.field, old, new, line)
         if edit.block == "rails" and edit.field == "name":
-            for edge in self.doc.edges + ([self.doc.pins] if self.doc.pins else []):
-                for entry in edge.value:
-                    if entry.value == edit.item:
-                        self.token(entry, new)
+            self.no_aliases(f"rails: the new name of {edit.item}")
+            self.renamed[edit.item] = edit.value
+
+    def rename_power_rails(self) -> None:
+        """Each ``power_rail`` that names a renamed rail, under its new name."""
+        gone = self.deleted.get("rails", set())
+        for (block, name), item in self.doc.items.items():
+            node = _get(item, "power_rail") if block == "rails" and name not in gone else None
+            if node is not None and node.value in self.renamed:
+                new = scalar(self.renamed[node.value])
+                self.change("rails", name, "power_rail", self.written(node), new,
+                            item.start_mark.line + 1)
+                self.token(node, new)
 
     def set_size(self, edit: SetSize) -> None:
         """Set the carrier's size, or add it after ``top_cell`` when absent."""
@@ -716,8 +735,7 @@ class _Patcher(_ExternalRows):
 
 def _restamp(patcher: "_Patcher", before, name: str) -> None:
     """Set the stamp to the lowest minor the patched content needs, when the
-    edits added content of a higher minor than the stamp (a rail's ``volts`` or
-    routing requirement),
+    edits added content of a higher minor than the stamp (a rail's ``volts``, say)
     or took away what needed more (placing an unplaced source); else it stays
     as the author wrote it. The content is read once, under the highest minor
     this reader implements, to learn what it needs; content that does not read
@@ -768,6 +786,7 @@ def patch_system(data: bytes, edits: Sequence[Edit], *, name: str = "system.chip
     patcher.place_params()
     patcher.place_inserts()
     patcher.place_entries()
+    patcher.rename_power_rails()
     patcher.drop_empty_blocks()
     if patcher.spans.apply(text) == text:
         return Patch(data, "", sha, ())

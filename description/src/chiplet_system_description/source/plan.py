@@ -62,6 +62,7 @@ from .document import (
     ref_text,
 )
 from .admission import read_admissions
+from .die_power import unknown_domains
 from .geometry import die_box, overlaps, turned
 from .inventory import DieFolder, InventoryError, InventoryPort, read_die_folder
 from .scalars import scalar
@@ -981,6 +982,8 @@ def plan(source: Source, *, unplaced: bool = False,
         for ref in item.refs:
             planner.port(ref, item.line, "open")
     planner.nets_unique(links, ties, supplies)
+    for die, refusal in unknown_domains(source.dies, planner.folders, planner.broken):
+        planner.finding(die.line, refusal, code="power_domain_unknown")
     planner.rails_escape()
     planner.placement()
     planner.unplaced(note=unplaced)

@@ -250,7 +250,35 @@
                         "type": "number",
                         "minimum": 0,
                         "description": "The domain's nominal supply in volts: 0 for a ground domain, above 0 for a power domain."
+                    },
+                    "avg_amps": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "description": "Since 1.3, optional. The current the die draws from this domain in amperes, as a sustained average with leakage included; on a ground domain, the current it returns. It is not a worst case. Stated with basis, always."
+                    },
+                    "peak_amps": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "description": "Since 1.3, optional, and only beside avg_amps. The highest current the die draws from this domain in amperes, not below avg_amps, which the reader holds. It states no duration, so it does not serve an estimate of heat or of a spectrum."
+                    },
+                    "basis": {
+                        "enum": [
+                            "assumed",
+                            "stated"
+                        ],
+                        "description": "Since 1.3, required beside avg_amps and refused without it. Where the currents come from: stated when the die's owner states them for this die, assumed for any other number, an estimate or a placeholder included."
                     }
+                },
+                "dependentRequired": {
+                    "avg_amps": [
+                        "basis"
+                    ],
+                    "basis": [
+                        "avg_amps"
+                    ],
+                    "peak_amps": [
+                        "avg_amps"
+                    ]
                 }
             },
             "description": "Since 1.2, optional. The voltage of each supply domain the terminals name, stated once per domain. When present, its keys are exactly the supply_domain values of the power and ground terminals; a ground domain is 0, a power domain is above 0, and no domain is named by both a power and a ground terminal. Those rules span keys, so the reader holds them, not this schema."

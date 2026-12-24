@@ -13,10 +13,11 @@ sheet edits it (:mod:`.source.lift`): an item the sheet draws as the file has
 it keeps its bytes and its comment, a changed item is edited in place (a die's
 folder, method or thickness, a rail's class, volts or ports, a link's net), an
 item the sheet no longer draws is deleted, and a new item goes after the last
-item of its block. A rail under a new name is another rail. A die-to-die link
-is a links line, or a buses line or a range of links where the file already
-writes one: such a line stays while the sheet draws every lane of it under its
-net names; otherwise it goes and the lanes the sheet still draws are written
+item of its block. A rail that only changed its name keeps its line and its
+entry; one that changed more is another rail. A die-to-die link is a links
+line, or a buses line or a range of links where the file already writes one:
+such a line stays while the sheet draws every lane of it under its net names;
+otherwise it goes and the lanes the sheet still draws are written
 as links. New items come in the sheet's order: dies by id, links by net name,
 rails by name (their ports by die, then as the die's inventory names them),
 open lines likewise, external entries by ``EXT_PAD`` designator, every name in
@@ -50,7 +51,7 @@ from .connectivity import EXT_PAD, SchematicImportRefused
 from .errors import SystemSpecError
 from .source.document import EDGES, Source, check_text, entry_text, ref_text
 from .source.elaborate import Resolver
-from .source.lift import Policy, Rail, Wanted, item_edits, rotated
+from .source.lift import Policy, Rail, Wanted, item_edits, lost_limits, rotated
 from .source.patch import (
     ENTRY_PARAM,
     Edit,
@@ -64,15 +65,13 @@ from .source.patch import (
 )
 from .source.plan import PlanRefused, planned_nets
 from .source.plan_entries import PackageDevices
-from .source.rail_requirement import RailRequirement
 from .source.unplaced import PLACE
 
 #: How a classic sheet edits its project file (:func:`.source.lift.item_edits`):
 #: the dies and every field of a rail follow the sheet; a bus or a range of
 #: links the sheet no longer draws lane for lane under its net names goes, and
 #: the lanes it still draws become links; an open port is a line of its own.
-#: A classic sheet has no ``alone`` ports, so the block empties, and renames no
-#: rail: a rail under a new name is another rail.
+#: A classic sheet has no ``alone`` ports, so the block empties.
 _POLICY = Policy(dies="sheet", rails="whole", lines="rewrite", refs="each",
                  phrases={"edit": "the sheet"})
 
@@ -81,9 +80,8 @@ def _wanted(source: Source, sheet: ClassicSheet) -> Wanted:
     """What each block should hold, as the sheet draws it. The same id is the
     same die: a die the sheet still draws under its id keeps its place,
     rotation and admission whatever its folder, method or thickness. A rail
-    the sheet still names keeps its routing requirement: the sheet shows
-    neither. A rail renamed on the sheet is another rail to the file, so its
-    requirement is not carried."""
+    the sheet still names, or only renamed (:func:`.source.lift.renamed_rails`),
+    keeps its line, and with it every key the sheet does not show."""
     have = {d.id: d for d in source.dies}
     turned = rotated(source)
     dies = []
@@ -95,12 +93,8 @@ def _wanted(source: Source, sheet: ClassicSheet) -> Wanted:
                      ("rotation", was.rotation if placed and die.id in turned else None),
                      ("method", die.method), ("thickness", die.thickness),
                      ("admission", was.admission if was is not None else None)))
-    stated = {rail.name: rail.requirement for rail in source.rails if rail.requirement}
-    rails = {}
-    for rail in sheet.rails:
-        ports = [ref_text(r) for r in rail.ports]
-        rails[rail.name] = Rail(rail.net_class, rail.volts, ports,
-                                tuple(stated.get(rail.name, RailRequirement())._asdict().items()))
+    rails = {rail.name: Rail(rail.net_class, rail.volts, [ref_text(r) for r in rail.ports])
+             for rail in sheet.rails}
     pairs = {frozenset({ref_text(link.a), ref_text(link.b)}):
              (ref_text(link.a), ref_text(link.b), link.net) for link in sheet.links}
     return Wanted(rails=rails, pairs=pairs, alone=[], open=[ref_text(r) for r in sheet.open],
@@ -116,16 +110,22 @@ def _folder_notes(source: Source, sheet: ClassicSheet) -> List[str]:
             if die.id in have and have[die.id].at is not None and have[die.id].die != die.die]
 
 
-def _rows(source: Source, sheet: ClassicSheet) -> Tuple[List[Edit], List[str]]:
+def _rows(source: Source, sheet: ClassicSheet,
+          renamed: Mapping[str, str]) -> Tuple[List[Edit], List[str]]:
     """The external rows the sheet's pads ask for, against the file's, and a
     note for each pad whose ``Edge`` the file overrides. An entry the file has
     on an edge keeps that edge, its die placed or not, whatever the sheet's
-    ``Edge`` says; a sheet that draws the pad draws its die."""
+    ``Edge`` says; a sheet that draws the pad draws its die. The file's entries
+    are read under the names the sheet gives its rails (``renamed``), so a rail
+    that only changed its name keeps its entry, which the rename rewrites."""
     external = source.external
-    have = {edge.edge: [entry_text(e) for e in edge.entries]
-            for edge in (external.edges if external else ())}
-    waiting = [entry_text(e) for e in source.unplaced.pins] if source.unplaced else []
-    held_on = {entry: edge for edge, entries in have.items() for entry in entries}
+
+    def entries(refs) -> List[str]:
+        return [renamed.get(text, text) for text in map(entry_text, refs)]
+
+    have = {edge.edge: entries(edge.entries) for edge in (external.edges if external else ())}
+    waiting = entries(source.unplaced.pins) if source.unplaced else []
+    held_on = {entry: edge for edge, row in have.items() for entry in row}
     rows: Dict[str, List[str]] = {edge: [] for edge in EDGES}
     unplaced: List[str] = []
     notes: List[str] = []
@@ -169,10 +169,13 @@ def _edits(source: Source, sheet: ClassicSheet) -> Tuple[Tuple[Edit, ...], List[
             "not_expressible", 0, None,
             f"The sheet draws {len(sheet.pads)} {EXT_PAD}(s) and the project file has no external "
             "block to hold them; add one with its profile (external: {profile: ...}).")])
-    rows, edge_notes = _rows(source, sheet)
+    items = item_edits(source, _wanted(source, sheet), _POLICY)
+    renamed = {edit.item: edit.value for edit in items if isinstance(edit, Replace)
+               and (edit.block, edit.field) == ("rails", "name")}
+    rows, edge_notes = _rows(source, sheet, renamed)
     values = tuple(Replace("macros", v.id, ENTRY_PARAM + v.name, v.value) for v in sheet.values)
-    return (item_edits(source, _wanted(source, sheet), _POLICY) + tuple(rows) + values,
-            _folder_notes(source, sheet) + edge_notes)
+    return (items + tuple(rows) + values,
+            _folder_notes(source, sheet) + lost_limits(source, items) + edge_notes)
 
 
 def _prove(text: str, path, sheet: ClassicSheet,
@@ -218,7 +221,8 @@ def classic_edits(data: bytes, *, path: Union[str, Path], form: Union[str, Path]
     :func:`read_classic_sheet` takes it. ``note``, when given, is called with
     each line the reader should see about what the file keeps against the
     sheet, once the edits are proved: a placed die drawn from another folder
-    (its place is kept), and a sheet ``Edge`` that differs from the file's.
+    (its place is kept), a removed rail that stated a voltage drop limit, and a
+    sheet ``Edge`` that differs from the file's.
     ``devices`` is the carrier devices of the file's technology package, which a
     file that has a device is read with."""
     text, _ = decode(data)

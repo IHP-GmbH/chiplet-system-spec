@@ -474,7 +474,7 @@ def test_escalating_host_refuses_every_read_not_just_the_first():
                 cfio.check_contract_version("1.7", "1.0", name="io_pads.json")
         for _ in range(3):
             with pytest.raises(cfio.FormatVersionWarning):
-                cfio.check_format_version("1.8")
+                cfio.check_format_version("1.9")
 
 
 def test_non_escalating_host_still_warns_exactly_once():

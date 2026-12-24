@@ -59,14 +59,14 @@ SCHEMA_NEGATIVE = {
     "v1_0_face_down_orientation.chiplet":
         "a component orientation outside the closed enum (face_down)",
     "v1_3_unplaced_assembly.chiplet": "the root unplaced without a system block",
-    "v1_8_higher_minor.chiplet": "an undeclared root key, carried by a higher minor",
+    "v1_9_higher_minor.chiplet": "an undeclared root key, carried by a higher minor",
 }
 
 #: The ONLY documents where the structural schema and the reference reader
 #: disagree, each with the reason it is deliberate. schema/reader are the two
 #: verdicts: True == accepts.
 DIVERGENCES = {
-    "v1_8_higher_minor.chiplet": {
+    "v1_9_higher_minor.chiplet": {
         "schema": False, "reader": True,
         "why": "A higher minor's undeclared ROOT key: the reader warns on the stamp and "
                "carries the key additively, as it does v1_0_additive_unknown_key's; the "
@@ -736,7 +736,7 @@ NEVER = {
 
 
 @pytest.mark.filterwarnings("ignore::chiplet_format_io.FormatVersionWarning")
-@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"])
+@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8"])
 @pytest.mark.parametrize("edit", sorted(LEFT_OPEN) + sorted(NEVER))
 def test_schema_and_reader_agree_on_what_a_stamp_lets_a_source_leave_open(edit, stamp):
     """The schema's 1.3 branch and the reference reader give one verdict on
@@ -751,7 +751,7 @@ def test_schema_and_reader_agree_on_what_a_stamp_lets_a_source_leave_open(edit, 
 
 
 @pytest.mark.filterwarnings("ignore::chiplet_format_io.FormatVersionWarning")
-@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"])
+@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8"])
 @pytest.mark.parametrize("admission, shaped", [
     ("admission.json", True), ("admissions/U1.json", True), ("C:/admission.json", True),
     ("dies\\admission.json", True), ("x:a.json", True), ("\\\\srv\\a.json", True),
@@ -772,7 +772,7 @@ def test_schema_and_reader_agree_on_a_die_s_admission(admission, shaped, stamp):
 
 
 @pytest.mark.filterwarnings("ignore::chiplet_format_io.FormatVersionWarning")
-@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"])
+@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8"])
 @pytest.mark.parametrize("rail, requirement, shaped", [
     (1, {"width_um": 20}, True), (1, {"width_um": 0.5}, True),
     (0, {"width_um": 20}, True), (1, {"amps": 1.5, "current_density_ma_per_um": 75}, True),
@@ -836,3 +836,38 @@ def test_from_1_6_entries_come_with_requires_reader_and_a_turned_entry_is_placed
     turned = copy.deepcopy(doc)
     del turned["system"]["macros"][0]["at"]
     assert not check.is_valid(turned)
+
+
+@pytest.mark.filterwarnings("ignore::chiplet_format_io.FormatVersionWarning")
+@pytest.mark.parametrize("stamp", ["1.1", "1.6", "1.7", "1.8"])
+@pytest.mark.parametrize("block, index, stated, shaped", [
+    ("dies", 0, {"power": {"VDD": {"avg_amps": 0.1, "basis": "assumed"}}}, True),
+    ("dies", 0, {"power": {"VDD": {"avg_amps": 0.1, "peak_amps": 0.1, "basis": "stated"},
+                           "VSS": {"avg_amps": 1, "basis": "stated"}}}, True),
+    ("dies", 0, {"power": {}}, False), ("dies", 0, {"power": []}, False),
+    ("dies", 0, {"power": {"": {"avg_amps": 0.1, "basis": "assumed"}}}, False),
+    ("dies", 0, {"power": {"VDD": 0.1}}, False), ("dies", 0, {"power": {"VDD": {}}}, False),
+    ("dies", 0, {"power": {"VDD": {"avg_amps": 0.1}}}, False),
+    ("dies", 0, {"power": {"VDD": {"basis": "stated"}}}, False),
+    ("dies", 0, {"power": {"VDD": {"peak_amps": 0.1, "basis": "stated"}}}, False),
+    ("dies", 0, {"power": {"VDD": {"avg_amps": 0, "basis": "stated"}}}, False),
+    ("dies", 0, {"power": {"VDD": {"avg_amps": "1", "basis": "stated"}}}, False),
+    ("dies", 0, {"power": {"VDD": {"avg_amps": 0.1, "basis": "measured"}}}, False),
+    ("rails", 0, {"ir_drop_limit_percent": 5}, True),
+    ("rails", 1, {"ir_drop_limit_percent": 100}, True),
+    ("rails", 1, {"ir_drop_limit_percent": 100.5}, False),
+    ("rails", 1, {"ir_drop_limit_percent": 0}, False),
+    ("rails", 1, {"ir_drop_limit_percent": "5"}, False),
+    ("rails", 0, {"power_rail": "VDD"}, True), ("rails", 1, {"power_rail": "VDD"}, False),
+    ("rails", 0, {"power_rail": ""}, False), ("rails", 0, {"power_rail": 1}, False),
+])
+def test_schema_and_reader_agree_on_the_currents_and_the_limit(block, index, stated, shaped, stamp):
+    """A die's currents and a rail's voltage drop limit (format 1.8), on the
+    ground rail (0) and the power rail (1): one verdict at each stamp. A peak
+    below its average, a rail name that is not a power rail's and a value that
+    is not finite are the reader's alone, and are in its own tests."""
+    doc = copy.deepcopy(SYSTEM_SOURCE)
+    doc["format_version"] = stamp
+    doc["system"][block][index].update(stated)
+    expected = shaped and stamp == "1.8"
+    assert (_valid(doc), _reader_accepts(doc)) == (expected, expected)

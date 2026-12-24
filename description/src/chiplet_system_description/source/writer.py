@@ -16,9 +16,7 @@ A number is written as the shortest decimal that reads back to it, with no
 exponent and no ``.0`` on an integer value. A file is stamped the lowest minor
 its content needs (:func:`.versions.choose_stamp`): the text is read once at the
 highest minor this reader implements, then stamped down to the content's own
-floor: ``"1.5"`` when a rail states a routing requirement, ``"1.4"`` when a
-die names an admission, ``"1.3"`` when it leaves
-anything to placement, ``"1.2"`` for a rail's ``volts``, else ``"1.1"``.
+floor (:func:`.unplaced.content_minor`).
 """
 from __future__ import annotations
 
@@ -27,6 +25,7 @@ from typing import Iterable, List, Optional, Sequence, Tuple, Union
 from .._cfio import cfio
 from ..errors import SystemSpecError, carrier_devices_not_handled
 from ..model import PortRef, System
+from .die_power import power_text
 from .document import (
     Carrier,
     DieItem,
@@ -92,6 +91,8 @@ def die_line(die: DieItem) -> str:
         fields.append(f"thickness: {exact(die.thickness)}")
     if die.admission is not None:
         fields.append(f"admission: {scalar(die.admission)}")
+    if die.power:
+        fields.append(f"power: {power_text(die.power)}")
     return "    - {" + ", ".join(fields) + "}"
 
 

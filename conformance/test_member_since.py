@@ -50,6 +50,7 @@ NO_SINCE_MAP = {
     ("system_die", "rotation"): "the system block is format 1.1 as a whole",
     ("system_macro", "rotation"): "system.macros is format 1.6 as a whole (SOURCE_KEY_SINCE)",
     ("system_rail", "class"): "the system block is format 1.1 as a whole",
+    ("system_die_current", "basis"): "a die's power is format 1.8 as a whole",
 }
 
 
@@ -207,7 +208,10 @@ SOURCE_KEY_PATHS = {"system.rails[].volts": ("system_rail", "volts"),
                     "system.rails[].current_density_ma_per_um":
                         ("system_rail", "current_density_ma_per_um"),
                     "system.macros": ("system", "macros"),
-                    "requires_reader": (None, "requires_reader")}
+                    "requires_reader": (None, "requires_reader"),
+                    "system.dies[].power": ("system_die", "power"),
+                    "system.rails[].ir_drop_limit_percent": ("system_rail", "ir_drop_limit_percent"),
+                    "system.rails[].power_rail": ("system_rail", "power_rail")}
 
 
 #: The same for the keys of a design in DESIGN_KEY_SINCE.

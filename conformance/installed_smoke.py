@@ -112,11 +112,11 @@ def main():
 
         # One key a newer minor might add, chosen because this format has no
         # plausible use for it: refused as a document at the accepted minor,
-        # read element by element above it, so the reader is revision 4.
+        # read element by element above it, so the reader is revision 5.
         original = contract.read_text()
         body = json.loads(original)
         body["terminals"][0]["reserved_for_tests"] = 1
-        for version, admits in (("1.2", False), ("1.3", True)):
+        for version, admits in (("1.3", False), ("1.4", True)):
             body["version"] = version
             write(contract, body)
             component["die_contract"]["sha256"] = sha(contract)
@@ -132,7 +132,7 @@ def main():
                 print("WRONG: an unknown terminal key at %s was %s by the installed package"
                       % (version, "admitted" if admitted else "refused"))
                 return WRONG
-        print("newer minor    refused at 1.2, read element by element at 1.3")
+        print("newer minor    refused at 1.3, read element by element at 1.4")
         contract.write_text(original)
 
         body = json.loads(original)

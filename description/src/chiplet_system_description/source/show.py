@@ -25,8 +25,9 @@ The document is ``{"format": "chiplet_system.show", "version": 1, "file",
   are ``<id>.<terminal>`` references, each once, in instance order and then
   inventory order; ``leaves`` is ``edge`` or ``unplaced``, else null;
 - ``rails``, ``buses``, ``links``, ``alone`` and ``open`` are the file's items in
-  its order. A rail's ``volts``, ``width_um``, ``amps`` and
-  ``current_density_ma_per_um`` appear only when the file states them. A bus
+  its order. A rail's ``volts``, ``width_um``, ``amps``,
+  ``current_density_ma_per_um``, ``ir_drop_limit_percent`` and ``power_rail``
+  appear only when the file states them. A bus
   gives its ports expanded, and ``nets[i]`` is the list of ``ports[i]``'s lane
   nets in lane order: lane j joins pad j of the port's inventory pads at both
   ends. A link written with a range is one entry per lane, as the reader
@@ -37,7 +38,8 @@ A file with entries needs the technology package their devices are in
 (``--package``), and without it is refused as ``check`` refuses it.
 
 Nothing physical is in it: no position, turn, method, thickness, carrier size,
-pad or die folder; an entry's ``params`` are its values as the file states them.
+pad or die folder. The currents a die line states are not in it either. An
+entry's ``params`` are its values as the file states them.
 The same bytes, over the same die folders and package, give the same document;
 ``source_sha256`` covers the source file only, not the die inventories and the
 package its ports come from.
@@ -60,7 +62,8 @@ SHOW_VERSION = 1
 #: The document's keys that hold the model, all null on a refused source.
 MODEL_KEYS = ("instances", "nets", "rails", "buses", "links", "alone", "open")
 #: A rail's optional values, in the order the document gives them.
-RAIL_VALUES = ("volts", "width_um", "amps", "current_density_ma_per_um")
+RAIL_VALUES = ("volts", "width_um", "amps", "current_density_ma_per_um",
+               "ir_drop_limit_percent", "power_rail")
 
 __all__ = ["SHOW_FORMAT", "SHOW_VERSION", "show_document"]
 

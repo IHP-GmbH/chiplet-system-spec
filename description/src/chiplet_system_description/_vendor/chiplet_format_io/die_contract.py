@@ -65,7 +65,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from . import ChipletFormatError, _parse_contract_version, check_contract_version
-from .supply_domains import SupplyDomainError, read_supply_domains
+from .supply_domains import SupplyDomainError, read_supply_currents, unread_current_keys
 
 __all__ = [
     "STRICT_ADMISSION_API_VERSION",
@@ -117,16 +117,25 @@ __all__ = [
 #: now refuses it, and a 1.3 document is read element by element. A 1.1
 #: document carrying ``supply_domains`` is refused; 1.0 and 1.1 documents keep
 #: every verdict.
-STRICT_ADMISSION_API_VERSION = 4
+#: Revision 5 moves the accepted minor to 1.3 and reads the currents of a supply
+#: domain, the same move once more: a 1.3 document is held to the shipped 1.3
+#: schema and to the rules of a current, so what revision 4 ignored, resolved to
+#: unresolved or reported incomplete on it now refuses it, and a 1.4 document is
+#: read element by element. Documents at 1.2 or below keep every verdict; one
+#: that carries a current was refused and still is.
+STRICT_ADMISSION_API_VERSION = 5
 
 #: Discriminator every die contract carries (the boundary-manifest idiom).
 DIE_CONTRACT_SCHEMA = "die-output-contract"
 
 #: The version this reference implementation writes.
-SUPPORTED_DIE_CONTRACT_VERSION = "1.2"
+SUPPORTED_DIE_CONTRACT_VERSION = "1.3"
 
 #: The MAJOR.MINOR floors this reader accepts, one per major.
-ACCEPTED_DIE_CONTRACT_VERSIONS = ("1.2",)
+ACCEPTED_DIE_CONTRACT_VERSIONS = ("1.3",)
+
+#: One entry of ``supply_domains``, in the schema.
+_DOMAIN = ("properties", "supply_domains", "additionalProperties")
 
 #: Where each schema node was introduced, for every node added after 1.0.
 #: A document is validated against the schema AS OF the minor it declares, so a
@@ -140,6 +149,10 @@ INTRODUCED_AT: Dict[Tuple[str, ...], str] = {
     ("properties", "terminals", "items", "properties", "ordinal"): "1.1",
     ("properties", "terminals", "items", "dependentRequired"): "1.1",
     ("properties", "supply_domains"): "1.2",
+    _DOMAIN + ("properties", "avg_amps"): "1.3",
+    _DOMAIN + ("properties", "peak_amps"): "1.3",
+    _DOMAIN + ("properties", "basis"): "1.3",
+    _DOMAIN + ("dependentRequired",): "1.3",
 }
 
 #: Closed role vocabulary. Deliberately separate from ``direction`` and
@@ -198,7 +211,10 @@ DISPOSITIONS: Dict[Tuple[Tuple[str, ...], str], str] = {
     (_ATTESTATION + ("properties", "result"), "enum"): ENTRY_UNRESOLVED,
     (_ATTESTATION + ("properties", "execution"), "enum"): ENTRY_UNRESOLVED,
     # A newer minor may say more about a domain than its volts; the volts still read.
-    (("properties", "supply_domains", "additionalProperties"), "additionalProperties"): IGNORED,
+    (_DOMAIN, "additionalProperties"): IGNORED,
+    # A basis this reader does not know leaves the domain without a current it
+    # can read, never with one on another basis (:mod:`.supply_domains`).
+    (_DOMAIN + ("properties", "basis"), "enum"): IGNORED,
 }
 
 #: Pairings this minor requires that a later one may relax, enforced at the
@@ -210,7 +226,9 @@ DISPOSITIONS: Dict[Tuple[Tuple[str, ...], str], str] = {
 #: refusal docs/VERSION_POLICY.md reserves for bytes with no conforming reading,
 #: and half a port identity has one: the terminal reads, and only what its port
 #: identity means is unread. :func:`_port_identity` carries that from here.
-RELAXABLE: Tuple[Tuple[Tuple[str, ...], str], ...] = ((_TERMINAL, "dependentRequired"),)
+#: Half a current has one too: the domain reads as one that states none.
+RELAXABLE: Tuple[Tuple[Tuple[str, ...], str], ...] = (
+    (_TERMINAL, "dependentRequired"), (_DOMAIN, "dependentRequired"))
 
 
 class DieContractError(ChipletFormatError):
@@ -485,8 +503,9 @@ def _schema_as_of(value: Any) -> Dict[str, Any]:
     _fresh(shipped)
     if parsed is None:
         return shipped
-    later = sorted(path for path, added in INTRODUCED_AT.items()
-                   if _parse_contract_version(added) > parsed)
+    # The deepest first: a node may sit inside one a later minor added too.
+    later = sorted((path for path, added in INTRODUCED_AT.items()
+                    if _parse_contract_version(added) > parsed), key=len, reverse=True)
     if not later:
         return shipped
     key = f"{parsed[0]}.{parsed[1]}"
@@ -682,7 +701,8 @@ def _read(p: Path, on_warn) -> Tuple[Dict[str, Any], List[Unrecognised]]:
     found: List[Unrecognised] = []
     if reads_element_level(data):
         _validate(data, _reader_schema(), str(p))
-        found = _classify(data, str(p)) + _unreadable_ports(data)
+        found = (_classify(data, str(p)) + _unreadable_ports(data)
+                 + _unreadable_currents(data))
         if on_warn is not None:
             for finding in found:
                 on_warn(f"die contract {p}: {_describe(finding)}")
@@ -710,7 +730,7 @@ def _check_supply_domains(data: Dict[str, Any], where: str, *, above_floor: bool
     refuses is not read, and the domain it names is not refused above the
     floor."""
     try:
-        read_supply_domains(data, where, above_floor=above_floor)
+        read_supply_currents(data, where, above_floor=above_floor)
     except SupplyDomainError as exc:
         raise DieContractError(str(exc)) from exc
 
@@ -1453,6 +1473,16 @@ def _unreadable_ports(data: Dict[str, Any]) -> List[Unrecognised]:
     return [_unreadable_port(index, term)
             for index, term in enumerate(terminals if isinstance(terminals, list) else [])
             if _port_identity(term) is UNREADABLE_PORT]
+
+
+def _unreadable_currents(data: Dict[str, Any]) -> List[Unrecognised]:
+    """Every domain that states part of a current without the key this minor
+    needs beside it, reported by that key as :func:`_unreadable_ports` reports
+    half a port identity: the domain reads as one that states no current. A
+    ``basis`` this minor does not know is there, and the schema reports it."""
+    return [Unrecognised(f"supply_domains/{domain}/{key}", "value", None, IGNORED)
+            for domain, entry in sorted((data.get("supply_domains") or {}).items())
+            for key in unread_current_keys(entry) if key not in entry]
 
 
 def no_port_identity(version: Any) -> str:
