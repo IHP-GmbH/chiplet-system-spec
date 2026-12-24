@@ -14,16 +14,18 @@ order of items inside a block carries no meaning.
 
 Items are matched by what they connect, never by planning the file: a link by
 its two ends, a bus or a range of links by its lanes, a die by its id, a rail
-by its name, an ``alone`` or ``open`` port by its ref. So a file whose die
-folders are gone still reads here.
+by its name (or, when only its name changed, by its pins:
+:func:`renamed_rails`), an ``alone`` or ``open`` port by its ref. So a file
+whose die folders are gone still reads here.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import (Any, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional,
+                    Sequence, Tuple)
 
-from .document import BusItem, LinkItem, Source, ref_text
+from .document import BusItem, LinkItem, RailItem, Source, ref_text
 from .patch import (Delete, Edit, EditFinding, EditRefused, Insert, Replace, item_names,
                     ref_list, refuse_unhandled_entries)
 from .scalars import KEPT_AS_WRITTEN, same_exact, same_number
@@ -64,19 +66,16 @@ class Policy:
 
 
 class Rail(NamedTuple):
-    """A rail the drawing wants: its class, volts and port refs, and the other
-    fields a new rail of that name is written with (a routing requirement the
-    file states for it)."""
+    """A rail the drawing wants: its class, volts and port refs."""
 
     net_class: str
     volts: Optional[Decimal]
     ports: List[str]
-    extra: Item = ()
 
     def item(self, name: str) -> Item:
         """The rail as :class:`~.patch.Insert` writes it; volts only when stated."""
         volts = () if self.volts is None else (("volts", self.volts),)
-        return (("name", name), ("class", self.net_class), *volts, *self.extra,
+        return (("name", name), ("class", self.net_class), *volts,
                 ("ports", list(self.ports)))
 
 
@@ -95,8 +94,60 @@ class Wanted:
     dies: Optional[List[Item]] = None
     #: Rails the edit does not touch (bound outside the dies).
     held: FrozenSet[str] = frozenset()
-    #: Rails the drawing renamed, old name to new; a renamed rail keeps its line.
-    renamed: Mapping[str, str] = field(default_factory=dict)
+
+
+def renamed_rails(have: Iterable[RailItem], want: Mapping[str, Rail]) -> Dict[str, str]:
+    """The rails that only changed their name, old name to new. A rail of the
+    file the drawing does not name and a rail the file does not name are one
+    rail when their class is the same, their volts are the same where both
+    state them, their pins are the same set, and no other rail on either side
+    fits. Anything less is a removal and an addition."""
+    have = list(have)
+    names = {rail.name for rail in have}
+    gone = [(rail, {ref_text(r) for r in rail.ports}) for rail in have if rail.name not in want]
+    new = [(name, rail, set(rail.ports)) for name, rail in want.items() if name not in names]
+    pairs = [(rail.name, name) for rail, pins in gone for name, other, ports in new
+             if pins and pins == ports and rail.net_class == other.net_class
+             and (rail.volts is None or other.volts is None
+                  or _same(rail.volts, other.volts, "volts"))]
+    olds, news = [old for old, _ in pairs], [name for _, name in pairs]
+    return {old: name for old, name in pairs
+            if olds.count(old) == 1 and news.count(name) == 1}
+
+
+def _limit_keys(rail: RailItem) -> List[str]:
+    """What ``rail`` states of a voltage drop limit, as its line writes it."""
+    stated = (("ir_drop_limit_percent", rail.ir_drop_limit_percent),
+              ("power_rail", rail.power_rail))
+    return [f"{key}: {value}" for key, value in stated if value is not None]
+
+
+def lost_limits(source: Source, edits: Iterable[Edit]) -> List[str]:
+    """One note for each rail ``edits`` remove whose line states a voltage drop
+    limit: what it stated, and the rails its pins are on now. A rail renamed
+    along with any other change is one removed and one added."""
+    edits = [edit for edit in edits if edit.block == "rails"]
+    renamed = {e.item: e.value for e in edits if isinstance(e, Replace) and e.field == "name"}
+    pins = {renamed.get(e.item, e.item): set(e.value) for e in edits
+            if isinstance(e, Replace) and e.field == "ports"}
+    for edit in edits:
+        if isinstance(edit, Insert):
+            item = dict(edit.item)
+            pins[item["name"]] = set(item["ports"])
+    gone = {edit.item for edit in edits if isinstance(edit, Delete)}
+    notes = []
+    for rail in source.rails:
+        stated = _limit_keys(rail)
+        if rail.name not in gone or not stated:
+            continue
+        now = [name for name, ports in pins.items() if ports & {ref_text(r) for r in rail.ports}]
+        note = (f"Rail {rail.name} is removed from the file, and its voltage drop limit "
+                f"goes with it ({', '.join(stated)}).")
+        if now:
+            note += (f" Its pins are now on {' and '.join(now)}. If the limit is meant for these "
+                     f"pins, add it to {'that' if len(now) == 1 else 'the right'} rail.")
+        notes.append(note)
+    return notes
 
 
 def rotated(source: Source) -> FrozenSet[str]:
@@ -155,10 +206,10 @@ class _Edits:
     def rails(self) -> None:
         wanted = dict(self.wanted.rails)
         whole = self.policy.rails == "whole"
-        for rail in self.source.rails:
-            if rail.name in self.wanted.held:
-                continue
-            name = self.wanted.renamed.get(rail.name, rail.name)
+        rails = [r for r in self.source.rails if r.name not in self.wanted.held]
+        renamed = renamed_rails(rails, wanted)
+        for rail in rails:
+            name = renamed.get(rail.name, rail.name)
             want = wanted.pop(name, None)
             if want is None:
                 self.edits.append(Delete("rails", rail.name))
@@ -174,7 +225,46 @@ class _Edits:
                 keep = want.ports if whole else (
                     [p for p in have if p in want.ports] + [p for p in want.ports if p not in have])
                 self.edits.append(Replace("rails", rail.name, "ports", list(keep)))
+        gone = {edit.item for edit in self.edits if isinstance(edit, Delete)
+                and edit.block == "rails"}
+        for rail in self.source.rails:
+            if rail.name not in gone and rail.power_rail in gone:
+                self.refuse("power_rail_removed", None,
+                            f"Rail {rail.power_rail} is removed, and rail {rail.name} states its "
+                            f"voltage drop limit against it (power_rail: {rail.power_rail}). Name "
+                            f"another power rail in {rail.name}, or take power_rail out of it.",
+                            rail.line)
+        self._limits_follow(rails)
         self.edits.extend(Insert("rails", want.item(name)) for name, want in wanted.items())
+
+    def _limits_follow(self, rails: Sequence[RailItem]) -> None:
+        """A rail that keeps its name and none of its pins may be another rail
+        under an old name, when its new pins were another rail's or its old ones
+        are now: two names exchanged, or one given up and taken. A voltage drop
+        limit would then change rail unseen, so where one is at stake the edit
+        is refused. ``rails`` are the ones the edit may write; a held one can
+        state a limit against them all the same."""
+        every = [(rail, {ref_text(r) for r in rail.ports}) for rail in self.source.rails]
+        named = {rail.power_rail for rail, _ in every}
+        for rail in rails:
+            want = self.wanted.rails.get(rail.name)
+            pins = {ref_text(r) for r in rail.ports}
+            if want is None or pins & set(want.ports):
+                continue
+            taken = [other for other, ports in every if ports & set(want.ports)]
+            left = [name for name, other in self.wanted.rails.items() if pins & set(other.ports)]
+            if not taken and not left:
+                continue
+            if rail.name in named or any(map(_limit_keys, (rail, *taken))):
+                now = (f"it now has pins of {' and '.join(r.name for r in taken)}" if taken
+                       else f"they are now on {' and '.join(left)}")
+                self.refuse("rail_limit_unclear", None,
+                            f"Rail {rail.name} keeps its name but none of its pins: {now}. The "
+                            "file states a voltage drop limit (ir_drop_limit_percent or "
+                            "power_rail) for these rails, and it is not clear which rail each "
+                            "limit is for now. Use a new name for each rail that changed, or "
+                            "take these keys out of the file, run this again, and then add the "
+                            "keys again.", rail.line)
 
     # --- links and buses ----------------------------------------------------
     def pairs(self) -> None:

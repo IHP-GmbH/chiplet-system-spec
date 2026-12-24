@@ -27,7 +27,7 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import yaml
 
@@ -56,6 +56,7 @@ from .items import (  # noqa: F401 - re-exported: the reader's items live in ite
     Source,
     node_line as _line,
 )
+from .die_power import read_power
 from .macros import entries_need_reader, read_macros, read_requires_reader
 from .unplaced import read_unplaced
 from .versions import newer_than_reader
@@ -71,11 +72,12 @@ SYSTEM_KEYS = ("carrier", "registry", "dies", "macros", "buses", "links", "rails
 #: Each item's keys in their one order, and which of them are required.
 ITEM_KEYS = {
     "carrier": ("technology", "top_cell", "size"),
-    "dies": ("id", "die", "at", "rotation", "method", "thickness", "admission"),
+    "dies": ("id", "die", "at", "rotation", "method", "thickness", "admission", "power"),
     "macros": ("id", "device", "macro", "params", "at", "rotation"),
     "buses": ("ends", "ports", "net_prefix", "net_suffix"),
     "links": ("a", "b", "net"),
-    "rails": ("name", "class", "volts", "width_um", "amps", "current_density_ma_per_um", "ports"),
+    "rails": ("name", "class", "volts", "width_um", "amps", "current_density_ma_per_um",
+              "ir_drop_limit_percent", "power_rail", "ports"),
 }
 #: ``carrier.size`` and ``dies.at`` are required below format 1.3 only, so the
 #: reader holds them itself (``cfio.unplaced_refusal``).
@@ -104,6 +106,7 @@ _STRING_PATHS = frozenset({
     ("system", "buses", "net_prefix"), ("system", "buses", "net_suffix"),
     ("system", "links", "a"), ("system", "links", "b"), ("system", "links", "net"),
     ("system", "rails", "name"), ("system", "rails", "class"), ("system", "rails", "ports"),
+    ("system", "rails", "power_rail"),
     ("system", "alone"), ("system", "open"), ("system", "external", "profile"),
     ("unplaced", "pins"),
 })
@@ -604,9 +607,12 @@ class _Reader:
             if "admission" in got:
                 admission = self.relative_path(got["admission"], "dies.admission", line, ".json")
                 bad = bad or admission is None
+            power = read_power(self, got["power"], ident, line) if "power" in got else {}
+            bad = bad or power is None
             if bad or not placed or None in (ident, folder, method, rotation):
                 continue
-            out.append(DieItem(ident, folder, at, method, rotation, thickness, line, admission))
+            out.append(DieItem(ident, folder, at, method, rotation, thickness, line, admission,
+                               power))
         return out
 
     def buses(self, node: yaml.Node) -> List[BusItem]:
@@ -705,6 +711,8 @@ class _Reader:
     def rails(self, node: yaml.Node) -> List[RailItem]:
         out: List[RailItem] = []
         names: Dict[str, int] = {}
+        classes: Dict[str, Optional[str]] = {}
+        drawn: List[Tuple[Optional[str], int, str, str]] = []  # what power_rails takes
         for item in self.block_sequence(node, "rails"):
             if not self.one_line_item(item, "rails", flow_mapping=True):
                 continue
@@ -741,17 +749,46 @@ class _Reader:
             requirement = {key: self.positive(got[key], f"rails.{key}", line)
                            for key in RAIL_REQUIREMENT_KEYS if key in got}
             bad = bad or refusal is not None or None in requirement.values()
+            limit = None
+            if "ir_drop_limit_percent" in got:
+                limit = self.value(got["ir_drop_limit_percent"])
+                refusal = cfio.ir_drop_limit_refusal(limit)
+                if refusal is not None:
+                    self.finding(line, f"rails: {name or 'a rail'}: {refusal}")
+                    bad = True
+            against = None
+            if "power_rail" in got:
+                against = self.string(got["power_rail"], "rails.power_rail")
+                bad = bad or against is None
+                if against is not None and net_class is not None:
+                    drawn.append((name, line, net_class, against))
             ports: List[PortRef] = []
             for text, _ in (self.strings(got["ports"], "rails.ports") or []) if "ports" in got else []:
                 ports.extend(self.refs(text, line, "rails.ports", entries=True))
             if name is not None:
                 names[name] = line
+                classes[name] = net_class
             if bad or name is None or net_class is None or not ports:
                 continue
             close = got["ports"].end_mark.column - 1
             out.append(RailItem(name, net_class, tuple(ports), line, close, volts,
-                                **requirement))
+                                **requirement, ir_drop_limit_percent=limit,
+                                power_rail=against))
+        self.power_rails(drawn, classes)
         return out
+
+    def power_rails(self, stated: Sequence[Tuple[Optional[str], int, str, str]],
+                    classes: Mapping[str, Optional[str]]) -> None:
+        """A finding per ``power_rail`` that may not name what it names. It may
+        name a rail written after it, so this runs once all are read. ``stated``
+        holds each one's rail, line, class and name written; ``classes`` the
+        class of each rail, None when it was refused, which is said already."""
+        for name, line, net_class, against in stated:
+            if against in classes and classes[against] is None:
+                continue
+            refusal = cfio.power_rail_refusal(name, net_class, against, classes)
+            if refusal is not None:
+                self.finding(line, f"rails: {name or 'a rail'}: {refusal}")
 
     def ref_lines(self, node: yaml.Node, block: str) -> List[RefItem]:
         out = []

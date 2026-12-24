@@ -149,6 +149,14 @@
         "technologies": {"additionalProperties": {"not": {"required": ["package_revision"]}}},
         "interconnect": {"properties": {"technology": {"not": {"required": ["package_revision"]}}}}
       }}
+    },
+    {
+      "$comment": "Format 1.8 lets a source state the currents of a die it uses and the voltage drop a rail allows. A source stamped below 1.8 states none.",
+      "if": {"required": ["format_version", "system"], "properties": {"format_version": {"pattern": "^(0\\.[0-9]+|1\\.[0-7])(?![\\s\\S])"}}},
+      "then": {"properties": {"system": {"properties": {
+        "dies": {"items": {"not": {"required": ["power"]}}},
+        "rails": {"items": {"not": {"anyOf": [{"required": ["ir_drop_limit_percent"]}, {"required": ["power_rail"]}]}}}
+      }}}}
     }
   ],
   "definitions": {
@@ -538,7 +546,7 @@
       "required": ["id", "die", "method"],
       "additionalProperties": false,
       "dependencies": {"rotation": ["at"]},
-      "description": "One die, written in this key order: id, die, at, rotation, method, thickness, admission. at is required below format 1.3; from 1.3 a die may omit at and rotation together (unplaced), never rotation alone. admission is format 1.4.",
+      "description": "One die, written in this key order: id, die, at, rotation, method, thickness, admission, power. at is required below format 1.3; from 1.3 a die may omit at and rotation together (unplaced), never rotation alone. admission is format 1.4, power format 1.8.",
       "properties": {
         "id": {"$ref": "#/definitions/system_instance_id"},
         "die": {"$ref": "#/definitions/system_relative_path", "description": "Folder holding the die's die-contract.json, relative to the file."},
@@ -546,7 +554,19 @@
         "rotation": {"enum": [0, 90, 180, 270], "description": "Degrees about z. Absent: 0."},
         "method": {"type": "string", "minLength": 1, "description": "Interconnect method id, resolved against the registry."},
         "thickness": {"type": "number", "minimum": 0, "description": "Die thickness, um, carried as written. Absent: 0.0."},
-        "admission": {"allOf": [{"$ref": "#/definitions/system_relative_path"}, {"pattern": "\\.json(?![\\s\\S])"}], "x-since": "1.4", "description": "Format 1.4. The die's admission file, a .json relative to the file: why a die this run does not build is placed (reason), for what (scope) and which checks the run does not verify for it (not_verified). Who admits it is never written here. See docs/CHIPLET_FORMAT_SPEC.md, Format 1.4: a die's admission."}
+        "admission": {"allOf": [{"$ref": "#/definitions/system_relative_path"}, {"pattern": "\\.json(?![\\s\\S])"}], "x-since": "1.4", "description": "Format 1.4. The die's admission file, a .json relative to the file: why a die this run does not build is placed (reason), for what (scope) and which checks the run does not verify for it (not_verified). Who admits it is never written here. See docs/CHIPLET_FORMAT_SPEC.md, Format 1.4: a die's admission."},
+        "power": {"type": "object", "minProperties": 1, "propertyNames": {"minLength": 1}, "additionalProperties": {"$ref": "#/definitions/system_die_current"}, "x-since": "1.8", "description": "Format 1.8. The current this die draws, or returns on a ground domain, by supply domain. An entry stands in place of the whole entry the die's contract states for that domain, its basis included. A domain the contract does not name is refused by the source reader. See docs/CHIPLET_FORMAT_SPEC.md, Format 1.8: the currents of a die and the voltage drop of a rail."}
+      }
+    },
+    "system_die_current": {
+      "type": "object",
+      "required": ["avg_amps", "basis"],
+      "additionalProperties": false,
+      "description": "Format 1.8. The current of one supply domain of a die: the same keys and rules as an entry of supply_domains in die contract 1.3.",
+      "properties": {
+        "avg_amps": {"type": "number", "exclusiveMinimum": 0, "description": "The sustained average current, A, leakage included. Not a worst case."},
+        "peak_amps": {"type": "number", "exclusiveMinimum": 0, "description": "The peak current, A, not below avg_amps (the reader checks it). It states no duration, so it does not serve a heat or a spectrum estimate."},
+        "basis": {"enum": ["assumed", "stated"], "description": "stated: the die's owner states this current. assumed: any other number."}
       }
     },
     "system_bus": {
@@ -576,7 +596,7 @@
       "type": "object",
       "required": ["name", "class", "ports"],
       "additionalProperties": false,
-      "description": "Every pad of every listed port joined into one net named name. A rail of one pad is a tie of its class. Written in this key order: name, class, volts, width_um, amps, current_density_ma_per_um, ports. From format 1.5 a rail of either class may state its routing requirement: width_um, or amps with current_density_ma_per_um, never both forms.",
+      "description": "Every pad of every listed port joined into one net named name. A rail of one pad is a tie of its class. Written in this key order: name, class, volts, width_um, amps, current_density_ma_per_um, ir_drop_limit_percent, power_rail, ports. From format 1.5 a rail of either class may state its routing requirement: width_um, or amps with current_density_ma_per_um, never both forms.",
       "properties": {
         "name": {"type": "string", "minLength": 1},
         "class": {"enum": ["power", "ground"]},
@@ -584,12 +604,15 @@
         "width_um": {"type": "number", "exclusiveMinimum": 0, "x-since": "1.5", "description": "Format 1.5. The width the rail is routed at, um. Not beside amps or current_density_ma_per_um. The router rounds it to its grid and holds it to each layer's maximum. See docs/CHIPLET_FORMAT_SPEC.md, Format 1.5: a rail's routing requirement."},
         "amps": {"type": "number", "exclusiveMinimum": 0, "x-since": "1.5", "description": "Format 1.5. The current the rail carries, A. Only with current_density_ma_per_um; the router computes the width as amps * 1000 / current_density_ma_per_um."},
         "current_density_ma_per_um": {"type": "number", "exclusiveMinimum": 0, "x-since": "1.5", "description": "Format 1.5. The current density the rail is drawn at, mA per um of width. Only with amps."},
+        "ir_drop_limit_percent": {"type": "number", "exclusiveMinimum": 0, "maximum": 100, "x-since": "1.8", "description": "Format 1.8. The largest voltage drop allowed on the rail, in percent of its volts; on a ground rail, in percent of the volts of the rail power_rail names."},
+        "power_rail": {"type": "string", "minLength": 1, "x-since": "1.8", "description": "Format 1.8. Ground rails only. The power rail of this source whose volts this rail's ir_drop_limit_percent is a percentage of."},
         "ports": {"type": "array", "items": {"$ref": "#/definitions/system_port_ref"}, "minItems": 1}
       },
       "allOf": [
         {
           "if": {"properties": {"class": {"const": "ground"}}, "required": ["class"]},
-          "then": {"not": {"required": ["volts"]}}
+          "then": {"not": {"required": ["volts"]}},
+          "else": {"not": {"required": ["power_rail"]}}
         },
         {"dependencies": {"amps": ["current_density_ma_per_um"], "current_density_ma_per_um": ["amps"]}},
         {"not": {"required": ["width_um", "amps"]}},

@@ -59,7 +59,7 @@ inline constexpr const char* SOURCE_FORMAT_VERSION = "1.1";
 // open, and it is a promise that the code path for that major exists here. The
 // static_assert below is the half of the rule a comment cannot keep: every stamp
 // this library states must be something it reads without a warning.
-inline constexpr std::array<const char*, 1> ACCEPTED_FORMAT_VERSIONS{{"1.7"}};
+inline constexpr std::array<const char*, 1> ACCEPTED_FORMAT_VERSIONS{{"1.8"}};
 
 namespace detail {
 constexpr bool same_text(const char* a, const char* b) {
@@ -110,7 +110,7 @@ static_assert(detail::is_readable(SUPPORTED_FORMAT_VERSION) &&
 // a reader RELEASE, so a vendored mirror can be gated on a version instead of on
 // bytes. The two reference implementations ship one release number, and
 // conformance/test_version_policy.py fails if they drift apart.
-inline constexpr const char* READER_RELEASE = "1.42.0";
+inline constexpr const char* READER_RELEASE = "1.43.0";
 
 // The closed interfaces[].type vocabulary (spec validation rule 4), exported
 // because a consumer needs it. This library carries whatever string the document

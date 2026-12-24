@@ -9,7 +9,7 @@
     },
     {
       "name": "a_newer_minor",
-      "text": "format_version: \"1.8\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
+      "text": "format_version: \"1.9\"\nassembly: {name: devices}\ntechnologies:\n  carrier_x: {package_revision: \"2.1\", dbu: 0.001}\ncomponents:\n  - {id: interposer, type: interposer, technology: carrier_x, anchor: bbox_center}\n  - {id: U1, type: die, anchor: gds_origin}\n  - {id: C1, type: carrier_macro, device: cap_cmim, params: {w: 10.0, l: 6.99, m: 1}, anchor: bbox_center, position: {x: 500, y: 1600, z: 0}, rotation: {z: 90}}\n  - {id: X1, type: carrier_macro, device: tst_shunt, params: {}, anchor: bbox_center, position: {x: 0, y: 0, z: 0}}\n",
       "verdict": "ok",
       "schema": true
     },

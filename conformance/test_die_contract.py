@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "reference" / "python"))
 
 from chiplet_format_io import die_contract as dc  # noqa: E402
+from chiplet_format_io.supply_domains import SupplyCurrent, read_supply_currents  # noqa: E402
 
 SCHEMAS = ROOT / "schemas"
 BOX_UM = [0.0, 0.0, 500.0, 400.0]
@@ -43,8 +44,8 @@ BOX_DBU = {"x_min": 0, "y_min": 0, "x_max": 500000, "y_max": 400000}
 def test_strict_admission_capability_is_explicit_and_separate_from_document_version():
     assert "STRICT_ADMISSION_API_VERSION" in dc.__all__
     assert type(dc.STRICT_ADMISSION_API_VERSION) is int
-    assert dc.STRICT_ADMISSION_API_VERSION == 4
-    assert dc.SUPPORTED_DIE_CONTRACT_VERSION == "1.2"
+    assert dc.STRICT_ADMISSION_API_VERSION == 5
+    assert dc.SUPPORTED_DIE_CONTRACT_VERSION == "1.3"
     # A writer that stamps what its own reader refuses is a policy nobody can
     # follow, and the document that describes the revision is part of it.
     assert dc.SUPPORTED_DIE_CONTRACT_VERSION in dc.ACCEPTED_DIE_CONTRACT_VERSIONS
@@ -1026,12 +1027,75 @@ def test_supply_domains_the_terminals_contradict_refuse_the_document(tree, domai
 
 def test_a_newer_minor_s_key_on_a_domain_is_ignored_and_its_volts_still_read(tree):
     tmp, contract, _, layout, _ = tree
-    _at(contract, "1.3", _domains({"vss": {"volts": 0, "tolerance": 0.05}}))
+    _at(contract, "1.4", _domains({"vss": {"volts": 0, "tolerance": 0.05}}))
     bound, said = _admit(tmp, contract, layout)
     assert [u.pointer for u in bound.unrecognised] == ["supply_domains/vss/tolerance"]
-    _at(contract, "1.3", _domains({"vss": {"volts": 0.5, "tolerance": 0.05}}))
+    _at(contract, "1.4", _domains({"vss": {"volts": 0.5, "tolerance": 0.05}}))
     with pytest.raises(dc.DieContractError, match="a ground domain is 0"):
         _admit(tmp, contract, layout)
+
+
+CURRENT = {"volts": 0, "avg_amps": 0.05, "peak_amps": 0.12, "basis": "assumed"}
+
+
+def _current(**changes):
+    entry = {**CURRENT, **changes}
+    return {"vss": {k: v for k, v in entry.items() if v is not None}}
+
+
+@pytest.mark.parametrize("changes", [
+    {}, {"peak_amps": None}, {"basis": "stated"}, {"peak_amps": 0.05}, {"avg_amps": 1e-9},
+])
+def test_a_domain_s_current_reads_at_1_3_and_is_refused_below_it(tree, changes):
+    tmp, contract, _, layout, _ = tree
+    domains = _current(**changes)
+    _at(contract, "1.3", _domains(domains))
+    bound, said = _admit(tmp, contract, layout)
+    assert bound.contract["supply_domains"] == domains and not said and not bound.unrecognised
+    _at(contract, "1.2", _domains(domains))
+    with pytest.raises(dc.DieContractError, match="avg_amps"):
+        _admit(tmp, contract, layout)
+
+
+@pytest.mark.parametrize("changes,needle", [
+    ({"avg_amps": None}, "'avg_amps' is a dependency of"),
+    ({"avg_amps": None, "basis": None}, "'avg_amps' is a dependency of 'peak_amps'"),
+    ({"avg_amps": None, "peak_amps": None}, "'avg_amps' is a dependency of 'basis'"),
+    ({"basis": None}, "'basis' is a dependency of 'avg_amps'"),
+    ({"basis": "measured"}, "'measured' is not one of"),
+    ({"avg_amps": 0}, "avg_amps violates"), ({"avg_amps": -1}, "avg_amps violates"),
+    ({"peak_amps": 0}, "peak_amps violates"), ({"avg_amps": "0.05"}, "avg_amps violates"),
+    ({"avg_amps": True}, "avg_amps violates"),
+    ({"peak_amps": 0.02}, "'vss': peak_amps 0.02 is below avg_amps 0.05"),
+    ({"avg_amps": float("nan"), "peak_amps": None}, "'vss': avg_amps is nan"),
+    ({"peak_amps": float("inf")}, "'vss': peak_amps is inf"),
+])
+def test_a_current_that_breaks_its_rules_refuses_the_document(tree, changes, needle):
+    tmp, contract, _, layout, _ = tree
+    _at(contract, "1.3", _domains(_current(**changes)))
+    with pytest.raises(dc.DieContractError, match=needle) as refused:
+        _admit(tmp, contract, layout)
+    assert not isinstance(refused.value, dc.DieContractIncomplete)
+
+
+@pytest.mark.parametrize("changes,pointer", [
+    ({"basis": "measured"}, "supply_domains/vss/basis"),
+    ({"basis": None}, "supply_domains/vss/basis"),
+    ({"avg_amps": None}, "supply_domains/vss/avg_amps"),
+])
+def test_a_current_a_newer_minor_states_otherwise_reads_as_none(tree, changes, pointer):
+    """Above the floor it is reported and the die is admitted; the domain has no
+    current, and never one on another basis than the one written."""
+    tmp, contract, _, layout, _ = tree
+    _at(contract, "1.4", _domains(_current(**changes)))
+    bound, said = _admit(tmp, contract, layout)
+    assert [u.pointer for u in bound.unrecognised] == [pointer]
+    assert any(pointer in line for line in said)
+    assert read_supply_currents(bound.contract, "c", above_floor=True) == {}
+    _at(contract, "1.4", _domains(_current()))
+    bound, _ = _admit(tmp, contract, layout)
+    assert read_supply_currents(bound.contract, "c", above_floor=True) == {
+        "vss": SupplyCurrent(0.05, 0.12, "assumed")}
 
 
 def test_a_domain_only_a_newer_minor_s_role_names_refuses_that_terminal_not_the_document(tree):
@@ -1043,12 +1107,12 @@ def test_a_domain_only_a_newer_minor_s_role_names_refuses_that_terminal_not_the_
 
     def analog(d):
         d["terminals"][0].update(role="analog_power", supply_domain="avdd", direction="none")
-    _at(contract, "1.3", _domains({"vss": {"volts": 0}, "avdd": {"volts": 3.3}}, analog))
+    _at(contract, "1.4", _domains({"vss": {"volts": 0}, "avdd": {"volts": 3.3}}, analog))
     with pytest.raises(dc.DieContractIncomplete, match="terminals/0/role='analog_power'"):
         _admit(tmp, contract, layout)
-    _at(contract, "1.3", _domains({"vss": {"volts": 0}, "vdd": {"volts": 1.2}}, _vdd))
+    _at(contract, "1.4", _domains({"vss": {"volts": 0}, "vdd": {"volts": 1.2}}, _vdd))
     _admit(tmp, contract, layout)
-    _at(contract, "1.3", _domains({"vss": {"volts": 0}}, _vdd))
+    _at(contract, "1.4", _domains({"vss": {"volts": 0}}, _vdd))
     with pytest.raises(dc.DieContractError, match="no volts for vdd"):
         _admit(tmp, contract, layout)
 
@@ -1064,7 +1128,7 @@ def test_an_unknown_key_refuses_the_document_at_the_floor_and_is_reported_above_
     with pytest.raises(dc.DieContractError, match="shipped schema") as refused:
         _admit(tmp, contract, layout)
     assert not isinstance(refused.value, dc.DieContractIncomplete)
-    _at(contract, "1.3")
+    _at(contract, "1.4")
     bound, said = _admit(tmp, contract, layout)
     assert [u.pointer for u in bound.unrecognised] == [pointer]
     assert any(pointer in line and "ignored" in line for line in said)
@@ -1081,11 +1145,11 @@ def test_an_unknown_key_refuses_the_document_at_the_floor_and_is_reported_above_
 def test_an_unknown_value_above_the_floor_is_incomplete_and_the_known_one_admits(tree, mutate, known):
     tmp, contract, _, layout, _ = tree
     unknown, control = known
-    _at(contract, "1.3", lambda d: mutate(d["terminals"][0], unknown))
+    _at(contract, "1.4", lambda d: mutate(d["terminals"][0], unknown))
     with pytest.raises(dc.DieContractIncomplete) as incomplete:
         _admit(tmp, contract, layout)
     assert [u.value for u in incomplete.value.unrecognised] == [unknown]
-    _at(contract, "1.3", lambda d: mutate(d["terminals"][0], control))
+    _at(contract, "1.4", lambda d: mutate(d["terminals"][0], control))
     assert _admit(tmp, contract, layout)[0].unrecognised == ()
 
 
@@ -1096,7 +1160,7 @@ def test_an_unknown_value_above_the_floor_is_incomplete_and_the_known_one_admits
 ])
 def test_an_endpoint_whose_terminal_is_refused_cannot_be_resolved(tree, mutate):
     _, contract, _, _, _ = tree
-    _at(contract, "1.3", lambda d: mutate(d["terminals"][0]))
+    _at(contract, "1.4", lambda d: mutate(d["terminals"][0]))
     with pytest.raises(dc.DieContractIncomplete):
         dc.resolve_endpoint(dc.bind(contract), "d2d_fclk")
     assert dc.resolve_endpoint(dc.bind(contract), "vss_0")["role"] == "ground"
@@ -1112,13 +1176,13 @@ def test_a_resolver_locates_what_it_could_not_read_the_way_the_load_does(tree):
     finding would say which it was holding.
     """
     _, contract, _, _, _ = tree
-    _at(contract, "1.3", lambda d: d["terminals"][2].update(role="test_access"))
+    _at(contract, "1.4", lambda d: d["terminals"][2].update(role="test_access"))
     bound = dc.bind(contract, on_warn=lambda _: None)
     name = bound.contract["terminals"][2]["name"]
     with pytest.raises(dc.DieContractIncomplete) as by_name:
         dc.resolve_endpoint(bound, name)
     assert [u.pointer for u in by_name.value.unrecognised] == ["terminals/2/role"]
-    _ported(contract, version="1.3",
+    _ported(contract, version="1.4",
             mutate=lambda d: d["terminals"][2].update(role="test_access"))
     ported = dc.bind(contract, on_warn=lambda _: None)
     with pytest.raises(dc.DieContractIncomplete) as by_lane:
@@ -1132,7 +1196,7 @@ def test_a_resolver_locates_what_it_could_not_read_the_way_the_load_does(tree):
 ])
 def test_a_refused_terminal_keeps_its_identity(tree, extra, match):
     _, contract, _, _, _ = tree
-    _at(contract, "1.3", lambda d: d["terminals"].append(extra))
+    _at(contract, "1.4", lambda d: d["terminals"].append(extra))
     with pytest.raises(dc.DieContractError, match=match) as refused:
         dc.check_terminals(dc.bind(contract))
     assert not isinstance(refused.value, dc.DieContractIncomplete)
@@ -1140,10 +1204,10 @@ def test_a_refused_terminal_keeps_its_identity(tree, extra, match):
 
 def test_a_pad_declared_only_by_a_refused_terminal_is_incomplete_not_undeclared(tree):
     _, contract, _, _, _ = tree
-    _at(contract, "1.3", lambda d: d["terminals"][2].update(role="test_access"))
+    _at(contract, "1.4", lambda d: d["terminals"][2].update(role="test_access"))
     with pytest.raises(dc.DieContractIncomplete):
         dc.check_terminals(dc.bind(contract), require_equality=True)
-    _at(contract, "1.3", lambda d: d["terminals"].pop())         # the control
+    _at(contract, "1.4", lambda d: d["terminals"].pop())         # the control
     with pytest.raises(dc.DieContractError, match="no terminal declares"):
         dc.check_terminals(dc.bind(contract), require_equality=True)
 
@@ -1157,7 +1221,7 @@ def test_a_pad_declared_only_by_a_refused_terminal_is_incomplete_not_undeclared(
 ])
 def test_bytes_with_no_conforming_reading_are_still_refused_above_the_floor(tree, mutate):
     _, contract, _, _, _ = tree
-    _at(contract, "1.3", mutate)
+    _at(contract, "1.4", mutate)
     with pytest.raises(dc.DieContractError) as refused:
         dc.load_die_contract(contract, on_warn=lambda _: None)
     assert not isinstance(refused.value, dc.DieContractIncomplete)
@@ -1175,7 +1239,7 @@ def test_an_attestation_entry_a_newer_minor_extends_is_unresolved_unevaluated(at
                                 evaluator=_evaluator("pass")) == "pass"
     mutate(entry)
     calls = []
-    assert dc.attestation_state(entry, base_dir=tmp, layout_sha256=layout_sha, version="1.3",
+    assert dc.attestation_state(entry, base_dir=tmp, layout_sha256=layout_sha, version="1.4",
                                 evaluator=_evaluator("pass", calls=calls)) == "unresolved"
     assert calls == []
 
@@ -1186,14 +1250,14 @@ def test_an_unknown_attestation_result_is_malformed_below_a_newer_minor(attested
     for version in (None, "1.1"):
         with pytest.raises(dc.DieContractError, match="not one of pass, fail, unresolved"):
             dc.attestation_state(entry, base_dir=tmp, layout_sha256=layout_sha, version=version)
-    assert dc.attestation_state(entry, base_dir=tmp, version="1.3") == "unresolved"
+    assert dc.attestation_state(entry, base_dir=tmp, version="1.4") == "unresolved"
 
 
 def test_an_unknown_inventory_kind_or_frame_is_incomplete_only_after_the_digests(tree):
     _, contract, pins, layout, _ = tree
     for mutate in (lambda d: d["inventory"].update(kind="gds_labels"),
                    lambda d: d["die"].update(frame="die_center")):
-        _at(contract, "1.3", mutate)
+        _at(contract, "1.4", mutate)
         with pytest.raises(dc.DieContractIncomplete):
             dc.bind(contract)
         good = layout.read_bytes()
@@ -1202,7 +1266,7 @@ def test_an_unknown_inventory_kind_or_frame_is_incomplete_only_after_the_digests
             dc.bind(contract)
         assert not isinstance(refused.value, dc.DieContractIncomplete)
         layout.write_bytes(good)
-        _at(contract, "1.3", lambda d: (d["inventory"].update(kind="pins_json"),
+        _at(contract, "1.4", lambda d: (d["inventory"].update(kind="pins_json"),
                                         d["die"].update(frame="die_local_gds_origin")))
         assert dc.bind(contract).unrecognised == ()
 
@@ -1210,7 +1274,7 @@ def test_an_unknown_inventory_kind_or_frame_is_incomplete_only_after_the_digests
 def test_every_closed_node_of_the_shipped_schema_has_one_disposition():
     schema = dc.die_contract_schema()
     nodes = dc.closed_nodes(schema)
-    assert len(nodes) == len(set(nodes)) == 19
+    assert len(nodes) == len(set(nodes)) == 20
     assert set(nodes) == set(dc.DISPOSITIONS)
     # Classification reads an error at the closed node itself, so none may sit
     # under a combinator list or close by unevaluatedProperties.
@@ -1244,7 +1308,7 @@ def test_a_closed_node_with_no_disposition_is_read_as_incomplete(tree, monkeypat
     # No hand reset of the derived caches: replacing the schema invalidates them
     # by identity, and a test that had to remember is a trap for the next one.
     monkeypatch.setattr(dc, "_SCHEMA_CACHE", grown)
-    _at(contract, "1.3")
+    _at(contract, "1.4")
     with pytest.raises(dc.DieContractIncomplete, match="no disposition"):
         dc.load_die_contract(contract, on_warn=lambda _: None)
 
@@ -1294,7 +1358,7 @@ def test_a_refusal_wins_over_anything_unread(tree, unread, refusal):
     _write(pins, inv)
     body["inventory"]["sha256"] = _sha(pins)
     UNREAD[unread](body)
-    body["version"] = "1.3"
+    body["version"] = "1.4"
     _write(contract, body)
     component = _component(contract, layout, **overrides)
     with pytest.raises(dc.DieContractError) as raised:
@@ -1403,7 +1467,7 @@ def test_a_role_requirement_waits_for_the_role_and_for_nothing_else(tree):
     for, whatever a later minor means by the direction beside it.
     """
     tmp, contract, _, layout, _ = tree
-    _ported(contract, version="1.3",
+    _ported(contract, version="1.4",
             mutate=lambda d: d["terminals"][2].update(direction="diagonal"))
     bound = dc.bind(contract, on_warn=lambda _: None)
     with pytest.raises(dc.DieContractError, match="requires 'power'") as refused:
@@ -1467,7 +1531,7 @@ def test_a_port_refusal_wins_over_a_role_this_reader_cannot_read(tree):
     """
     tmp, contract, _, layout, _ = tree
     for role in ("test_access", "ground"):
-        _ported(contract, version="1.3",
+        _ported(contract, version="1.4",
                 mutate=lambda d, role=role: (d["terminals"][1].update(port="d2d_fclk", ordinal=1),
                                              d["terminals"][2].update(role=role)))
         bound = dc.bind(contract, on_warn=lambda _: None)
@@ -1478,7 +1542,7 @@ def test_a_port_refusal_wins_over_a_role_this_reader_cannot_read(tree):
 
 def test_a_lane_whose_role_this_reader_cannot_read_is_incomplete_not_refused(tree):
     tmp, contract, _, layout, _ = tree
-    _ported(contract, version="1.3",
+    _ported(contract, version="1.4",
             mutate=lambda d: d["terminals"][2].update(role="test_access"))
     bound = dc.bind(contract, on_warn=lambda _: None)
     assert dc.resolve_port(bound, "vss", 0)["name"] == "vss_0"
@@ -1503,7 +1567,7 @@ def test_half_an_identity_above_the_floor_reads_the_die_and_not_the_port(tree):
     port undecided, because it could be a lane of any of them.
     """
     tmp, contract, _, layout, _ = tree
-    _ported(contract, version="1.3", mutate=lambda d: d["terminals"][2].pop("ordinal"))
+    _ported(contract, version="1.4", mutate=lambda d: d["terminals"][2].pop("ordinal"))
     bound = dc.bind(contract, on_warn=lambda _: None)
     assert dc.resolve_port(bound, "d2d_fclk", 0)["name"] == "d2d_fclk"   # a port it can read
     for call in (lambda: dc.port_terminals(bound, "vss"),
@@ -1515,7 +1579,7 @@ def test_half_an_identity_above_the_floor_reads_the_die_and_not_the_port(tree):
         # element: terminals is a list, so the index is the locator and the pad
         # name, which a die may repeat, is not.
         assert [u.pointer for u in undecided.value.unrecognised] == ["terminals/2/ordinal"]
-    _ported(contract, version="1.3", mutate=lambda d: d["terminals"][2].pop("port"))
+    _ported(contract, version="1.4", mutate=lambda d: d["terminals"][2].pop("port"))
     with pytest.raises(dc.DieContractIncomplete):
         dc.resolve_port(dc.bind(contract, on_warn=lambda _: None), "d2d_fclk", 0)
 
@@ -1528,7 +1592,7 @@ def test_a_half_identity_is_admitted_and_named_rather_than_passed_over(tree):
     about a document it cannot fully read.
     """
     tmp, contract, _, layout, _ = tree
-    _ported(contract, version="1.3", mutate=lambda d: d["terminals"][2].pop("ordinal"))
+    _ported(contract, version="1.4", mutate=lambda d: d["terminals"][2].pop("ordinal"))
     said = []
     bound = dc.admit_component(_component(contract, layout), base_dir=tmp, on_warn=said.append)
     assert [(u.pointer, u.disposition) for u in bound.unrecognised] == [
@@ -1550,18 +1614,18 @@ def test_a_bus_refusal_is_raised_when_no_unread_lane_could_rescue_it(tree):
     def portless(body):
         body["terminals"][0].pop("port")                       # keeps ordinal 0
 
-    _ported(contract, version="1.3", ports=(("d2d_fclk", 0), ("vss", 0), ("vss", 5)),
+    _ported(contract, version="1.4", ports=(("d2d_fclk", 0), ("vss", 0), ("vss", 5)),
             mutate=portless)
     with pytest.raises(dc.DieContractError, match="0..n-1") as refused:
         dc.port_terminals(dc.bind(contract, on_warn=lambda _: None), "vss")
     assert not isinstance(refused.value, dc.DieContractIncomplete)
 
-    _ported(contract, version="1.3", ports=(("d2d_fclk", 0), ("vss", 0), ("vss", 2)),
+    _ported(contract, version="1.4", ports=(("d2d_fclk", 0), ("vss", 0), ("vss", 2)),
             mutate=portless)
     with pytest.raises(dc.DieContractIncomplete):           # one hole, one candidate
         dc.port_terminals(dc.bind(contract, on_warn=lambda _: None), "vss")
 
-    _ported(contract, version="1.3", ports=(("d2d_fclk", 0), ("d2d_fclk", 1), ("vss", 0)),
+    _ported(contract, version="1.4", ports=(("d2d_fclk", 0), ("d2d_fclk", 1), ("vss", 0)),
             mutate=lambda d: d["terminals"][2].pop("port"))
     with pytest.raises(dc.DieContractError, match="signal port") as refused:
         dc.check_terminals(dc.bind(contract, on_warn=lambda _: None),
@@ -1588,7 +1652,7 @@ def test_a_schema_derived_from_a_schema_that_changed_is_rebuilt(tree, monkeypatc
     """
     _, contract, _, _, _ = tree
     assert "reserved_for_tests" not in dc._schema_as_of("1.0")["properties"]
-    _at(contract, "1.3")
+    _at(contract, "1.4")
     dc.load_die_contract(contract, on_warn=lambda _: None)
     grown = copy.deepcopy(dc.die_contract_schema())
     grown["properties"]["reserved_for_tests"] = {"type": "string"}
@@ -1616,7 +1680,7 @@ def test_a_minor_is_adopted_whole_or_not_at_all():
         assert dc._parse_contract_version(added) <= supported, path
 
 
-@pytest.mark.parametrize("minor", ["1.0", "1.1", "1.2"])
+@pytest.mark.parametrize("minor", ["1.0", "1.1", "1.2", "1.3"])
 def test_the_schema_as_of_each_minor_is_the_schema_that_minor_shipped(minor):
     """Parsed JSON, never a digest: a reformat is not a change of meaning.
 

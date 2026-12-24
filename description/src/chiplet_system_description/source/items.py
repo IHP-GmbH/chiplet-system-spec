@@ -10,10 +10,11 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union
 
 import yaml
 
+from .._vendor.chiplet_format_io.supply_domains import SupplyCurrent
 from ..errors import SystemSpecError
 from ..model import PortRef
 from .rail_requirement import RailRequirement
@@ -82,6 +83,9 @@ class DieItem:
     line: int
     #: The admission file, relative to the source (format 1.4), or None.
     admission: Optional[str] = None
+    #: The current of each supply domain the file states one for (format 1.8),
+    #: in place of the die contract's; empty when it states none.
+    power: Mapping[str, SupplyCurrent] = field(default_factory=dict, hash=False)
 
 
 @dataclass(frozen=True)
@@ -133,6 +137,11 @@ class RailItem:
     width_um: Optional[float] = None
     amps: Optional[float] = None
     current_density_ma_per_um: Optional[float] = None
+    #: The largest voltage drop allowed, percent (format 1.8), or None.
+    ir_drop_limit_percent: Optional[float] = None
+    #: A ground rail's only: the power rail whose volts the limit is a
+    #: percentage of (format 1.8), or None.
+    power_rail: Optional[str] = None
 
     @property
     def requirement(self) -> Optional[RailRequirement]:
