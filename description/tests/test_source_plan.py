@@ -107,6 +107,8 @@ TIER_1_CODES = {
     # supply_paths.py, through the planner's finding
     "supplies_joined_by_metal", "supply_path_volts_missing", "supplies_joined_by_resistor",
     "device_groups_not_stated", "terminal_on_no_net",
+    # net_names.py, through the planner's finding
+    "net_name_comma", "net_name_dollar_number", "net_names_differ_in_case",
     # admission.py and elaborate.py
     "admission_refused", "model_refused", "carrier_unsupported_technology",
     "carrier_too_small", "kept_outside",
@@ -116,7 +118,7 @@ TIER_1_CODES = {
     "package_no_revision"}
 #: The modules whose ``finding(...)`` calls make tier-1 findings (the
 #: planner's method, and the callback it hands to the entry checks).
-TIER_1_FINDERS = ("plan.py", "plan_entries.py", "supply_paths.py")
+TIER_1_FINDERS = ("plan.py", "plan_entries.py", "supply_paths.py", "net_names.py")
 
 
 def _tier_1_codes():
