@@ -55,7 +55,7 @@ are the regression net that proves the behavior described here.
 4. Z-mounting for dies on connection stacks is fixed by the formula
    in section 3. It is **per-die**: each die's `connection:` selects its
    own bump/pillar bodies, so one assembly can mix methods (section 3.2).
-5. `hyp_to_gds --update-chiplet-file` is **mandatory** in the
+5. `hyp-to-gds --update-chiplet-file` is **mandatory** in the
    canonical path. KiCad's `pcbnew` GUI export produces an
    intermediate `.chiplet` whose positions live in the wrong frame
    (PCB-bbox-corner) and is not directly consumable by chiplet-studio.

@@ -137,11 +137,9 @@ _KEY = re.compile(
 #: A rail's volts as written: a plain decimal, checked above 0 apart.
 _VOLTS = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 
-#: The plain name rule. chiplet-cosim reads component ids, terminals and net
-#: names with it, since nothing wider has been measured to reach Xschem or CDL
-#: unchanged, and the classic import reads a rail's name with it, less ``.``. A
-#: KiCad sheet's net names are read with ``chiplet_format_io.sheet_names``,
-#: which also admits ``[N]`` subscripts.
+#: The plain name rule: a component id, and a rail's name in the classic
+#: import, less ``.``. The net names of a sheet are read with
+#: ``chiplet_format_io.sheet_names``, which also admits ``[N]`` subscripts.
 NAME_RULE = re.compile(r"[A-Za-z0-9_.+-]+")
 
 
