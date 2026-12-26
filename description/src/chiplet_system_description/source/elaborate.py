@@ -84,7 +84,7 @@ from ..model import (
     System,
     Technology,
 )
-from .document import Finding, Source, SourceError, read_source
+from .document import Finding, Source, SourceError, read_source, ref_text
 from .macros import refuse_entries
 from .rail_requirement import RequiredRail
 from .geometry import _grid_extent, die_box, turned
@@ -154,6 +154,9 @@ class Extras:
     #: Each rail that states a routing requirement (format 1.5), in file order;
     #: the width a current needs is the router's to compute.
     rail_requirements: Tuple[RequiredRail, ...] = ()
+    #: On a provisional elaboration, what the placer is not told that bears on
+    #: where a die goes, as sentences for a person.
+    unseen_by_place: Tuple[str, ...] = ()
 
 
 def _profile(source: Source) -> Union[str, Path]:
@@ -251,7 +254,7 @@ def build(source: Source, topology: Plan, resolver: Resolver) -> System:
     for entry in topology.macros:
         builder.add_device(PlacedDevice(
             id=entry.id, device=entry.device, params=entry.params,
-            terminals=topology.package[entry.device].terminals,
+            terminals=topology.terminals[entry.id],
             position=Position(_num(entry.at[0]), _num(entry.at[1])),
             rotation_z=float(entry.rotation), ports=tuple(ports[entry.id])))
 
@@ -290,17 +293,19 @@ def elaborate_source(path: Union[str, Path], resolver: Resolver, *,
         refuse_entries(source, "elaborate")
     topology = plan(source, devices=devices)
     refusals = topology.sheet_base_refusals if sheet_base else topology.refusals
-    if source.macros and devices is not None:
-        refusals = _with_entry_refusals(source, topology, refusals)
+    refusals = with_entry_refusals(source, topology, refusals, devices)
     if refusals:
         raise SourceError(source.path, refusals)
     return _built(source, topology, resolver), _extras(source, topology)
 
 
-def _with_entry_refusals(source: Source, topology: Plan,
-                         refusals: Sequence[Finding]) -> List[Finding]:
+def with_entry_refusals(source: Source, topology: Plan, refusals: Sequence[Finding],
+                        devices: Optional[PackageDevices]) -> Sequence[Finding]:
     """``refusals`` and what a design with ``source``'s entries needs beside
-    them: a position for each entry, and the revision of their package."""
+    them: a position for each entry, and the revision of their package. With no
+    ``devices`` the missing package is the one refusal of the entries."""
+    if not source.macros or devices is None:
+        return refusals
     out = [*refusals, *unplaced_entries(source)]
     if topology.package is not None and topology.package.revision is None:
         out.append(Finding(0, topology.package.refusal(PACKAGE_NO_REVISION), tier=1, code="package_no_revision"))
@@ -317,6 +322,21 @@ def _built(source: Source, topology: Plan, resolver: Resolver) -> System:
         # since the model knows no line.
         raise SourceError(source.path, [Finding(0, f"{type(exc).__name__}: {exc}", tier=1,
                                                 code="model_refused")]) from exc
+
+
+DEVICE_LINKS_UNSEEN = (
+    "place chooses the positions of the dies without the connections that end at a carrier "
+    "device: {links}. If a die is too far from its device, move the die or the device yourself.")
+
+
+def _device_links(topology: Plan) -> Tuple[str, ...]:
+    """The links from a die to a carrier device, said once. The placer pulls a
+    die along its signal links only, so a rail or a tie that
+    :func:`_without_entries` drops changes no position."""
+    devices = topology.terminals
+    links = [f"{ref_text(link.a)} to {ref_text(link.b)}" for link in topology.links
+             if (link.a.instance in devices) != (link.b.instance in devices)]
+    return (DEVICE_LINKS_UNSEEN.format(links=", ".join(links)),) if links else ()
 
 
 def _extras(source: Source, topology: Plan, provisional: Tuple[str, ...] = ()) -> Extras:
@@ -516,7 +536,8 @@ def elaborate_provisional(path: Union[str, Path], resolver: Resolver,
     returned them (any other mapping is a TypeError for a file with entries),
     and are never placed: an entry with no ``at`` is refused, and the placer is
     handed no entry and no tie that ends at one, since it cannot see an entry
-    until its cell is drawn.
+    until its cell is drawn. :attr:`Extras.unseen_by_place` says which links of a
+    die it was not told of.
     """
     source = read_source(path)
     topology = plan(source, unplaced=True, devices=devices)
@@ -530,4 +551,5 @@ def elaborate_provisional(path: Union[str, Path], resolver: Resolver,
     document = elaborate(_built(placed, provisional, resolver))
     document = {"format_version": document.pop("format_version"),
                 "_metadata": dict(PROVISIONAL_METADATA), **document}
-    return document, _extras(source, topology, moved)
+    return document, replace(_extras(source, topology, moved),
+                             unseen_by_place=_device_links(topology))

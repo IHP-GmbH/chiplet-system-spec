@@ -46,9 +46,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import (AbstractSet, Any, Dict, FrozenSet, Iterator, List, Literal, Mapping,
-                    Optional, Sequence, Tuple, Union)
+                    Optional, Sequence, Tuple)
 
 from ..model import PortRef
 from .document import (
@@ -64,10 +63,11 @@ from .document import (
 from .admission import read_admissions
 from .die_power import unknown_domains
 from .geometry import die_box, overlaps, turned
-from .inventory import DieFolder, InventoryError, InventoryPort, read_die_folder
+from .inventory import DieFolder, InventoryPort, read_folders
 from .scalars import scalar
 from .plan_entries import (TERMINAL_ROLE, PackageDevices, anchored_entries, carriers_package,
                            package_grid, planned_entries, terminal_port)
+from .supply_paths import check_supply_paths, supplied_from
 from .unplaced import PLACE
 
 #: The note a source with no dies carries. Elaboration promotes it to a refusal.
@@ -203,8 +203,8 @@ class Plan:
     #: The carrier device entries (format 1.6) the package knows, with every
     #: parameter filled.
     macros: Tuple[MacroItem, ...] = ()
-    #: Each of those entries' terminals, by its id, in its device's order.
-    terminals: Mapping[str, Tuple[str, ...]] = field(default_factory=dict)
+    #: The metal of each of those entries' terminals, by its id, in its device's order.
+    terminals: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     #: The package those entries were read from; None with no entry or none given.
     package: Optional[PackageDevices] = None
 
@@ -294,24 +294,39 @@ def planned_nets(source: Source, *, unplaced: bool = False, sheet_base: bool = F
     return topology, nets_of(topology)
 
 
-def nets_of(topology: Plan) -> Tuple[PlannedNet, ...]:
-    """The nets of a plan that refuses nothing: each link lane, then each tie,
-    then each supply, in the plan's order."""
-    nets: List[PlannedNet] = []
-    for link in topology.links:
+def _net_ends(links: Sequence[PlannedLink], ties: Sequence[PlannedTie],
+              supplies: Sequence[PlannedSupply]
+              ) -> Iterator[Tuple[str, str, Sequence[Tuple[str, str]], Any]]:
+    """Each net's name, class and ends, in the plan's order, with the link, tie
+    or supply that makes it: each link lane, then each tie, then each supply."""
+    for link in links:
         for name, a, b in zip(link.lane_nets(), link.a_pads, link.b_pads):
-            nets.append(PlannedNet(
-                name, "signal", frozenset({(link.a.instance, a), (link.b.instance, b)}), None,
-                item=link.item))
-    for tie in topology.ties:
-        nets.append(PlannedNet(
-            tie.net, tie.net_class, frozenset({(tie.instance, tie.pad)}), tie.origin,
-            item=tie.item))
-    for supply in topology.supplies:
-        nets.append(PlannedNet(
-            supply.net, supply.net_class, frozenset(supply.endpoints), supply.origin,
-            item=supply.item))
-    return tuple(nets)
+            yield name, "signal", ((link.a.instance, a), (link.b.instance, b)), link
+    for tie in ties:
+        yield tie.net, tie.net_class, ((tie.instance, tie.pad),), tie
+    for supply in supplies:
+        yield supply.net, supply.net_class, supply.endpoints, supply
+
+
+def nets_of(topology: Plan) -> Tuple[PlannedNet, ...]:
+    """The nets of a plan that refuses nothing, in the plan's order."""
+    return tuple(PlannedNet(name, net_class, frozenset(ends),
+                            None if isinstance(made, PlannedLink) else made.origin, item=made.item)
+                 for name, net_class, ends, made in _net_ends(topology.links, topology.ties,
+                                                              topology.supplies))
+
+
+def _device_ends(entries: Sequence[MacroItem], *made: Sequence[Any]
+                 ) -> Dict[str, List[Tuple[str, str]]]:
+    """The carrier device terminals on each net, by the net's name, of the
+    links, ties and supplies ``made``."""
+    ids = {entry.id for entry in entries}
+    found: Dict[str, List[Tuple[str, str]]] = {}
+    for name, _, ends, _ in _net_ends(*made):
+        on = [end for end in ends if end[0] in ids]
+        if on:
+            found.setdefault(name, []).extend(on)
+    return found
 
 
 def collapse(names: Sequence[str]) -> List[str]:
@@ -626,10 +641,11 @@ class _Planner:
         return reached, missing
 
     # --- whole-file checks ------------------------------------------------------
-    def rails_escape(self) -> None:
-        escaping = self.departed.escaping
-        if escaping is None:
+    def rails_escape(self, joined: Sequence[Tuple[str, str]]) -> None:
+        """Each rail is on an external edge, or joined by devices to one that is."""
+        if self.departed.escaping is None:
             return
+        escaping = supplied_from(self.departed.escaping, joined)
         # A file that may leave its pins to placement may hold the rail there too.
         carrier = self.source.carrier
         held = self.source.unplaced is not None or (carrier is not None and carrier.size is None)
@@ -922,29 +938,6 @@ def _members(written: str, names: Sequence[str]) -> List[str]:
     return [n for n in names if n in expanded]
 
 
-def read_folders(source: Source) -> Tuple[Dict[str, DieFolder], Dict[str, str], List[Finding]]:
-    """Each instance's die folder, resolved against the source's folder."""
-    folders: Dict[str, DieFolder] = {}
-    broken: Dict[str, str] = {}
-    findings: List[Finding] = []
-    cache: Dict[Path, Union[DieFolder, str]] = {}
-    for die in source.dies:
-        path = source.folder / die.die
-        if path not in cache:
-            try:
-                cache[path] = read_die_folder(path)
-            except InventoryError as exc:
-                cache[path] = str(exc)
-        got = cache[path]
-        if isinstance(got, str):
-            broken[die.id] = got
-            findings.append(Finding(die.line, f"dies: {die.id}: {got}", tier=1,
-                                    code="die_folder_refused"))
-            continue
-        folders[die.id] = got
-    return folders, broken, findings
-
-
 def plan(source: Source, *, unplaced: bool = False,
          devices: Optional[PackageDevices] = None) -> Plan:
     """Tier 1 over ``source``: its topology and every finding, in line order.
@@ -978,13 +971,15 @@ def plan(source: Source, *, unplaced: bool = False,
     ties, edges = planner.singles()
     rail_ties, supplies = planner.rails()
     ties = ties + rail_ties
+    joined = [] if package is None else check_supply_paths(
+        source.rails, macros, package, _device_ends(macros, links, ties, supplies), planner.finding)
     for item in source.open:
         for ref in item.refs:
             planner.port(ref, item.line, "open")
     planner.nets_unique(links, ties, supplies)
     for die, refusal in unknown_domains(source.dies, planner.folders, planner.broken):
         planner.finding(die.line, refusal, code="power_domain_unknown")
-    planner.rails_escape()
+    planner.rails_escape(joined)
     planner.placement()
     planner.unplaced(note=unplaced)
     planner.thickness()
@@ -995,5 +990,5 @@ def plan(source: Source, *, unplaced: bool = False,
                 suggestions=tuple(suggestions), accounted=dict(planner.accounted),
                 drawable=tuple(planner.drawable),
                 unaccounted=tuple(planner.unaccounted_ports), macros=tuple(macros),
-                terminals={entry.id: tuple(package[entry.device].terminals) for entry in macros},
+                terminals={entry.id: package[entry.device].terminals for entry in macros},
                 package=package)

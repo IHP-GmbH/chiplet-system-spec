@@ -28,7 +28,7 @@ from chiplet_system_description.source.patch import EditRefused, Replace, patch_
 from chiplet_system_description.source.sheet_digest import sheet_digest, sheet_items
 from tests.classic_forms import drawn
 from tests.conftest import FIXTURES_DIR
-from tests.test_connectivity_form import blank, generated
+from tests.test_connectivity_form import blank
 from tests.test_source_macros import DEVICES, NO_PACKAGE, _package
 from tests.test_source_plan import Resolver
 
@@ -643,18 +643,16 @@ def test_a_device_with_other_names_goes_the_same_way(tmp_path):
         assert [c for c, _ in _refused(path, devices, change)] == [code]
 
 
-# Every other sheet still refuses the file.
+# Every other edit but a generated sheet's still refuses the file.
 
 @pytest.mark.parametrize("edit", [
     lambda data, path, form: table_edits(data, path=path, resolver=Resolver(),
                                          table=b"die,pin,net\n", table_name="pins.csv"),
     lambda data, path, form: schematic_edits(data, path=path, resolver=Resolver(),
                                              form=form(blank())),
-    lambda data, path, form: schematic_edits(data, path=path, resolver=Resolver(),
-                                             form=form(generated()), design=b"{}"),
     lambda data, path, form: board_edits(data, path=path, resolver=Resolver(),
                                          reconciliation={}),
-], ids=["table", "blank sheet", "generated sheet", "board"])
+], ids=["table", "blank sheet", "board"])
 def test_every_other_edit_still_refuses_a_file_with_devices(tmp_path, edit):
     """The file wires no device: what refuses it is that these read none."""
     path = _file(tmp_path)

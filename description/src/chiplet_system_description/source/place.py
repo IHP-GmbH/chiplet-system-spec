@@ -51,7 +51,8 @@ A file with no ``external`` block has no pads and no profile: no margin.
 
 Edges. Each ``unplaced.pins`` entry goes on the carrier edge nearest its die
 pin by the planner's one rule (:func:`.plan.nearest_edge`, given the pin's
-point); a rail goes by its first port's pin. A port's pin point is the centre
+point); a rail goes by the pin of its first port on a die, or by its first carrier
+device's position when it reaches no die. A port's pin point is the centre
 of its pads, from the die folder's inventory, mounted as elaboration mounts a
 source die: about the die bbox centre, mirrored in x (flip chip), turned by
 the die's rotation and moved to its ``at``; a pad the inventory gives no
@@ -82,7 +83,7 @@ person: ``die`` (its at and rotation, and whether placed, kept or re-placed),
 ``translation`` (when the dies moved), ``margin`` (one per edge, and what set
 it), ``carrier_size`` (one per axis: stated, the dies' extent, or a pad row)
 and ``edge`` (one per external entry: its edge, its place in the row, held or
-nearest which die).
+nearest which ``die``, or which carrier ``device`` for a rail that reaches no die).
 """
 from __future__ import annotations
 
@@ -110,9 +111,10 @@ from .patch import (
     decode,
     not_a_source,
     patch_system,
+    refused_plan,
 )
 from .plan import Plan, nearest_edge, plan
-from .plan_entries import PACKAGE_CODES, PackageDevices, unplaced_entries
+from .plan_entries import PackageDevices, unplaced_entries
 from .scalars import number, quantized
 from .unplaced import PLACE
 
@@ -180,7 +182,7 @@ class _Layout:
 
     size: Tuple[Decimal, Decimal]
     margins: Dict[str, Decimal]
-    rows: Dict[str, List[Tuple[str, str, str]]]  # edge -> (entry, how, die), in row order
+    rows: Dict[str, List[Tuple[str, str, _Part]]]  # edge -> (entry, how, part), in row order
     needs: Dict[str, Tuple[Decimal, "_By"]] = field(default_factory=dict)  # axis -> (um, by)
     #: The one translation every die makes (an unsized carrier's frame).
     shift: Tuple[Decimal, Decimal] = (Decimal(0), Decimal(0))
@@ -352,26 +354,38 @@ def _bbox(dies: Sequence[_Die]) -> Tuple[Decimal, Decimal, Decimal, Decimal]:
             max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
+class _Part(NamedTuple):
+    """What an external entry goes by, under the key its reason row names it with."""
+
+    kind: str  # die, or device for a rail that reaches no die
+    id: str
+
+
 class _Entries:
     """The external entries: those held on an edge row, and those to place,
-    each with the (die, port) whose pin it goes by."""
+    each with the part and port whose pin it goes by."""
 
     def __init__(self, source: Source):
-        self.held: Dict[str, List[Tuple[str, str]]] = {}  # edge -> (entry, die)
+        self.held: Dict[str, List[Tuple[str, _Part]]] = {}  # edge -> (entry, part)
         external = source.external
         for row in (external.edges if external else ()):
             self.held[row.edge] = [(entry_text(e), self.pin(source, e)[0]) for e in row.entries]
         pins = source.unplaced.pins if source.unplaced else ()
         self.new = [(i, entry_text(e), self.pin(source, e)) for i, e in enumerate(pins)]
+        #: Where each carrier device is, for a rail that reaches no die.
+        self.device_at = {item.id: item.at for item in source.macros}
 
     @staticmethod
-    def pin(source: Source, entry) -> Tuple[str, str]:
-        """The (die, port) an entry goes by: its own, or a rail's first port
-        (tier 0 reads no rail without one)."""
+    def pin(source: Source, entry) -> Tuple[_Part, str]:
+        """The part and port an entry goes by: its own, or a rail's first port on
+        a die, else its first port, on a carrier device (tier 0 reads no rail
+        without one)."""
         if not isinstance(entry, str):
-            return entry.instance, entry.port
+            return _Part("die", entry.instance), entry.port
         rail = next(r for r in source.rails if r.name == entry)
-        return rail.ports[0].instance, rail.ports[0].port
+        dies = {die.id for die in source.dies}
+        port = next((p for p in rail.ports if p.instance in dies), rail.ports[0])
+        return _Part("die" if port.instance in dies else "device", port.instance), port.port
 
 
 #: A die-local offset turned by a rotation, counter-clockwise.
@@ -401,10 +415,11 @@ def _rows(entries: _Entries, dies: Mapping[str, _Die], folders: Mapping[str, Die
     by projection then entry order."""
     rows = {edge: [(e, "held", d) for e, d in entries.held.get(edge, ())] for edge in EDGES}
     new: Dict[str, List] = {edge: [] for edge in EDGES}
-    for i, entry, (die, port) in entries.new:
-        x, y = pin_point(dies[die], folders[die], port)
+    for i, entry, (by, port) in entries.new:
+        x, y = (pin_point(dies[by.id], folders[by.id], port) if by.kind == "die"
+                else map(quantized, entries.device_at[by.id]))
         edge = nearest_edge((x - origin[0], y - origin[1]), size)
-        new[edge].append(((x, y)[_ALONG[edge]], i, entry, die))
+        new[edge].append(((x, y)[_ALONG[edge]], i, entry, by))
     for edge in EDGES:
         rows[edge].extend((e, "nearest", d) for _, _, e, d in sorted(new[edge]))
     return rows
@@ -539,9 +554,9 @@ def _size_data(axis: str, layout: _Layout) -> Dict[str, Any]:
     return row
 
 
-def _edge_data(edge: str, position: int, entry: str, how: str, die: str) -> Dict[str, Any]:
+def _edge_data(edge: str, position: int, entry: str, how: str, by: _Part) -> Dict[str, Any]:
     return {"kind": "edge", "subject": entry, "edge": edge, "position": position,
-            "why": how, "die": die}
+            "why": how, by.kind: by.id}
 
 
 def _put_message(row: Dict[str, Any], message: str) -> Dict[str, Any]:
@@ -587,8 +602,8 @@ def _reasons(dies: Sequence[_Die], layout: _Layout, shift, rules: Optional[_Prof
     rows.extend(_margin_data(edge, layout, rules) for edge in EDGES)
     rows.extend(_size_data(axis, layout) for axis in ("width", "height"))
     for edge in EDGES:
-        for position, (entry, how, die) in enumerate(layout.rows[edge]):
-            rows.append(_edge_data(edge, position, entry, how, die))
+        for position, (entry, how, by) in enumerate(layout.rows[edge]):
+            rows.append(_edge_data(edge, position, entry, how, by))
 
     def _message(row: Dict[str, Any]) -> str:
         kind = row["kind"]
@@ -631,9 +646,10 @@ def _reasons(dies: Sequence[_Die], layout: _Layout, shift, rules: Optional[_Prof
             return (f"{axis} {number(um)} um: the {edge} pad row of "
                     f"{len(layout.rows[edge])} needs {number(need)} um, on the "
                     f"{number(GRID_UM)} um grid")
+        pin = f"carrier device {row['device']}" if "device" in row else f"its pin on {row['die']}"
         where = ("held, the file puts it on that edge" if row["why"] == "held" else
-                 f"the edge nearest its pin on {row['die']}" if stated else
-                 f"the side of the dies its pin on {row['die']} sits nearest")
+                 f"the edge nearest {pin}" if stated else
+                 f"the side of the dies {pin} sits nearest")
         return f"{row['subject']} on {row['edge']}, pad {row['position'] + 1}: {where}"
 
     out: List[Dict[str, Any]] = []
@@ -672,11 +688,8 @@ def placement_edits(source: Union[bytes, str, Path], placement: Mapping,
         raise not_a_source(findings)
     topology = plan(src, unplaced=True, devices=devices)
     refusals = sorted([*topology.refusals, *unplaced_entries(src)], key=lambda f: f.line)
-    package = [f for f in refusals if f.code in PACKAGE_CODES]
-    if package:
-        raise EditRefused([EditFinding(f.code, f.line, None, f.message) for f in package])
     if refusals:
-        raise not_a_source(refusals)
+        raise refused_plan(refusals)
     if not src.dies:
         raise _refuse("not_a_source", "The file has no dies yet; import the sheet before "
                                       f"{PLACE}.", src.key_lines.get("carrier", 0))

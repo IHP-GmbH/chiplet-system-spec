@@ -162,6 +162,42 @@ def test_placement_refuses_an_entry_with_no_at(tmp_path):
     assert any(ENTRY_UNPLACED.format(id="C2") in m for m in said), said
 
 
+def test_the_links_of_a_die_the_placer_does_not_see_are_said(tmp_path):
+    text = PLACED.replace("    - {a: U1.CLK, b: X1.A}\n",
+                          "    - {a: U1.CLK, b: X1.A}\n    - {a: X1.B, b: C2.PLUS}\n"
+                          "    - {a: C2.MINUS, b: U2.STATUS}\n").replace("  alone:\n    - U2.STATUS\n", "")
+    _, extras = elaborate_provisional(write_source(tmp_path / "a", text), Resolver(),
+                                      devices=_devices(tmp_path / "a"))
+    (said,) = extras.unseen_by_place
+    assert "U1.CLK to X1.A" in said and "C2.MINUS to U2.STATUS" in said and "X1.B" not in said
+    _, plain = elaborate_provisional(write_source(tmp_path / "b", SOURCE), Resolver())
+    assert plain.unseen_by_place == ()
+
+
+#: Rails to bring out: VDD names the device before the dies, VREF reaches no die.
+WAITING = (PLACED.replace("[U1.VDD, U2.VDD, C1.PLUS, T1.A]", "[C1.PLUS, U1.VDD, U2.VDD, T1.A]")
+           .replace("  rails:\n", "  rails:\n    - {name: VREF, class: power, ports: [C2.PLUS]}\n")
+           .replace("\nflow:\n", "\n  external:\n    profile: intm4tm2_wire_bond_v0\n"
+                                 "unplaced:\n  pins: [VDD, VSS, VREF]\nflow:\n"))
+PROFILE = {"pad_size_um": 80, "pitch_um": 150, "edge_clearance_um": 100, "die_keepout_um": 200}
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_a_rail_goes_by_a_die_pin_and_by_a_device_only_when_it_reaches_no_die(tmp_path, again):
+    text = WAITING if again else WAITING.replace("at: [1000, 1000], rotation: 180, ", "")
+    assert again or text != WAITING
+    path = write_source(tmp_path, text)
+    placed = placement_edits(path, _placement(path, [("U1", (1000.0, 2100.0), 0),
+                                                     ("U2", (1000.0, 1000.0), 180)]),
+                             PROFILE, again=again, devices=_devices(tmp_path))
+    by = {row["subject"]: row for row in placed.reasons if row["kind"] == "edge"}
+    assert by["VDD"]["die"] == "U1" and "device" not in by["VDD"]
+    # C2 is at 500, 400 on a carrier of 2000 x 3200.
+    assert (by["VREF"]["device"], by["VREF"]["edge"]) == ("C2", "south")
+    assert "die" not in by["VREF"]
+    assert by["VREF"]["message"].endswith("the edge nearest carrier device C2")
+
+
 # J12b: no devices keeps the existing refusal; no entry changes nothing.
 
 def test_with_no_devices_a_file_with_entries_keeps_package_not_given(tmp_path):

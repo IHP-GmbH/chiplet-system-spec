@@ -1160,20 +1160,35 @@ no grid. A die's `at` is not held to the grid here. An entry parameter the devic
 is refused, and so is a file with entries that does not state
 `requires_reader`. A file with entries and no package is refused at tier 1, and so is
 one read with a package whose `id` is not the carrier's technology.
+
+The check also follows direct current from rail to rail through the entries on nets, by
+each device's `dc_groups` in the package. An entry on a net whose device states no
+`dc_groups` is refused. Two rails joined by metal (a coil, or any device that is not a
+resistor) are refused when their volts differ or one is a ground and the other a supply,
+and a supply on such a path has to state its volts. A path through a resistor is a note.
+A rail that such a path joins to a rail on an external edge, both of one class, needs no
+edge of its own when the two have the same volts, or when a resistor joins them and one of
+the two states no volts.
+
 `chiplet-system-description show` takes `--package` too, and gives each entry
 as an instance beside the dies. `elaborate` writes each entry into the design as a
 component (see [Format 1.7](#format-17-carrier-devices-in-a-design)); it needs every
 entry's `at`, and a package that states its `revision`. Until each command handles
-entries, a command that does not (the base of a blank sheet, convert, compare, an edit
-drawn from a board, a generated or a blank sheet or a pin table, supply pins)
-refuses a file with one rather than leaving them out.
+entries, a command that does not (the base of a blank sheet, an edit drawn from a
+board, a blank sheet or a pin table, supply pins) refuses a file with one rather than
+leaving them out.
+
+A generated sheet that shows the entries is read back with their terminals. A person
+connects and disconnects a terminal there as a die's pin, and the import writes it to the
+file's links and rails. A terminal on no net is left out of the file. The sheet does not
+add, remove or rename an entry, and a value shown on it is not read back.
 
 A classic sheet shows each entry and gives its values back. The view it is drawn from
 holds a symbol per entry with every parameter, the defaults filled in, and the import
 writes each value that differs as a number, as `edit --param` does. A sheet does not
 add, remove, rename or wire an entry: each is refused by name. A file that names an
-entry's terminal on a net, or as left open, is not drawn on a sheet and no sheet is read
-into it, because the sheet could not show that connection. The sheet digest covers each
+entry's terminal on a net, or as left open, is not drawn on a classic sheet and no classic
+sheet is read into it, because the sheet could not show that connection. The sheet digest covers each
 entry's device and the values the file states, and not its place.
 
 ## Format 1.7: carrier devices in a design
@@ -1251,10 +1266,11 @@ design therefore refuses a component type it does not handle, rather than leavin
 out.
 
 **Who reads it.** `chiplet_system_description` writes it: `elaborate_source` takes the
-package's devices (`devices=`) and writes one component for each entry. Board
-revision, schematic import and conversion back to a source refuse a design with a
-carrier device by name, and so does the interposer's LVS reference, whether the device
-is on a net or on none.
+package's devices (`devices=`) and writes one component for each entry. Conversion back
+to a source writes each device as an entry, with its terminals. The interposer's LVS
+reference holds one element per device; it takes the package (`--package`) and refuses a
+design with devices without it. Board revision and the import of a blank sheet refuse a
+design with a carrier device by name.
 
 ## Top-level block grammar (normative)
 

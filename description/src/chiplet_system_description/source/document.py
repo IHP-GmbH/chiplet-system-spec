@@ -702,8 +702,10 @@ class _Reader:
                 continue
             for x, y, n in zip(a, b, nets):
                 if x.instance == y.instance:
-                    self.finding(line, f"links: {ref_text(x)} and {ref_text(y)} are on one die; "
-                                       "a link joins two dies")
+                    self.finding(line, f"links: {ref_text(x)} and {ref_text(y)} are on one "
+                                 + ("carrier device; a link joins two parts"
+                                    if x.instance in self.entries else
+                                    "die; a link joins two dies"))
                     continue
                 out.append(LinkItem(x, y, n, line))
         return out

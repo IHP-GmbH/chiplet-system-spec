@@ -1,6 +1,6 @@
 {
   "_comment": "The digest of what the reference writer emits over a fixed corpus, beside the reader release that emitted it. conformance/test_writer_output_pin.py says what it is for and what it does not cover. Regenerate it ONLY together with a release move: that the two cannot drift apart is the entire point.",
-  "reader_release": "1.44.0",
+  "reader_release": "1.45.0",
   "writer_output_sha256": "d87d45a87164e5c8f42516ebfd6ec4ef3ad9728b6cedca32bf9eea3c74b7d249",
   "corpus": [
     "v0_9_lower_major.chiplet",

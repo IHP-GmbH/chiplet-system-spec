@@ -70,6 +70,7 @@ from .document import (
 )
 from .macros import entries_not_handled
 from .plan import collapse
+from .plan_entries import PACKAGE_CODES
 from .die_power import power_text
 from .rail_requirement import RAIL_REQUIREMENT_KEYS
 from .rows import _ExternalRows, flow_list, inserted_at_end, last_row
@@ -248,6 +249,15 @@ def not_a_source(findings: Sequence[Finding]) -> EditRefused:
     lines += [EditFinding("not_a_source", f.line, None, f.render("system.chiplet"))
               for f in findings]
     return EditRefused(lines)
+
+
+def refused_plan(refusals: Sequence[Finding]) -> EditRefused:
+    """A file whose plan an edit cannot use. What is wrong with the package is
+    said alone, as itself: the file is not at fault, and the rest follows from it."""
+    package = [f for f in refusals if f.code in PACKAGE_CODES]
+    if package:
+        return EditRefused([EditFinding(f.code, f.line, None, f.message) for f in package])
+    return not_a_source(refusals)
 
 
 # ----------------------------------------------------------------------
