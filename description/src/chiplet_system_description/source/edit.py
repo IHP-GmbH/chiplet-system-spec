@@ -594,8 +594,9 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
     On a blank or generated sheet it is refused (``sheet_kind``). ``note``
     gets a line for each removed rail that stated a voltage drop limit, and on a
     classic sheet also each line about what the file keeps against the sheet (a
-    placed die's place when its folder changes, a pad's edge), as
-    :func:`classic_edits` gives them. ``devices`` is the carrier devices of the
+    placed die's place when its folder changes, a pad's edge) and each about an
+    entry that goes from ``unplaced`` to an edge, as :func:`classic_edits` gives
+    them. ``devices`` is the carrier devices of the
     file's technology package, which a file that has a device is read with. A
     generated sheet connects and disconnects their terminals as it does a die's; a
     blank sheet draws no device, and refuses a file that has one.

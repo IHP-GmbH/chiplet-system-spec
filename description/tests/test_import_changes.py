@@ -26,10 +26,8 @@ def test_the_lift_is_the_patch_the_edits_make(tmp_path):
     lifted = _lift(d)
     assert lifted.patch == patch_system(data, schematic_edits(
         data, path=d.path, resolver=Resolver(), form=d.form_path), name=d.path.name)
-    # A first import into a file with no dies adds every net and every die.
+    # A first import into a file with no dies adds every net.
     assert {row.change for row in lifted.nets} == {"added"}
-    assert {(row.id, row.change) for row in lifted.composition if row.field == "die"} == {
-        ("U1", "added"), ("U2", "added")}
 
 
 def test_the_same_sheet_again_lists_nothing(tmp_path):
@@ -81,6 +79,87 @@ def test_a_renamed_rail_on_one_pin_is_a_row_for_each_name(tmp_path):
     assert [row.as_row() for row in _lift(d).nets] == [
         {"net": "U1_VDD", "change": "removed", "pins": ["U1.VDD"]},
         {"net": "VCORE", "change": "added", "pins": ["U1.VDD"]}]
+
+
+def _rows_on(lifted, *fields):
+    """The composition rows on ``fields`` as (id, change, field, from, to)."""
+    return [(row.id, row.change, row.field, row.before, row.after)
+            for row in lifted.composition if row.field in fields]
+
+
+def test_a_renamed_rail_is_listed_with_its_class_and_its_new_volts(tmp_path):
+    d = two_die(tmp_path)
+    before = d.write()
+    for item in (*d.rails, *d.nets):
+        if item["name"] == "VDD":
+            item["name"] = "VCORE"
+    d.rails[0]["volts"] = "1.8"
+    lifted = _lift(d)
+    assert "name: VCORE, class: power, volts: 1.8" in lifted.patch.text.decode("utf-8")
+    assert _rows_on(lifted, "class", "volts") == [
+        ("VCORE", "added", "class", None, "power"), ("VCORE", "added", "volts", None, "1.8"),
+        ("VDD", "removed", "class", "power", None), ("VDD", "removed", "volts", "1.2", None)]
+    assert d.path.read_text(encoding="utf-8") == before
+
+
+def test_a_first_import_lists_every_setting_it_writes(tmp_path):
+    # A ground states no volts, so it has no row for them.
+    lifted = _lift(two_die(tmp_path))
+    assert _rows_on(lifted, "die", "method", "thickness", "class", "volts") == [
+        ("GND", "added", "class", None, "ground"),
+        ("U1", "added", "die", None, "dies/DRIVER"),
+        ("U1", "added", "method", None, "cupillar_opt1"),
+        ("U1", "added", "thickness", None, "750"),
+        ("U2", "added", "die", None, "dies/ECHO"),
+        ("U2", "added", "method", None, "cupillar_opt1"),
+        ("U2", "added", "thickness", None, "725.5"),
+        ("VDD", "added", "class", None, "power"),
+        ("VDD", "added", "volts", None, "1.2")]
+
+
+def test_a_pin_that_leaves_the_carrier_is_listed_with_its_edge(tmp_path):
+    # J4 states no edge, so its pin waits in the file's unplaced block.
+    lifted = _lift(two_die(tmp_path))
+    text = lifted.patch.text.decode("utf-8")
+    assert "west: [VDD, U1.CLK]" in text and "unplaced:\n  pins: [U2.STATUS]" in text
+    assert _rows_on(lifted, "leaves") == [
+        ("GND", "added", "leaves", None, "east"), ("U1.CLK", "added", "leaves", None, "west"),
+        ("U2.STATUS", "added", "leaves", None, "unplaced"), ("VDD", "added", "leaves", None, "west")]
+
+
+def test_a_waiting_pin_the_sheet_puts_on_an_edge_is_said_in_a_note(tmp_path):
+    # The pin only moves, so no row shows it; the note is what a person reads.
+    d = two_die(tmp_path)
+    d.write()
+    d.fields("J4", edge="north")
+    notes = []
+    lifted = import_changes(d.path.read_bytes(), path=d.path, resolver=Resolver(), form=d.save(),
+                            note=notes.append)
+    assert "north: [U2.STATUS]" in lifted.patch.text.decode("utf-8")
+    assert (lifted.nets, lifted.composition) == ((), ())
+    assert notes == ["U2.STATUS goes to the north edge, as the sheet says. In the file it was in "
+                     "unplaced, on no edge yet."]
+    d.path.write_bytes(lifted.patch.text)
+    notes.clear()
+    assert _lift(d).patch.diff == "" and notes == []
+
+
+def test_a_waiting_rail_renamed_and_put_on_an_edge_has_rows_and_no_note(tmp_path):
+    # The file never held the new name, so a note that it waited there would be false.
+    d = two_die(tmp_path)
+    d.fields("J1", edge="")
+    d.write()
+    for item in d.nets + d.rails:
+        if item["name"] == "VDD":
+            item["name"] = "VCORE"
+    d.fields("J1", edge="north")
+    notes = []
+    lifted = import_changes(d.path.read_bytes(), path=d.path, resolver=Resolver(), form=d.save(),
+                            note=notes.append)
+    assert notes == []
+    assert {(row.id, row.change, row.before, row.after) for row in lifted.composition
+            if row.field == "leaves"} == {
+        ("VDD", "removed", "unplaced", None), ("VCORE", "added", None, "north")}
 
 
 def _dies_only(d, rails=""):

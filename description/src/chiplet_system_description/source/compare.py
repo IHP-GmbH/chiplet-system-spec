@@ -48,7 +48,7 @@ from typing import (TYPE_CHECKING, Callable, Dict, FrozenSet, Iterator, List, Ma
 
 from .._cfio import cfio
 from ..elaborate import elaborate
-from .document import Source, SourceError, check_text, read_source
+from .document import Source, SourceError, check_text, entry_text, read_source
 from .elaborate import Resolver, build, with_entry_refusals
 from .plan import Plan, planned_nets
 from .plan_entries import PackageDevices, filled_entries
@@ -121,12 +121,19 @@ class CompositionChange:
     entry leaves the carrier) or ``open`` (the port is left open). On a carrier
     device it is the name of one of its parameters, and then, and only then,
     ``unit`` is that parameter's unit in the package, or ``device`` (its name in
-    the package) with no unit. ``change``
-    is ``changed``, with ``from`` (the file's) and ``to`` (the sheet's) as
-    written (``from`` or ``to`` null for a device value that side leaves to the
-    package's default), or ``added`` or ``removed``: a die or a device the sheet
-    adds or removes, with its folder or its device as ``to`` or ``from``, or an entry that starts or stops
-    leaving the carrier or being open, with both null."""
+    the package) with no unit.
+
+    ``change`` is ``changed``, ``added`` or ``removed``; ``from`` is the file's
+    value and ``to`` the sheet's, as written, null where that side states none
+    (a device value it leaves to the package's default, a rail with no volts).
+    A die or a rail that only one side has gives one ``added`` or ``removed``
+    row for each of the fields above that it states, so a renamed rail gives
+    ``removed`` rows under its old name and ``added`` rows under its new one. A
+    device that only one side has gives one row, with its name in the package.
+    An entry that starts or stops leaving the carrier has its edge as the value, or
+    ``unplaced`` when it is on none yet; one that only moves, between edges or
+    from ``unplaced`` to an edge, gives no row, since that is placement. A port
+    that starts or stops being open has no value."""
     id: str
     change: str
     field: str
@@ -146,6 +153,8 @@ class CompositionChange:
 _DIE_FIELDS = ("die", "method", "thickness")
 #: A rail row's fields after its name that are settings; its ports are nets.
 _RAIL_FIELDS = ("class", "volts")
+#: The value of a ``leaves`` row for an entry in the file's ``unplaced`` block.
+_UNPLACED = "unplaced"
 
 
 @dataclass(frozen=True)
@@ -332,38 +341,48 @@ def composition_changes(sheet: Readable, source: Readable, *,
 
     Both are read as written (:func:`.sheet_digest.sheet_items`, the digest's
     own canonical form), so placement, context and constraints give no row and
-    750 and 750.0 are one thickness. A rail's ports and the ``alone`` ports are
-    nets (:func:`net_changes`). A device's row takes its unit from ``devices``,
-    the package's, without which a file that has devices is refused. Either may be a :class:`Source` already read.
+    750 and 750.0 are one thickness. A die or a rail on one side only gives a
+    row for each setting it states of those the digest covers, so an importer
+    lists what it would write.
+    A ``leaves`` row also has the entry's edge, which the digest leaves out.
+    A rail's ports and the ``alone`` ports are nets (:func:`net_changes`). A
+    device's row takes its unit from ``devices``, the package's, without which a
+    file that has devices is refused. Either may be a :class:`Source` already read.
     Either file failing to read raises its :class:`SourceError`."""
     sides = [_with_devices(side, devices) for side in (sheet, source)]
     got, ref = (sheet_items(side) for side in sides)
     rows: List[CompositionChange] = []
 
     def rows_by_id(fields, kind: str) -> None:
-        mine = {row[0]: row for row in got[kind]}
-        theirs = {row[0]: row for row in ref[kind]}
+        mine, theirs = ({row[0]: dict(zip(fields, row[1:])) for row in side[kind]}
+                        for side in (got, ref))
         for key in set(mine) | set(theirs):
-            now, was = mine.get(key), theirs.get(key)
-            if now is None or was is None:
-                if kind == "dies":   # a rail the sheet adds or drops is a net row
-                    rows.append(CompositionChange(key, "added" if was is None else "removed",
-                                                  "die", None if was is None else was[1],
-                                                  None if now is None else now[1]))
-                continue
-            for index, field_name in enumerate(fields, start=1):
-                if now[index] != was[index]:
-                    rows.append(CompositionChange(key, "changed", field_name,
-                                                  was[index], now[index]))
+            change = "added" if key not in theirs else "removed" if key not in mine else "changed"
+            now, was = mine.get(key, {}), theirs.get(key, {})
+            rows.extend(CompositionChange(key, change, name, was.get(name), now.get(name))
+                        for name in fields if now.get(name) != was.get(name))
 
     rows_by_id(_DIE_FIELDS, "dies")
     rows_by_id(_RAIL_FIELDS, "rails")
     rows.extend(_device_rows(got.get("devices", ()), ref.get("devices", ()), devices or {}))
-    for kind, field_name in (("leaves", "leaves"), ("open", "open")):
-        mine, theirs = Counter(got[kind]), Counter(ref[kind])
-        rows.extend(CompositionChange(entry, "added", field_name) for entry in mine - theirs)
-        rows.extend(CompositionChange(entry, "removed", field_name) for entry in theirs - mine)
+    now_on, was_on = map(_edges, sides)
+    rows.extend(CompositionChange(entry, "added", "leaves", None, now_on[entry])
+                for entry in now_on.keys() - was_on.keys())
+    rows.extend(CompositionChange(entry, "removed", "leaves", was_on[entry], None)
+                for entry in was_on.keys() - now_on.keys())
+    now_open, was_open = set(got["open"]), set(ref["open"])
+    rows.extend(CompositionChange(entry, "added", "open") for entry in now_open - was_open)
+    rows.extend(CompositionChange(entry, "removed", "open") for entry in was_open - now_open)
     return tuple(sorted(rows, key=lambda row: (row.id, row.field, row.change)))
+
+
+def _edges(source: Source) -> Dict[str, str]:
+    """Where each entry that leaves the carrier does so: its edge, or
+    :data:`_UNPLACED` for one the file has on no edge yet."""
+    edges = source.external.edges if source.external is not None else ()
+    pins = source.unplaced.pins if source.unplaced is not None else ()
+    return {**{entry_text(entry): edge.edge for edge in edges for entry in edge.entries},
+            **{entry_text(pin): _UNPLACED for pin in pins}}
 
 
 def _device_rows(got, ref, devices: Mapping) -> Iterator[CompositionChange]:
