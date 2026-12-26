@@ -17,7 +17,8 @@ carrier, the assembly, the technologies) must be equal too, so a file wired
 right on dies moved or swapped is not equal; ``_metadata`` is left out.
 ``connections`` compares the systems as connections only, read from the tier
 1 topology rather than elaborated, so either file may be unplaced (format 1.3):
-the die set (each instance's technology and top cell), the nets, each rail's
+the die set (each instance's technology and top cell), the carrier devices
+(each one's device and its value of every parameter), the nets, each rail's
 volts where both files declare one, each rail's routing requirement where
 either states one (a width the other lacks routes another way), and how many
 external pads reach each net.
@@ -43,15 +44,16 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (TYPE_CHECKING, Callable, Dict, FrozenSet, Iterator, List, Mapping, Optional,
-                    Tuple, Union)
+                    Tuple, Union, TypeVar)
 
+from .._cfio import cfio
 from ..elaborate import elaborate
 from .document import Source, SourceError, check_text, read_source
-from .macros import refuse_entries
-from .elaborate import Resolver, build
+from .elaborate import Resolver, build, with_entry_refusals
 from .plan import Plan, planned_nets
 from .plan_entries import PackageDevices, filled_entries
 from .rail_requirement import RailRequirement
+from .scalars import exact
 from .sheet_digest import sheet_items
 
 if TYPE_CHECKING:
@@ -63,6 +65,7 @@ __all__ = ["CompositionChange", "NetChange", "NetDifference", "SCOPES", "SheetIm
 Terminal = Tuple[str, str]
 Nets = Dict[str, Tuple[str, FrozenSet[Terminal]]]
 Say = Callable[[str, str, str], None]
+_Part = TypeVar("_Part")
 #: What :func:`compare_nets` may compare, the default first.
 SCOPES = ("system", "connections")
 #: Top-level keys of an elaborated system the comparison leaves out.
@@ -75,7 +78,9 @@ class NetDifference:
 
     ``code`` is one of ``system_differs`` (a top-level key), ``component_differs``,
     ``die_differs`` (an instance the other file lacks or serves from another
-    die; connections scope), ``named_otherwise`` (the same ports, another net
+    die; connections scope), ``device_differs`` (a carrier device the other
+    file lacks, or states another device or value for; connections scope),
+    ``named_otherwise`` (the same ports, another net
     name), ``class_differs`` (the net's class, or a rail's volts or routing
     requirement),
     ``external_differs`` (another count of external pads on the net;
@@ -151,6 +156,8 @@ class _Side:
     ports: Dict[Terminal, str]
     doc: Optional[Mapping] = None  # system scope: the elaborated system
     dies: Dict[str, Tuple[str, str]] = field(default_factory=dict)  # id -> (technology, top cell)
+    #: Each carrier device: its name in the package and every value, filled.
+    devices: Dict[str, Tuple[str, Dict[str, float]]] = field(default_factory=dict)
     volts: Dict[str, float] = field(default_factory=dict)  # rail -> volts, where declared
     requirements: Dict[str, RailRequirement] = field(default_factory=dict)  # where stated
     reach: Mapping[str, int] = field(default_factory=dict)  # net -> external pads on it
@@ -190,8 +197,12 @@ def _port_names(source: Source, topology: Plan) -> Dict[Terminal, str]:
             for port in topology.folders[die.id].ports for pad in port.pads}
 
 
-def _elaborated(path: Union[str, Path], resolver: Resolver, *, sheet_base: bool = False) -> _Side:
-    source, topology, _nets_planned = _planned(path, sheet_base=sheet_base)
+def _elaborated(path: Union[str, Path], resolver: Resolver, *, sheet_base: bool = False,
+                devices: Optional[PackageDevices] = None) -> _Side:
+    source, topology, _nets_planned = _planned(path, sheet_base=sheet_base, devices=devices)
+    refused = with_entry_refusals(source, topology, (), devices)
+    if refused:
+        raise SourceError(source.path, refused)
     doc = elaborate(build(source, topology, resolver))
     return _Side(_nets(doc), _port_names(source, topology), doc=doc)
 
@@ -216,27 +227,28 @@ def _connections(path: Readable, *, sheet_base: bool = False, unwired: bool = Fa
             for die in source.dies}
     volts = {rail.name: rail.volts for rail in source.rails if rail.volts is not None}
     requirements = {rail.name: rail.requirement for rail in source.rails if rail.requirement}
-    return _Side(nets, _port_names(source, topology), dies=dies, volts=volts,
+    entries = {entry.id: (entry.device, dict(entry.params)) for entry in topology.macros}
+    return _Side(nets, _port_names(source, topology), dies=dies, devices=entries, volts=volts,
                  requirements=requirements, reach=reach)
 
 
 def compare_nets(path: Union[str, Path], reference: Union[str, Path],
-                 resolver: Optional[Resolver], *, scope: str = "system"
-                 ) -> Tuple[NetDifference, ...]:
+                 resolver: Optional[Resolver], *, scope: str = "system",
+                 devices: Optional[PackageDevices] = None) -> Tuple[NetDifference, ...]:
     """How ``path`` differs from ``reference`` in ``scope`` (one of
     :data:`SCOPES`), one difference each; none when it connects what the
     reference connects. Either file failing to read raises its
     :class:`SourceError`. The ``connections`` scope elaborates nothing, so
-    its ``resolver`` may be None."""
+    its ``resolver`` may be None. A file with carrier devices is read with
+    ``devices``, its package's, and refused without."""
     if scope not in SCOPES:
         raise ValueError(f"scope {scope!r} is not one of {', '.join(SCOPES)}")
-    for named in (path, reference):
-        refuse_entries(_read(named), "compare")
     if scope == "connections":
-        got, ref = _connections(path, sheet_base=True), _connections(reference)
+        got, ref = (_connections(path, sheet_base=True, devices=devices),
+                    _connections(reference, devices=devices))
     else:
-        got, ref = (_elaborated(path, resolver, sheet_base=True),
-                    _elaborated(reference, resolver))
+        got, ref = (_elaborated(path, resolver, sheet_base=True, devices=devices),
+                    _elaborated(reference, resolver, devices=devices))
     ports = {**got.ports, **ref.ports}
 
     def word(term: Terminal) -> str:
@@ -252,7 +264,8 @@ def compare_nets(path: Union[str, Path], reference: Union[str, Path],
         found.append(NetDifference(code, subject, message))
 
     if scope == "connections":
-        _compare_dies(got.dies, ref.dies, say)
+        _compare_parts(got.dies, ref.dies, "die_differs", _die_words, "instance ", say)
+        _compare_parts(got.devices, ref.devices, "device_differs", _device_words, "", say)
         matched = _connections_matched(got, ref, say)
     else:
         _compare_system(got.doc, ref.doc, say)
@@ -417,32 +430,41 @@ def _compare_system(got_doc: Mapping, ref_doc: Mapping, say: Say) -> None:
             got_c = {c.get("id"): c for c in got_doc.get(key) or []}
             ref_c = {c.get("id"): c for c in ref_doc.get(key) or []}
             for cid in sorted(set(got_c) | set(ref_c), key=str):
-                if got_c.get(cid) != ref_c.get(cid):
-                    say("component_differs", str(cid),
-                        f"{cid} differs from the reference (its die, placement or carrier "
-                        "record); the connections are compared on the reference's dies")
+                if got_c.get(cid) == ref_c.get(cid):
+                    continue
+                device = cfio.CARRIER_DEVICE_TYPE in (c.get(cid, {}).get("type")
+                                                      for c in (got_c, ref_c))
+                say("component_differs", str(cid), f"{cid} differs from the reference " + (
+                    "(its device, values or placement)" if device else
+                    "(its die, placement or carrier record); the connections are compared on "
+                    "the reference's dies"))
         elif got_doc.get(key) != ref_doc.get(key):
             say("system_differs", key, f"{key} differs from the reference")
 
 
-def _compare_dies(got: Mapping[str, Tuple[str, str]], ref: Mapping[str, Tuple[str, str]],
-                  say: Say) -> None:
-    def die(identity: Tuple[str, str]) -> str:
-        return f"die {identity[1]} ({identity[0]})"
-
-    for instance in sorted(set(got) | set(ref)):
-        mine, theirs = got.get(instance), ref.get(instance)
+def _compare_parts(got: Mapping[str, _Part], ref: Mapping[str, _Part], code: str,
+                   words: Callable[[_Part], str], no_part: str, say: Say) -> None:
+    """The parts of one kind that differ, by id; ``no_part`` names a missing one."""
+    for ident in sorted(set(got) | set(ref)):
+        mine, theirs = got.get(ident), ref.get(ident)
         if mine == theirs:
             continue
         if theirs is None:
-            say("die_differs", instance,
-                f"{instance} is {die(mine)}; the reference has no instance {instance}")
+            say(code, ident, f"{ident} is {words(mine)}; the reference has no {no_part}{ident}")
         elif mine is None:
-            say("die_differs", instance,
-                f"{instance} is not in the file; the reference's {instance} is {die(theirs)}")
+            say(code, ident,
+                f"{ident} is not in the file; the reference's {ident} is {words(theirs)}")
         else:
-            say("die_differs", instance,
-                f"{instance} is {die(mine)}; the reference's {instance} is {die(theirs)}")
+            say(code, ident, f"{ident} is {words(mine)}; the reference's {ident} is {words(theirs)}")
+
+
+def _die_words(identity: Tuple[str, str]) -> str:
+    return f"die {identity[1]} ({identity[0]})"
+
+
+def _device_words(entry: Tuple[str, Dict[str, float]]) -> str:
+    name, values = entry
+    return " ".join([f"device {name}", *(f"{k}={exact(v)}" for k, v in values.items())])
 
 
 def _connections_matched(got: _Side, ref: _Side, say: Say) -> Callable[[str, str], None]:

@@ -68,7 +68,7 @@ from .pins import lanes_from_pins, load_pins_json
 #: The release of this package, apart from the vendored reader's
 #: (docs/VERSION_POLICY.md, "Description releases"). The distribution reads this
 #: line as text, so it stays a plain string.
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 __all__ = [
     "__version__",

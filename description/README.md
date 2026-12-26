@@ -30,7 +30,10 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   import: an edited system schematic's connectivity form, written by a
   tool's front end, read against the design it was drawn from, or refused by
   name. `packaging-flow edit <run> --sheet <form>` writes the result into the
-  run's `system.chiplet`. Form 1.1 adds the blank sheet: one a person drew
+  run's `system.chiplet`. When the design has carrier devices, the generator
+  report lists them (`carrier_devices`, each with its `id` and `terminals`), and
+  the sheet connects and disconnects their terminals; it does not add, remove or
+  change a device. Form 1.1 adds the blank sheet: one a person drew
   from the die symbol library against a given source with no die-to-die
   wiring, which the import reads by reference designator and part. Form 1.2
   adds the classic sheet, drawn with no given source. Each symbol may carry
@@ -112,13 +115,15 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   ask it which terminals a file already wires.
 - `src/chiplet_system_description/source/compare.py` -- `compare_nets`: two sources
   compared as the systems they elaborate to, one coded difference per connection that
-  differs, ports named as the dies serve them. `scope="connections"` compares only
+  differs, ports named as the dies serve them. Files with carrier devices are read with
+  their package (`devices`), and a device that differs is named as one. `scope="connections"` compares only
   what connects (nets, rails with their volts and routing requirement, external pad
   counts, die identity), so an unplaced classic file compares with a placed reference.
 - `src/chiplet_system_description/interposer_reference.py` -- the interposer LVS reference
   netlist written from a `.chiplet`: one subckt named after the carrier's top
-  cell, one port per net that lands on the carrier, and the design's SHA-256 in
-  its header. `python -m chiplet_system_description.interposer_reference --help`.
+  cell, one port per net that lands on the carrier, one line per carrier device with
+  its values, and the design's SHA-256 in its header. A design with devices needs
+  `--package`, the technology package they were read from. `python -m chiplet_system_description.interposer_reference --help`.
 - `src/chiplet_system_description/_vendor/chiplet_format_io/` -- a byte-identical copy of the
   shared reference reader/writer module; the single `.chiplet` read/write path.
   It is imported relatively through `src/chiplet_system_description/_cfio.py` under this

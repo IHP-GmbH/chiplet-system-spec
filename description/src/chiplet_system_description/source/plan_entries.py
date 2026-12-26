@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from typing import Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Callable, Dict, FrozenSet, List, Mapping, Optional, Tuple
 
 from ..model import PortRef
 from .document import MacroItem, Source, ref_text
@@ -34,6 +34,25 @@ class CarrierDevice:
     defaults: Dict[str, float]
     #: Each parameter's unit, as the row states it.
     units: Mapping[str, str] = field(default_factory=dict)
+    #: The sets of terminals direct current passes between, () when there are
+    #: none, None when the row does not say.
+    dc_groups: Optional[Tuple[Tuple[str, ...], ...]] = None
+    #: The units of the values the row derives from the parameters.
+    derived_units: FrozenSet[str] = frozenset()
+
+    @property
+    def letter(self) -> Optional[str]:
+        """What the device is, as SPICE names it: C, L or R by the values its row
+        states, None when it states none of them. A coil states a resistance
+        too, so H counts before ohm."""
+        stated = {*self.derived_units, *self.units.values()}
+        return next((letter for unit, letter in (("F", "C"), ("H", "L"), ("ohm", "R"))
+                     if unit in stated), None)
+
+    @property
+    def is_metal(self) -> bool:
+        """Whether a DC group of this device is a wire: always, but in a resistor."""
+        return self.letter != "R"
 
 
 class PackageDevices(Dict[str, CarrierDevice]):
@@ -154,7 +173,12 @@ def terminal_port(entry: MacroItem, devices: Optional[PackageDevices],
     # A terminal on no net is legal here; a later minor may ask that each
     # one be accounted, as a die port is.
     accounted.setdefault((ref.instance, ref.port), line)
-    return InventoryPort(ref.port, "", TERMINAL_ROLE, ref.port, (ref.port,))
+    return terminal_inventory_port(ref.port)
+
+
+def terminal_inventory_port(name: str) -> InventoryPort:
+    """A carrier device entry's terminal as a one-pad port with no direction."""
+    return InventoryPort(name, "", TERMINAL_ROLE, name, (name,))
 
 
 def planned_entries(source: Source, devices: PackageDevices, finding: Record) -> List[MacroItem]:

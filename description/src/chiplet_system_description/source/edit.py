@@ -60,7 +60,7 @@ from ..errors import SystemSpecError
 from ..model import System
 from ..revision import BoardRevisionError, revise_system
 from .document import Source, SourceError, check_text, ref_text
-from .elaborate import Resolver, build, laid_out
+from .elaborate import Resolver, build, laid_out, with_entry_refusals
 from .patch import (
     Change,
     Delete,
@@ -77,11 +77,13 @@ from .patch import (
     not_a_source,
     patch_system,
     refuse_unhandled_entries,
+    refused_plan,
 )
+from .inventory import InventoryPort
 from .lanes import read_lanes
 from .lift import Policy, Rail, Wanted, item_edits, lost_limits
 from .plan import Plan, plan, tie_net
-from .plan_entries import PackageDevices
+from .plan_entries import PackageDevices, terminal_inventory_port
 from .scalars import quantized
 from .writer import SourceWriteError, _bus_affixes, refuse_devices
 
@@ -217,17 +219,22 @@ def revision_edits(source: Source, topology: Plan, old: System, new: System) -> 
 # The board
 # ----------------------------------------------------------------------
 def _read(text: str, path: Union[str, Path], *, sheet_base: bool = False,
-          unplaced: bool = False) -> Tuple[Source, Plan]:
+          unplaced: bool = False, takes_devices: bool = False,
+          devices: Optional[PackageDevices] = None) -> Tuple[Source, Plan]:
     """The source in ``text`` and its plan, or ``not_a_source``. ``unplaced``
-    reads what the file leaves to placement as notes (the module docstring)."""
+    reads what the file leaves to placement as notes (the module docstring).
+    ``takes_devices`` says the edit shows the carrier devices, which are read with
+    ``devices``; any other edit refuses a file that has them."""
     source, findings = check_text(text, path)
     if findings or source is None:
         raise not_a_source(findings)
-    refuse_unhandled_entries(source, "edit")
-    topology = plan(source, unplaced=unplaced)
+    if not takes_devices:
+        refuse_unhandled_entries(source, "edit")
+    topology = plan(source, unplaced=unplaced, devices=devices)
     refusals = topology.sheet_base_refusals if sheet_base else topology.refusals
+    refusals = with_entry_refusals(source, topology, refusals, devices)
     if refusals:
-        raise not_a_source(refusals)
+        raise refused_plan(refusals)
     return source, topology
 
 
@@ -367,7 +374,9 @@ _TABLE_POLICY = dataclasses.replace(_SHEET_POLICY, phrases=_TABLE_PHRASES)
 class _Lift:
     """The items a sheet's nets ask for, written into the items the file has
     (:func:`.lift.item_edits`). A blank sheet (or a pin table) also refuses a
-    port it leaves bare. ``policy`` names the edit in the messages."""
+    port it leaves bare. ``policy`` names the edit in the messages. The carrier
+    devices of ``topology`` are on the sheet too; a terminal of one may stay on no
+    net, and the file states nothing of it then."""
 
     def __init__(self, source: Source, topology: Plan, sheet, *, blank: bool = False,
                  policy: Policy = _SHEET_POLICY):
@@ -385,6 +394,11 @@ class _Lift:
                 self.rank[(die.id, port.name)] = (self.order[die.id], n)
                 for pad in port.pads:
                     self.port_of[(die.id, pad)] = (die.id, port.name)
+        for n, (ident, terminals) in enumerate(topology.terminals.items(), len(source.dies)):
+            for m, name in enumerate(terminals):
+                self.ports[(ident, name)] = terminal_inventory_port(name)
+                self.rank[(ident, name)] = (n, m)
+                self.port_of[(ident, name)] = (ident, name)
         held = sheet.held
         self.held_pads = {t for r in sheet.base_nets if r["name"] in held for t in _terms(r)}
         self.nets = {r["name"]: r for r in sheet.nets if r["name"] not in held}
@@ -418,7 +432,12 @@ class _Lift:
                 rails[name] = (net_class, ports)
             elif len(terms) == 1:
                 (inst, pad), = terms
-                if name == tie_net(inst, pad):
+                if inst in self.topology.terminals:
+                    self.refuse("not_expressible", ports[0],
+                                f"Net {name} reaches only {self.text(ports[0])}, a terminal of a "
+                                "carrier device. Connect it to a second pin, or take the net off "
+                                "the terminal.")
+                elif name == tie_net(inst, pad):
                     alone_pads.add(terms[0])
                 else:
                     self.refuse("rename_no_field", ports[0],
@@ -428,7 +447,9 @@ class _Lift:
             elif len(terms) == 2 and len(ports) == 2 and ports[0][0] == ports[1][0]:
                 self.refuse("not_expressible", ports[0],
                             f"Net {name} joins {self.text(ports[0])} and {self.text(ports[1])}, "
-                            "on one die; a link joins two dies.")
+                            + ("two terminals of one carrier device; a link joins two parts."
+                               if ports[0][0] in self.topology.terminals else
+                               "on one die; a link joins two dies."))
             elif len(terms) == 2 and len(ports) == 2:
                 lanes.setdefault(frozenset(ports), []).append((name, frozenset(terms)))
             else:
@@ -449,6 +470,8 @@ class _Lift:
                     alone.add(port)     # held on a net of its own: still alone
                 continue
             on = [net_of.get(t) for t in pads]
+            if port[0] in self.topology.terminals:
+                continue
             if all(n is None for n in on):
                 open_.add(port)
             elif all(t in alone_pads for t in pads):
@@ -479,7 +502,8 @@ class _Lift:
             rails={name: Rail(net_class, None, [self.text(p) for p in ports])
                    for name, (net_class, ports) in rails.items()},
             pairs=links, alone=ranked(alone), open=ranked(open_),
-            held=frozenset(self.sheet.held))
+            held=frozenset(self.sheet.held),
+            shows_devices=bool(self.topology.macros))
         return item_edits(self.source, wanted, self.policy)
 
 
@@ -490,7 +514,7 @@ def _line(topology: Plan, source: Source, port: Optional[Port] = None,
     if port is not None and port in topology.accounted:
         return topology.accounted[port]
     die = port[0] if port is not None else instance
-    return next((d.line for d in source.dies if d.id == die), 0)
+    return next((d.line for d in (*source.dies, *source.macros) if d.id == die), 0)
 
 
 def _from_import(r: Mapping, topology: Plan, source: Source,
@@ -505,6 +529,9 @@ def _from_import(r: Mapping, topology: Plan, source: Source,
             line = _line(topology, source, (comp, name))
         else:
             line = _line(topology, source, instance=comp)
+    elif comp in topology.terminals:
+        port = f"{comp}.{term}" if term else None
+        line = _line(topology, source, (comp, term) if term else None, comp)
     elif comp in topology.folders:
         line = _line(topology, source, instance=comp)
     elif comp and term:
@@ -514,12 +541,14 @@ def _from_import(r: Mapping, topology: Plan, source: Source,
                        f"{opening} {r['message']}." if opening else r["message"])
 
 
-def _form_refused(refusals, text: str, path, blank: bool) -> EditRefused:
+def _form_refused(refusals, text: str, path, blank: bool,
+                  devices: Optional[PackageDevices]) -> EditRefused:
     """A form that does not load, refused for its own reasons whatever the file
     is. A classic project file is unplaced and does not plan, so where the file
     does not read as a sheet base the refusals land on the die's line, else 0."""
     try:
-        source, topology = _read(text, path, sheet_base=blank)
+        source, topology = _read(text, path, sheet_base=blank, takes_devices=not blank,
+                                 devices=devices)
     except EditRefused:
         source, _ = check_text(text, path)
         lines = {d.id: d.line for d in source.dies} if source is not None else {}
@@ -566,9 +595,10 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
     gets a line for each removed rail that stated a voltage drop limit, and on a
     classic sheet also each line about what the file keeps against the sheet (a
     placed die's place when its folder changes, a pad's edge), as
-    :func:`classic_edits` gives them. ``devices``, the carrier
-    devices of the file's package, is passed on to a classic sheet too: no other
-    sheet reads a file that has them.
+    :func:`classic_edits` gives them. ``devices`` is the carrier devices of the
+    file's technology package, which a file that has a device is read with. A
+    generated sheet connects and disconnects their terminals as it does a die's; a
+    blank sheet draws no device, and refuses a file that has one.
     """
     text, _ = decode(data)
     from ..schematic_import import (SchematicImportRefused, load_form, read_blank_sheet,
@@ -578,7 +608,7 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
     try:
         drawn = load_form(form)
     except SchematicImportRefused as exc:
-        raise _form_refused(exc.refusals, text, path, blank) from exc
+        raise _form_refused(exc.refusals, text, path, blank, devices) from exc
     if drawn.classic:
         if design is not None:
             raise EditRefused([EditFinding(
@@ -599,7 +629,8 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
             f"{Path(form).name} is a {'blank' if drawn_blank else 'generated'} sheet, which "
             + ("is read against the file it was drawn on, not a run's design.chiplet."
                if drawn_blank else "is read against the run's design.chiplet."))])
-    source, topology = _read(text, path, sheet_base=blank, unplaced=blank)
+    source, topology = _read(text, path, sheet_base=blank, unplaced=blank,
+                             takes_devices=not blank, devices=devices)
     old_design = (_nets_design(source, topology, resolver) if blank
                   else elaborate(build(source, topology, resolver)))
     try:
@@ -608,7 +639,7 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
                                      cfio.dumps(old_design).encode("utf-8"),
                                      _given_dies(source, topology))
         else:
-            sheet = read_sheet(form, "design.chiplet", design)
+            sheet = read_sheet(form, "design.chiplet", design, topology.terminals)
     except SchematicImportRefused as exc:
         raise EditRefused([_from_import(r, topology, source) for r in exc.refusals]) from exc
     if not blank and _connectivity(old_design["netlist"]["nets"]) != \
@@ -619,7 +650,8 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
             "run the flow again on this file, then edit the sheet it draws.")])
     edits = _Lift(source, topology, sheet, blank=blank).run()
     if edits:
-        _prove_sheet(patch_system(data, edits).text, path, resolver, old_design, sheet.nets)
+        _prove_sheet(patch_system(data, edits).text, path, resolver, old_design, sheet.nets,
+                     devices=devices)
     for line in lost_limits(source, edits) if note is not None else ():
         note(line)
     return edits
@@ -661,10 +693,11 @@ def table_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver, tabl
 
 
 def _prove_sheet(data: bytes, path, resolver: Resolver, old: Mapping, nets,
-                 phrases: Mapping[str, str] = _SHEET_PHRASES) -> None:
+                 phrases: Mapping[str, str] = _SHEET_PHRASES,
+                 devices: Optional[PackageDevices] = None) -> None:
     text, _ = decode(data)
     source, findings = check_text(text, path)
-    topology = plan(source, unplaced=True) if source is not None and not findings else None
+    topology = plan(source, unplaced=True, devices=devices) if source is not None and not findings else None
     if topology is None or topology.refusals:
         found = findings or topology.refusals
         raise EditRefused([EditFinding("not_expressible", f.line, None,

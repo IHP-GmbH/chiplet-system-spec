@@ -94,6 +94,9 @@ class Wanted:
     dies: Optional[List[Item]] = None
     #: Rails the edit does not touch (bound outside the dies).
     held: FrozenSet[str] = frozenset()
+    #: Whether the drawing shows the carrier devices, so that what it leaves out
+    #: of ``rails`` and ``pairs`` is a terminal a person disconnected.
+    shows_devices: bool = False
 
 
 def renamed_rails(have: Iterable[RailItem], want: Mapping[str, Rail]) -> Dict[str, str]:
@@ -374,9 +377,9 @@ def item_edits(source: Source, wanted: Wanted, policy: Policy) -> Tuple[Edit, ..
     """The edits that make ``source``'s items what ``wanted`` asks, as
     ``policy`` edits them, or :class:`EditRefused` with every reason a line
     cannot be edited so. The carrier devices are the caller's: these edits leave
-    them as they are. A source that names a device's terminal is refused, since
-    ``wanted`` cannot hold it and its line would go."""
-    if source.entry_refs:
+    them as they are. A source that names a device's terminal is refused unless
+    ``wanted`` holds the devices' connections too: their lines would go."""
+    if source.entry_refs and not wanted.shows_devices:
         refuse_unhandled_entries(source, "lift")
     if policy.dies == "sheet" and wanted.dies is None:
         raise ValueError("Policy.dies is 'sheet', so Wanted.dies must be given")

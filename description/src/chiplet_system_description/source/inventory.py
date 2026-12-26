@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Tuple, Union
 
 from .._vendor.chiplet_format_io import ContractVersionError, _parse_contract_version, check_contract_version
 from .._vendor.chiplet_format_io.die_contract import ACCEPTED_DIE_CONTRACT_VERSIONS, reads_element_level
@@ -33,6 +33,7 @@ from .._vendor.chiplet_format_io.technology import TECHNOLOGY_OF_PDK
 from ..errors import SystemSpecError
 from ..model import DiePin
 from ..pins import load_pins_json
+from .items import Finding, Source
 
 CONTRACT = "die-contract.json"
 #: Inventory roles that make a port a rail port, and the rail class each is.
@@ -245,3 +246,26 @@ def read_die_folder(folder: Path) -> DieFolder:
                      pad_domains=pad_domains, supply_volts=supply_volts,
                      supply_currents=supply_currents,
                      origin=(float(box[0]), float(box[1])))
+
+
+def read_folders(source: Source) -> Tuple[Dict[str, DieFolder], Dict[str, str], List[Finding]]:
+    """Each instance's die folder, resolved against the source's folder."""
+    folders: Dict[str, DieFolder] = {}
+    broken: Dict[str, str] = {}
+    findings: List[Finding] = []
+    cache: Dict[Path, Union[DieFolder, str]] = {}
+    for die in source.dies:
+        path = source.folder / die.die
+        if path not in cache:
+            try:
+                cache[path] = read_die_folder(path)
+            except InventoryError as exc:
+                cache[path] = str(exc)
+        got = cache[path]
+        if isinstance(got, str):
+            broken[die.id] = got
+            findings.append(Finding(die.line, f"dies: {die.id}: {got}", tier=1,
+                                    code="die_folder_refused"))
+            continue
+        folders[die.id] = got
+    return folders, broken, findings
