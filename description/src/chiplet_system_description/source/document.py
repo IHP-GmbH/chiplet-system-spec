@@ -24,51 +24,71 @@ words.
 """
 from __future__ import annotations
 
-import os
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import yaml
 
 from .._cfio import cfio
-from ..errors import SystemSpecError
 from ..model import PortRef
 from .reading import read
 from .scalars import RETYPED_WORDS, bare, is_number, quote
+from .items import (  # noqa: F401 - re-exported: the reader's items live in items.py
+    EDGES,
+    ROTATIONS,
+    RAIL_CLASSES,
+    INSTANCE_ID,
+    Finding,
+    SourceError,
+    Carrier,
+    DieItem,
+    MacroItem,
+    BusItem,
+    LinkItem,
+    RailItem,
+    RefItem,
+    EdgeItem,
+    External,
+    Unplaced,
+    FillKeepout,
+    Source,
+    node_line as _line,
+)
+from .die_power import read_power
+from .macros import entries_need_reader, read_macros, read_requires_reader
 from .unplaced import read_unplaced
 from .versions import newer_than_reader
-from .rail_requirement import RAIL_REQUIREMENT_KEYS, RailRequirement, pairing_refusal
+from .rail_requirement import RAIL_REQUIREMENT_KEYS, pairing_refusal
 
 #: The keys of a source document. ``unplaced`` (format 1.3) is written after
 #: ``system``; a reader refuses a root key it does not know at any minor.
-ROOT_KEYS = ("format_version", "_metadata", "assembly", "interposer", "flow", "system",
-             "unplaced")
+ROOT_KEYS = ("format_version", "requires_reader", "_metadata", "assembly", "interposer",
+             "flow", "system", "unplaced")
 #: The keys of the system block, in their one order.
-SYSTEM_KEYS = ("carrier", "registry", "dies", "buses", "links", "rails", "alone",
+SYSTEM_KEYS = ("carrier", "registry", "dies", "macros", "buses", "links", "rails", "alone",
                "open", "external", "fill_keepout")
 #: Each item's keys in their one order, and which of them are required.
 ITEM_KEYS = {
     "carrier": ("technology", "top_cell", "size"),
-    "dies": ("id", "die", "at", "rotation", "method", "thickness", "admission"),
+    "dies": ("id", "die", "at", "rotation", "method", "thickness", "admission", "power"),
+    "macros": ("id", "device", "macro", "params", "at", "rotation"),
     "buses": ("ends", "ports", "net_prefix", "net_suffix"),
     "links": ("a", "b", "net"),
-    "rails": ("name", "class", "volts", "width_um", "amps", "current_density_ma_per_um", "ports"),
+    "rails": ("name", "class", "volts", "width_um", "amps", "current_density_ma_per_um",
+              "ir_drop_limit_percent", "power_rail", "ports"),
 }
 #: ``carrier.size`` and ``dies.at`` are required below format 1.3 only, so the
 #: reader holds them itself (``cfio.unplaced_refusal``).
 REQUIRED_KEYS = {
     "carrier": ("technology", "top_cell"),
     "dies": ("id", "die", "method"),
+    "macros": ("id",),
     "buses": ("ends", "ports"),
     "links": ("a", "b"),
     "rails": ("name", "class", "ports"),
 }
-EDGES = ("north", "south", "west", "east")
-ROTATIONS = (0, 90, 180, 270)
-RAIL_CLASSES = ("power", "ground")
-INSTANCE_ID = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
 #: Any bracket holding ``..``; a well-formed range is the stricter RANGE.
 _RANGE_LIKE = re.compile(r"\[([^\[\]]*)\.\.([^\[\]]*)\]")
 _DECIMAL = re.compile(r"(?:0|[1-9][0-9]*)\Z")
@@ -86,185 +106,13 @@ _STRING_PATHS = frozenset({
     ("system", "buses", "net_prefix"), ("system", "buses", "net_suffix"),
     ("system", "links", "a"), ("system", "links", "b"), ("system", "links", "net"),
     ("system", "rails", "name"), ("system", "rails", "class"), ("system", "rails", "ports"),
+    ("system", "rails", "power_rail"),
     ("system", "alone"), ("system", "open"), ("system", "external", "profile"),
     ("unplaced", "pins"),
 })
 #: What YAML makes of a bare scalar that is not a string, as a finding words it.
 _READS_AS = {"bool": "a bool", "int": "a number", "float": "a number", "null": "a null",
              "timestamp": "a date"}
-
-
-# ----------------------------------------------------------------------
-# Findings
-# ----------------------------------------------------------------------
-@dataclass(frozen=True)
-class Finding:
-    """One defect, on one line of the file (0: the document as a whole)."""
-
-    line: int
-    message: str
-    tier: int = 0
-    #: A note reports and does not refuse (tier 1's "thickness not given").
-    note: bool = False
-    #: What kind of finding it is, for a caller that maps findings to its own
-    #: codes; None on the findings older than format 1.3, which have none.
-    code: Optional[str] = None
-
-    def render(self, path: Union[str, Path]) -> str:
-        return f"{path}:{self.line}: {'note: ' if self.note else ''}{self.message}"
-
-
-class SourceError(SystemSpecError):
-    """A source the reader refuses, with every finding that refuses it."""
-
-    def __init__(self, path: Union[str, Path], findings: Sequence[Finding]):
-        self.path = str(path)
-        self.findings = tuple(findings)
-        self.line = self.findings[0].line if self.findings else 0
-        super().__init__("\n".join(f.render(self.path) for f in self.findings))
-
-
-# ----------------------------------------------------------------------
-# Items
-# ----------------------------------------------------------------------
-@dataclass(frozen=True)
-class Carrier:
-    technology: str
-    top_cell: str
-    size: Optional[Tuple[float, float]]  # None: placement chooses it (format 1.3)
-    line: int
-
-
-@dataclass(frozen=True)
-class DieItem:
-    id: str
-    die: str
-    at: Optional[Tuple[float, float]]  # None: not placed yet (format 1.3)
-    method: str
-    rotation: int
-    thickness: Optional[float]
-    line: int
-    #: The admission file, relative to the source (format 1.4), or None.
-    admission: Optional[str] = None
-
-
-@dataclass(frozen=True)
-class BusItem:
-    ends: Tuple[str, str]
-    ports: Tuple[str, ...]
-    net_prefix: str
-    net_suffix: str
-    line: int
-
-
-@dataclass(frozen=True)
-class LinkItem:
-    a: PortRef
-    b: PortRef
-    net: Optional[str]
-    line: int
-
-
-@dataclass(frozen=True)
-class RailItem:
-    name: str
-    net_class: str
-    ports: Tuple[PortRef, ...]
-    line: int
-    #: 0-based column of the ``]`` closing ``ports`` on the line, so a port can
-    #: be added to the line as written.
-    ports_close: int = -1
-    #: The rail's nominal supply, a power rail's only (format 1.2); None when
-    #: the file declares none.
-    volts: Optional[float] = None
-    #: The rail's routing requirement (format 1.5): ``width_um``, or ``amps``
-    #: with ``current_density_ma_per_um``; each None when the file states none.
-    width_um: Optional[float] = None
-    amps: Optional[float] = None
-    current_density_ma_per_um: Optional[float] = None
-
-    @property
-    def requirement(self) -> Optional[RailRequirement]:
-        """The routing requirement the rail states, or None when it states none."""
-        stated = RailRequirement(self.width_um, self.amps, self.current_density_ma_per_um)
-        return None if stated == RailRequirement() else stated
-
-
-@dataclass(frozen=True)
-class RefItem:
-    """One ``alone`` or ``open`` line: a port ref, expanded if it holds a range."""
-
-    refs: Tuple[PortRef, ...]
-    written: str
-    line: int
-
-
-@dataclass(frozen=True)
-class EdgeItem:
-    """One external edge: port refs (expanded) and rail names, in pad-row order."""
-
-    edge: str
-    entries: Tuple[Union[PortRef, str], ...]
-    line: int
-
-
-@dataclass(frozen=True)
-class External:
-    profile: str
-    edges: Tuple[EdgeItem, ...]
-    line: int
-
-
-@dataclass(frozen=True)
-class Unplaced:
-    """The root ``unplaced`` block (format 1.3): external entries, port refs
-    (expanded) and rail names, that no edge carries yet, in written order."""
-
-    pins: Tuple[Union[PortRef, str], ...]
-    line: int  # the ``unplaced`` key's
-    pins_line: int
-
-
-@dataclass(frozen=True)
-class FillKeepout:
-    halo_um: Tuple[Tuple[str, float], ...]
-    line: int
-
-
-@dataclass(frozen=True)
-class Source:
-    """A source document read and checked at tier 0. Lines are 1-based."""
-
-    path: str
-    text: str
-    data: Dict[str, Any]
-    carrier: Optional[Carrier]
-    dies: Tuple[DieItem, ...]
-    registry: Optional[str] = None
-    buses: Tuple[BusItem, ...] = ()
-    links: Tuple[LinkItem, ...] = ()
-    rails: Tuple[RailItem, ...] = ()
-    alone: Tuple[RefItem, ...] = ()
-    open: Tuple[RefItem, ...] = ()
-    external: Optional[External] = None
-    fill_keepout: Optional[FillKeepout] = None
-    unplaced: Optional[Unplaced] = None
-    #: The line of each system key that is present.
-    key_lines: Dict[str, int] = field(default_factory=dict)
-    #: Tier 0's notes, which report and do not refuse: the item keys of a
-    #: newer minor that this reader skipped.
-    notes: Tuple[Finding, ...] = ()
-
-    def die(self, instance: str) -> DieItem:
-        for item in self.dies:
-            if item.id == instance:
-                return item
-        raise KeyError(instance)
-
-    @property
-    def folder(self) -> Path:
-        """The folder the file sits in: absolute, links kept as written."""
-        return Path(os.path.abspath(self.path)).parent
 
 
 # ----------------------------------------------------------------------
@@ -328,16 +176,19 @@ def check_relative_path(value: str) -> Optional[str]:
 # ----------------------------------------------------------------------
 # The walk
 # ----------------------------------------------------------------------
-def _line(node: yaml.Node) -> int:
-    return node.start_mark.line + 1
-
-
 class _Reader:
     def __init__(self, path: str, text: str):
         self.path = path
         self.text = text
         self.findings: List[Finding] = []
         self.instances: Dict[str, int] = {}
+        #: The carrier device entries' ids (format 1.6), each with its line. An
+        #: entry shares the instance ids with the dies, and its terminals are
+        #: references only in links and rails.
+        self.entries: Dict[str, int] = {}
+        #: Each terminal of theirs a later block names, refused there or not
+        #: (``macros`` is read before every block that holds references).
+        self.entry_refs: List[Tuple[PortRef, int]] = []
         #: Every port ref written, expanded, with the line that wrote it first.
         self.seen_refs: Dict[Tuple[str, str], int] = {}
         #: Bare scalars at a string path that YAML reads as something else.
@@ -487,13 +338,24 @@ class _Reader:
         return list(node.value)
 
     # --- refs -------------------------------------------------------------
-    def refs(self, text: str, line: int, where: str, *, claim: bool = True) -> List[PortRef]:
+    def refs(self, text: str, line: int, where: str, *, claim: bool = True,
+             entries: bool = False) -> List[PortRef]:
+        """The port references ``text`` writes; ``entries`` lets them name a
+        carrier device entry's terminals too (links and rails)."""
         try:
             first = parse_ref(text)
             names = expand(first.port)
         except ValueError as exc:
             self.finding(line, f"{where}: {exc}")
             return []
+        if first.instance in self.entries:
+            self.entry_refs.extend((PortRef(first.instance, name), line) for name in names)
+        if entries and first.instance in self.entries:
+            out = [PortRef(first.instance, name) for name in names]
+            if claim:
+                for ref in out:
+                    self.claim(ref, line)
+            return out
         if first.instance not in self.instances:
             self.finding(line, f"{where}: {text!r} names no instance in dies "
                                f"(dies: {', '.join(self.instances) or 'none'})")
@@ -591,7 +453,11 @@ class _Reader:
             if key not in ROOT_KEYS:
                 self.finding(_line(value) - (1 if isinstance(value, yaml.CollectionNode) else 0),
                              f"a source carries only {', '.join(ROOT_KEYS)}; {key!r} is not one")
-        system_node = dict(pairs)["system"]
+        roots = dict(pairs)
+        stated = roots.get("requires_reader")
+        required = (read_requires_reader(self, stated, self.format_version)
+                    if stated is not None else None)
+        system_node = roots["system"]
         items = self.mapping(system_node, "system") or []
         present = [k for k, _ in items]
         key_lines = {}
@@ -627,6 +493,9 @@ class _Reader:
                                   "system: a source with no dies")
         else:
             dies = self.dies(dies_node)
+        macros = read_macros(self, nodes["macros"]) if "macros" in nodes else ()
+        if macros:
+            entries_need_reader(self, stated, required, key_lines["macros"])
         rails = self.rails(nodes["rails"]) if "rails" in nodes else ()
         buses = self.buses(nodes["buses"]) if "buses" in nodes else ()
         links = self.links(nodes["links"]) if "links" in nodes else ()
@@ -646,10 +515,12 @@ class _Reader:
                 if got is not None:
                     unplaced = Unplaced(tuple(got[0]), line, got[1])
         return Source(path=self.path, text=self.text, data=data, carrier=carrier,
-                      dies=tuple(dies), registry=registry, buses=tuple(buses),
+                      dies=tuple(dies), registry=registry, macros=tuple(macros),
+                      buses=tuple(buses),
                       links=tuple(links), rails=tuple(rails), alone=tuple(alone),
                       open=tuple(open_), external=external, fill_keepout=fill,
-                      key_lines=key_lines, unplaced=unplaced)
+                      key_lines=key_lines, unplaced=unplaced,
+                      entry_refs=tuple(self.entry_refs))
 
     def _key_line(self, mapping: yaml.MappingNode, key: str) -> int:
         for k, _ in mapping.value:
@@ -677,6 +548,32 @@ class _Reader:
             return None
         return Carrier(tech, top, size, _line(node))
 
+    def instance_id(self, got: Dict[str, yaml.Node], block: str, line: int,
+                    ids: Dict[str, int]) -> Optional[str]:
+        """An item's ``id`` (dies, macros): an instance id, used once across
+        the dies and the entries; recorded in ``ids`` with its line."""
+        ident = self.string(got["id"], f"{block}.id") if "id" in got else None
+        if ident is not None and not INSTANCE_ID.match(ident):
+            self.finding(line, f"{block}: id {ident!r} is not [A-Za-z][A-Za-z0-9_]*")
+            return None
+        used = (self.instances.get(ident) or self.entries.get(ident)) if ident else None
+        if used is not None:
+            self.finding(line, f"{block}: id {ident!r} is already used on line {used}")
+            return None
+        if ident is not None:
+            ids[ident] = line
+        return ident
+
+    def rotation(self, got: Dict[str, yaml.Node], block: str, line: int) -> Optional[int]:
+        """An item's ``rotation`` (dies, macros): 0, 90, 180 or 270, 0 when absent."""
+        if "rotation" not in got:
+            return 0
+        value = self.value(got["rotation"])
+        if not is_number(value) or value not in ROTATIONS:
+            self.finding(line, f"{block}.rotation: {value!r} is not one of 0, 90, 180, 270")
+            return None
+        return int(value)
+
     def dies(self, node: yaml.Node) -> List[DieItem]:
         out = []
         for item in self.block_sequence(node, "dies"):
@@ -687,16 +584,7 @@ class _Reader:
                 continue
             line = _line(item)
             got = self.keys_in_order(pairs, "dies", line)
-            ident = self.string(got["id"], "dies.id") if "id" in got else None
-            if ident is not None and not INSTANCE_ID.match(ident):
-                self.finding(line, f"dies: id {ident!r} is not [A-Za-z][A-Za-z0-9_]*")
-                ident = None
-            if ident is not None and ident in self.instances:
-                self.finding(line, f"dies: id {ident!r} is already used on line "
-                                   f"{self.instances[ident]}")
-                ident = None
-            if ident is not None:
-                self.instances[ident] = line
+            ident = self.instance_id(got, "dies", line, self.instances)
             folder = self.relative_path(got["die"], "dies.die", line) if "die" in got else None
             at = self.pair(got["at"], "dies.at") if "at" in got else None
             placed = "at" not in got or at is not None
@@ -707,14 +595,7 @@ class _Reader:
             elif "at" not in got:
                 placed = self.unplaced_content(line, f"dies: {ident or 'a die'} with no at")
             method = self.string(got["method"], "dies.method") if "method" in got else None
-            rotation = 0
-            if "rotation" in got:
-                value = self.value(got["rotation"])
-                if not is_number(value) or value not in ROTATIONS:
-                    self.finding(line, f"dies.rotation: {value!r} is not one of 0, 90, 180, 270")
-                    rotation = None
-                else:
-                    rotation = int(value)
+            rotation = self.rotation(got, "dies", line)
             thickness, bad = None, False
             if "thickness" in got:
                 thickness = self.number(got["thickness"], "dies.thickness")
@@ -726,9 +607,12 @@ class _Reader:
             if "admission" in got:
                 admission = self.relative_path(got["admission"], "dies.admission", line, ".json")
                 bad = bad or admission is None
+            power = read_power(self, got["power"], ident, line) if "power" in got else {}
+            bad = bad or power is None
             if bad or not placed or None in (ident, folder, method, rotation):
                 continue
-            out.append(DieItem(ident, folder, at, method, rotation, thickness, line, admission))
+            out.append(DieItem(ident, folder, at, method, rotation, thickness, line, admission,
+                               power))
         return out
 
     def buses(self, node: yaml.Node) -> List[BusItem]:
@@ -742,12 +626,14 @@ class _Reader:
             line = _line(item)
             got = self.keys_in_order(pairs, "buses", line)
             ends = self.strings(got["ends"], "buses.ends") if "ends" in got else None
+            named: List[str] = []       # the ends that are carrier devices
             if ends is not None:
                 names = [e for e, _ in ends]
                 if len(names) != 2 or names[0] == names[1]:
                     self.finding(line, "buses.ends names two different instances")
                     ends = None
                 else:
+                    named = [e for e in names if e in self.entries]
                     unknown = [e for e in names if e not in self.instances]
                     if unknown:
                         self.finding(line, f"buses.ends: {', '.join(map(repr, unknown))} "
@@ -763,6 +649,7 @@ class _Reader:
                     ports.extend(expand(text))
                 except ValueError as exc:
                     self.finding(line, f"buses.ports: {exc}")
+            self.entry_refs.extend((PortRef(e, port), line) for e in named for port in ports)
             affix = {}
             for key in ("net_prefix", "net_suffix"):
                 affix[key] = ""
@@ -797,8 +684,8 @@ class _Reader:
             net = self.string(got["net"], "links.net") if "net" in got else None
             if a_text is None or b_text is None:
                 continue
-            a = self.refs(a_text, line, "links.a")
-            b = self.refs(b_text, line, "links.b")
+            a = self.refs(a_text, line, "links.a", entries=True)
+            b = self.refs(b_text, line, "links.b", entries=True)
             nets: List[Optional[str]] = [None] * len(a)
             if net is not None:
                 try:
@@ -824,6 +711,8 @@ class _Reader:
     def rails(self, node: yaml.Node) -> List[RailItem]:
         out: List[RailItem] = []
         names: Dict[str, int] = {}
+        classes: Dict[str, Optional[str]] = {}
+        drawn: List[Tuple[Optional[str], int, str, str]] = []  # what power_rails takes
         for item in self.block_sequence(node, "rails"):
             if not self.one_line_item(item, "rails", flow_mapping=True):
                 continue
@@ -860,17 +749,46 @@ class _Reader:
             requirement = {key: self.positive(got[key], f"rails.{key}", line)
                            for key in RAIL_REQUIREMENT_KEYS if key in got}
             bad = bad or refusal is not None or None in requirement.values()
+            limit = None
+            if "ir_drop_limit_percent" in got:
+                limit = self.value(got["ir_drop_limit_percent"])
+                refusal = cfio.ir_drop_limit_refusal(limit)
+                if refusal is not None:
+                    self.finding(line, f"rails: {name or 'a rail'}: {refusal}")
+                    bad = True
+            against = None
+            if "power_rail" in got:
+                against = self.string(got["power_rail"], "rails.power_rail")
+                bad = bad or against is None
+                if against is not None and net_class is not None:
+                    drawn.append((name, line, net_class, against))
             ports: List[PortRef] = []
             for text, _ in (self.strings(got["ports"], "rails.ports") or []) if "ports" in got else []:
-                ports.extend(self.refs(text, line, "rails.ports"))
+                ports.extend(self.refs(text, line, "rails.ports", entries=True))
             if name is not None:
                 names[name] = line
+                classes[name] = net_class
             if bad or name is None or net_class is None or not ports:
                 continue
             close = got["ports"].end_mark.column - 1
             out.append(RailItem(name, net_class, tuple(ports), line, close, volts,
-                                **requirement))
+                                **requirement, ir_drop_limit_percent=limit,
+                                power_rail=against))
+        self.power_rails(drawn, classes)
         return out
+
+    def power_rails(self, stated: Sequence[Tuple[Optional[str], int, str, str]],
+                    classes: Mapping[str, Optional[str]]) -> None:
+        """A finding per ``power_rail`` that may not name what it names. It may
+        name a rail written after it, so this runs once all are read. ``stated``
+        holds each one's rail, line, class and name written; ``classes`` the
+        class of each rail, None when it was refused, which is said already."""
+        for name, line, net_class, against in stated:
+            if against in classes and classes[against] is None:
+                continue
+            refusal = cfio.power_rail_refusal(name, net_class, against, classes)
+            if refusal is not None:
+                self.finding(line, f"rails: {name or 'a rail'}: {refusal}")
 
     def ref_lines(self, node: yaml.Node, block: str) -> List[RefItem]:
         out = []

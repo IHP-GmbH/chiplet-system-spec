@@ -58,6 +58,7 @@ class Drawing:
             self.path.write_text(project, encoding="utf-8")
         self.symbols, self.nets, self.rails, self.open, self.refusals = [], [], [], [], []
         self.form_path = root / "sheet" / "connectivity.json"
+        self.version = "1.2"
         self._keys = 0
 
     def _key(self):
@@ -122,7 +123,7 @@ class Drawing:
         loose = [{"name": f"unconnected-({r}-Pad{p})", "auto_named": True,
                   "endpoints": [[r, p]]} for r, p in bare]
         return {
-            "format": "chiplet_system.connectivity", "version": "1.2", "sheet": "classic",
+            "format": "chiplet_system.connectivity", "version": self.version, "sheet": "classic",
             "base_sha256": None, "generator_report": None,
             "library": {"path": "classic/chiplet_dies.kicad_sym", "sha256": SHA},
             "system_library": {"path": "classic/chiplet_system.kicad_sym", "sha256": SHA},
@@ -238,8 +239,8 @@ def test_the_same_sheet_read_again_keeps_a_die_s_admission(tmp_path):
 
 def test_the_same_sheet_read_again_keeps_a_rail_s_routing_requirement(tmp_path):
     """The sheet does not show a rail's width (format 1.5): read again, a rail
-    it still names keeps the key and its stamp. A rail renamed on the sheet is
-    another rail to the file, so the width is not carried to it."""
+    it still names keeps the key and its stamp, and so does a rail renamed on
+    the sheet (``test_rail_rename.py`` holds the rule)."""
     d = two_die(tmp_path)
     d.write()
     _place(d)
@@ -253,7 +254,7 @@ def test_the_same_sheet_read_again_keeps_a_rail_s_routing_requirement(tmp_path):
         if item["name"] == "GND":
             item["name"] = "VSS"
     renamed = d.write()
-    assert "{name: VSS, class: ground, ports:" in renamed and "width_um" not in renamed
+    assert renamed == text.replace("GND", "VSS")
 
 
 BUS = '    - {ends: [U1, U2], ports: ["d2d_f[0..2]", "d2d_r[0..1]"], net_suffix: _n}\n'
@@ -283,6 +284,153 @@ def test_a_bus_with_a_lane_renamed_goes_and_its_lanes_are_links(tmp_path):
     assert "buses" not in text
     assert "    - {a: U1.d2d_f0, b: U2.d2d_f0, net: fast0}\n" in text
     assert len(_tier1(d.path)[1].links) == 5
+
+
+# --- what the file leaves open ------------------------------------------------------------
+LINK_F0 = "    - {a: U1.d2d_f0, b: U2.d2d_f0, net: d2d_f0_n}\n"
+
+
+def _file_without(d, text):
+    written = d.path.read_text(encoding="utf-8")
+    assert written.count(text) == 1
+    d.path.write_text(written.replace(text, ""), encoding="utf-8")
+
+
+def test_a_port_the_file_leaves_unwired_stays_unwired(tmp_path):
+    """A port the file states in no block, left bare on the sheet, is no
+    edit."""
+    d = two_die(tmp_path)
+    d.write()
+    _file_without(d, LINK_F0)
+    d.unwire("d2d_f0_n")
+    assert d.edits() == ()
+
+
+def test_a_port_the_file_states_left_bare_is_refused(tmp_path):
+    """Unwiring is not how a stated link is removed; deleting its label is."""
+    d = two_die(tmp_path)
+    d.write()
+    d.unwire("d2d_f0_n")
+    assert d.codes() == ["pin_not_wired"]
+
+
+def test_a_die_new_on_the_sheet_is_wired_whole(tmp_path):
+    d = two_die(tmp_path)
+    d.write()
+    d.die("U3", "dies/ECHO")
+    assert d.codes() == ["pin_not_wired"]
+
+
+def test_a_die_drawn_from_another_folder_keeps_what_the_file_leaves_unwired(tmp_path):
+    """The same id is the same die: only its folder line changes."""
+    write_die(tmp_path / "dies" / "ECHO_B", "ECHO", ECHO)
+    d = two_die(tmp_path)
+    d.write()
+    _file_without(d, LINK_F0)
+    before = d.path.read_text(encoding="utf-8")
+    d.unwire("d2d_f0_n")
+    d.fields("U2", die="dies/ECHO_B")
+    assert d.write() == before.replace("{id: U2, die: dies/ECHO,", "{id: U2, die: dies/ECHO_B,")
+
+
+def test_a_port_only_the_new_die_has_left_bare_is_named_by_the_plan(tmp_path):
+    """A port the file cannot have stated is read as left unwired; the plan
+    names it as not accounted for, with its line to paste."""
+    write_die(tmp_path / "dies" / "ECHO_B", "ECHO",
+              tuple(ECHO) + (("SPARE", "OUTPUT", "SIGNAL", "SPARE", 1),))
+    d = two_die(tmp_path)
+    before = d.write()
+    d.fields("U2", die="dies/ECHO_B")
+    d.symbol("U2")["pins"] = sorted(p.name for p in read_die_folder(tmp_path / "dies/ECHO_B").pins)
+    assert "PAD_SPARE_0" in d.symbol("U2")["pins"]
+    assert d.write() == before.replace("{id: U2, die: dies/ECHO,", "{id: U2, die: dies/ECHO_B,")
+    source, findings = check_text(d.path.read_text(encoding="utf-8"), d.path)
+    assert not findings
+    topology = plan(source, unplaced=True)
+    assert [f.message for f in topology.findings
+            if "not accounted for" in f.message] == [
+        "1 die port(s) are not accounted for: U2.SPARE"]
+    assert [(s.block, s.line) for s in topology.suggestions] == [("alone", "    - U2.SPARE")]
+
+
+def test_a_thickness_the_file_leaves_open_stays_open(tmp_path):
+    """An empty Thickness_um where the file leaves the die's thickness
+    open is no edit."""
+    d = two_die(tmp_path)
+    d.write()
+    _file_without(d, ", thickness: 725.5")
+    d.fields("U2", thickness=None)
+    assert d.edits() == ()
+
+
+def test_a_stated_thickness_blanked_keeps_the_files(tmp_path):
+    """An empty field states nothing: the file's thickness holds."""
+    d = two_die(tmp_path)
+    d.write()
+    d.fields("U2", thickness=None)
+    assert d.edits() == ()
+
+
+def test_a_method_blanked_keeps_the_files(tmp_path):
+    d = two_die(tmp_path)
+    d.write()
+    d.fields("U1", method=None)
+    d.fields("U2", method=None)
+    assert d.edits() == ()
+
+
+@pytest.mark.parametrize("die", ["U1", "U2"], ids=["whole_thickness", "fractional_thickness"])
+def test_both_fields_blanked_keep_the_files(tmp_path, die):
+    """U1's thickness is whole and U2's a fraction: each keeps its bytes."""
+    d = two_die(tmp_path)
+    d.write()
+    d.fields(die, method=None, thickness=None)
+    assert d.edits() == ()
+
+
+def test_a_die_moved_to_another_folder_takes_no_blank_from_the_file(tmp_path):
+    """A moved die is a new die: its empty fields are refused as a new die's."""
+    d = two_die(tmp_path)
+    d.write()
+    shutil.copytree(tmp_path / "dies" / "ECHO", tmp_path / "dies" / "ECHO_B")
+    d.fields("U2", die="dies/ECHO_B", method=None, thickness=None)
+    assert d.codes() == ["method_missing", "thickness_missing"]
+
+
+def test_a_die_the_file_does_not_draw_with_blank_fields_is_refused(tmp_path):
+    """No file yet: every die on the sheet is new."""
+    d = two_die(tmp_path)
+    d.fields("U2", method=None, thickness=None)
+    assert d.codes() == ["method_missing", "thickness_missing"]
+
+
+def test_an_open_thickness_on_a_die_from_another_folder_stays_open(tmp_path):
+    write_die(tmp_path / "dies" / "ECHO_B", "ECHO", ECHO)
+    d = two_die(tmp_path)
+    d.write()
+    _file_without(d, ", thickness: 725.5")
+    before = d.path.read_text(encoding="utf-8")
+    d.fields("U2", die="dies/ECHO_B", thickness=None)
+    assert d.write() == before.replace("{id: U2, die: dies/ECHO,", "{id: U2, die: dies/ECHO_B,")
+
+
+def test_an_open_thickness_and_a_blank_method_keep_the_files(tmp_path):
+    d = two_die(tmp_path)
+    d.write()
+    _file_without(d, ", thickness: 725.5")
+    d.fields("U2", method=None, thickness=None)
+    assert d.edits() == ()
+
+
+def test_a_moved_die_keeps_its_open_thickness_and_takes_no_method(tmp_path):
+    """What the file leaves open holds in any folder; what it writes does
+    not."""
+    write_die(tmp_path / "dies" / "ECHO_B", "ECHO", ECHO)
+    d = two_die(tmp_path)
+    d.write()
+    _file_without(d, ", thickness: 725.5")
+    d.fields("U2", die="dies/ECHO_B", method=None, thickness=None)
+    assert d.codes() == ["method_missing"]
 
 
 def test_read_classic_sheet_returns_the_system(tmp_path):
@@ -379,31 +527,113 @@ def test_placement_is_kept_on_a_re_import(tmp_path):
     placed = _place(d)
     assert "at: [1000, 1000], rotation: 180" in placed
     assert d.edits() == ()
-    d.fields("U2", method="cupillar_opt2")   # any change: the dies are written again
+    d.fields("U2", method="cupillar_opt2")   # a change on the die keeps its place
     text = d.write()
     assert "{id: U2, die: dies/ECHO, at: [1000, 1000], rotation: 180, method: cupillar_opt2" in text
     assert "      south: [U2.STATUS]\n" in text and "unplaced" not in text
 
 
-def test_a_die_drawn_from_another_folder_loses_its_place(tmp_path):
+def test_a_die_drawn_from_another_folder_keeps_its_place(tmp_path):
+    """The same id is the same die: only its folder line changes."""
     d = two_die(tmp_path)
     d.write()
-    _place(d)
+    placed = _place(d)
     shutil.copytree(tmp_path / "dies" / "ECHO", tmp_path / "dies" / "ECHO_B")
     d.fields("U2", die="dies/ECHO_B")
-    text = d.write()
-    assert "{id: U2, die: dies/ECHO_B, method:" in text
-    assert "{id: U1, die: dies/DRIVER, at: [1000, 2200]" in text
-    assert "south" not in text and "\nunplaced:\n  pins: [U2.STATUS]\n" in text
+    said = []
+    d.path.write_bytes(patch_system(d.path.read_bytes(), d.edits(note=said.append)).text)
+    assert d.path.read_text(encoding="utf-8") == placed.replace(
+        "{id: U2, die: dies/ECHO,", "{id: U2, die: dies/ECHO_B,")
+    assert said == [
+        "U2 is now drawn from dies/ECHO_B; the file had dies/ECHO. Its at, rotation and pad edges "
+        "are kept. If the new die does not fit there, chiplet-system-description check says so. "
+        "To place only U2 again, remove its at and rotation from the file, raise format_version "
+        "if check asks, and run packaging-flow place; packaging-flow place --again places every "
+        "die again."]
 
 
-def test_an_edge_on_the_sheet_overrides_the_file(tmp_path):
+def test_a_die_with_no_place_drawn_from_another_folder_says_nothing(tmp_path):
+    """No place to keep, so no note: only the folder line changes."""
+    d = two_die(tmp_path)
+    before = d.write()
+    shutil.copytree(tmp_path / "dies" / "ECHO", tmp_path / "dies" / "ECHO_B")
+    d.fields("U2", die="dies/ECHO_B")
+    said = []
+    d.path.write_bytes(patch_system(d.path.read_bytes(), d.edits(note=said.append)).text)
+    assert d.path.read_text(encoding="utf-8") == before.replace(
+        "{id: U2, die: dies/ECHO,", "{id: U2, die: dies/ECHO_B,")
+    assert said == []
+
+
+def test_a_die_drawn_from_another_folder_keeps_its_admission(tmp_path):
     d = two_die(tmp_path)
     d.write()
     _place(d)
+    text = d.path.read_text(encoding="utf-8")
+    text = re.sub(r'format_version: "[^"]+"', 'format_version: "1.4"', text)
+    text = re.sub(r"(\{id: U2, [^}]*)\}", r"\1, admission: admission.json}", text)
+    d.path.write_text(text, encoding="utf-8")
+    (tmp_path / "admission.json").write_text(json.dumps(
+        {"reason": "r", "scope": "s", "not_verified": ["die DRC"]}), encoding="utf-8")
+    shutil.copytree(tmp_path / "dies" / "ECHO", tmp_path / "dies" / "ECHO_B")
+    d.fields("U2", die="dies/ECHO_B")
+    assert d.write() == text.replace("{id: U2, die: dies/ECHO,", "{id: U2, die: dies/ECHO_B,")
+
+
+def test_a_rail_keeps_its_edge_whatever_the_sheet_says(tmp_path):
+    d = two_die(tmp_path)
+    before = d.write()
+    assert "      west: [VDD, U1.CLK]\n" in before
+    said = []
+    d.fields("J1", edge="east")
+    assert d.edits(note=said.append) == ()
+    assert said == [
+        "the sheet gives VDD edge 'east' and the file 'west'. The file's edge is kept: a sheet "
+        "does not move a pad that already has an edge. To move VDD, move its entry from west to "
+        "east under system.external.edges in the file."]
+
+
+def test_an_entry_on_an_edge_keeps_it_while_its_die_is_unplaced(tmp_path):
+    d = two_die(tmp_path)
+    d.write()
+    d.path.write_bytes(patch_system(d.path.read_bytes(), (
+        SetEntries("unplaced", ()), SetEntries("south", ("U2.STATUS",)))).text)
+    edged = d.path.read_text(encoding="utf-8")
+    assert "at:" not in edged
+    assert d.edits() == ()
+    said = []
     d.fields("J4", edge="north")
-    text = d.write()
-    assert "      north: [U2.STATUS]\n" in text and "south" not in text
+    assert d.edits(note=said.append) == ()
+    assert said == [EDGE_KEPT]
+
+
+EDGE_KEPT = ("the sheet gives U2.STATUS edge 'north' and the file 'south'. The file's edge is "
+             "kept: a sheet does not move a pad that already has an edge. To move U2.STATUS, "
+             "move its entry from south to north under system.external.edges in the file.")
+
+
+def test_an_edge_on_the_sheet_keeps_the_files_edge(tmp_path):
+    d = two_die(tmp_path)
+    d.write()
+    placed = _place(d)
+    d.fields("J4", edge="north")
+    assert d.edits() == ()
+    assert d.path.read_text(encoding="utf-8") == placed
+
+
+def test_only_an_edge_that_differs_from_the_files_is_noted(tmp_path):
+    d = two_die(tmp_path)
+    d.write()
+    _place(d)
+    said = []
+    d.edits(note=said.append)
+    assert said == []                     # no Edge on the sheet says nothing
+    d.fields("J4", edge="south")
+    d.edits(note=said.append)
+    assert said == []                     # the same edge says nothing
+    d.fields("J4", edge="north")
+    d.edits(note=said.append)
+    assert said == [EDGE_KEPT]
 
 
 # --- example 8 -----------------------------------------------------------------------------

@@ -25,15 +25,21 @@ import os
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
-from ..errors import SystemSpecError
+from ..errors import SystemSpecError, carrier_devices_not_handled
 from ..model import Link, PortRef, System
-from .document import Carrier, DieItem, EdgeItem, External
+from .document import Carrier, DieItem, EdgeItem, External, read_source
+from .macros import refuse_entries
 from .inventory import DieFolder, read_die_folder
 from .plan import natural, nearest_edge
 from .writer import _bus_affixes, dumps_source
 
 class ConversionError(SystemSpecError):
-    """A System record the source format cannot hold."""
+    """A System record the source format cannot hold. ``code`` names the kind
+    where a caller needs it, and is None otherwise."""
+
+    def __init__(self, message: str, code: Optional[str] = None):
+        self.code = code
+        super().__init__(message)
 
 
 def _pads(folder: DieFolder) -> Dict[str, str]:
@@ -87,6 +93,9 @@ def source_from_system(system: System, folders: Mapping[str, Union[str, Path]], 
     ``fill_keepout`` is the halo width per metal, um, as a mapping or as
     (metal, width) pairs, written in the order given.
     """
+    if system.devices:
+        raise ConversionError(carrier_devices_not_handled(
+            "convert", (device.id for device in system.devices)), "carrier_entries_not_handled")
     base = Path(base)
     read: Dict[str, DieFolder] = {}
     rel: Dict[str, str] = {}
@@ -227,6 +236,7 @@ def same_design(system: System, path: Union[str, Path], resolver) -> Optional[st
     from ..elaborate import elaborate
     from .elaborate import elaborate_source
 
+    refuse_entries(read_source(path), "convert")
     written, _ = elaborate_source(path, resolver)
     want, got = cfio.dumps(elaborate(system)), cfio.dumps(elaborate(written))
     if want == got:

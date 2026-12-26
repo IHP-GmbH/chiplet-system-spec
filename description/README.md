@@ -38,15 +38,19 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   verbatim (`~` stays `~`) and `fields`, every symbol field as a raw string.
   The four are read only at 1.2. A classic sheet requires them. At 1.0 and
   1.1, `key`, `value` and `footprint` are ignored and `fields` is malformed.
-  At 1.2 a blank or generated symbol carries all four or none. The import takes `Die`,
+  At 1.2 a blank or generated symbol carries all four or none. Form 1.4 adds
+  `instance_id`, and lets a classic symbol carry it in place of `key` and
+  `footprint`. The import takes `Die`,
   `Method`, `Thickness_um` and `Edge` out of `fields`. An `EXT_PAD` is
   `J1`, `J2`, ... The `chiplet_system` power symbols give the rails with
   their class and volts, and no-connect flags give the pins left open. A
   net name is the netlist's own text, escaped forms and a one-pin
   `unconnected-(...)` net included; nothing here unescapes one. The form
   checks only their shape; the import judges them. Read again against the
-  form that produced the current source, a symbol whose `key` changed
-  reference is `reference_changed`. A port whose pads share one name, left
+  form that produced the current source, a symbol whose `instance_id` (its
+  `key` on a KiCad form) changed reference is `reference_changed`; a tool that
+  names instances only by their reference reports a rename as a removal and an
+  addition. A port whose pads share one name, left
   open, is `open_shared_pads`. The contract's pads and ports are checked
   against the inventory (`pad_numbers`, the pad sets compared directly, then
   the port a pad serves). A difference is `contract_pads_differ`, and it names
@@ -66,12 +70,46 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   into its project file (the source holding the carrier, registry, external
   profile, fill keep-out and flow): `read_classic_sheet` checks the form
   against the die folders its `Die` fields name and returns the system, and
-  `classic_edits` (which `schematic_edits` calls for a classic form) gives the
+  `classic_edits` in `classic_writeback.py` (which `schematic_edits` calls for a
+  classic form) gives the
   patch edits that write its dies, links, rails, open lines and external
-  entries, an `EXT_PAD` with no `Edge` waiting in `unplaced.pins`. A re-import
-  keeps each die's placement while its folder is the same, and a bus the file
-  writes while the sheet still draws it; the same sheet read again writes
-  nothing.
+  entries, an `EXT_PAD` with no `Edge` waiting in `unplaced.pins`. An entry
+  the file already puts on an edge keeps it: an `Edge` that names another
+  edge is a note (the `note` argument), not an edit. A re-import
+  edits only the items that changed, as a blank sheet does
+  (`source/lift.py`), so every other line keeps its bytes and its comment; it
+  keeps each die's placement under its id (a new folder is a note), and a bus or a
+  range of links the file writes while the sheet still draws it; the same
+  sheet read again writes nothing.
+  `classic_held.py` holds what the file says of the dies it already draws.
+  It also keeps what the file itself leaves open, for a die the file already
+  draws under the same id, whatever its folder: a port the file states in no
+  block stays unwired while the sheet leaves its pins bare, and an empty
+  `Thickness_um` stays open where the file gives no thickness. A port only a
+  new folder's die has, left bare, is read the same way, and `check` names it
+  as not accounted for. An empty field states nothing, so an empty `Method` or
+  `Thickness_um` on a die the file draws from the same folder keeps the file's
+  value. A stated port left bare is refused as before, and so is an empty field
+  the file states a value for on a die moved to another folder (a moved die is
+  a new die), or any empty field on a die new on the sheet.
+- `src/chiplet_system_description/classic_view.py` -- `classic_view(path, devices)`:
+  the view of a project file that a classic sheet is drawn from, so the
+  untouched sheet reads back as no edit. It holds `view` (`classic/1`),
+  `body_form` (1.5 when the file has a carrier device, else 1.4), `body` (one
+  symbol per die, per carrier device and per external entry, the nets
+  lane by lane with the planner's names, the rails and the open pins),
+  `bare` (the pins of ports the file leaves unaccounted) and `stamp` (the
+  file's sheet digest). A view is not a form: `body` sits under its own key
+  and the view has no `format`, so every form reader refuses it. A file
+  whose sheet would not read back is refused in its own words, among them
+  an `alone` port, a thickness of 0 and a name no sheet label can carry. A file
+  with carrier devices needs `devices`, what `read_package_devices` gives for its
+  technology package; one that wires a device is refused with the code
+  `device_wired`.
+- `src/chiplet_system_description/classic_devices.py` -- the carrier devices of a
+  classic sheet against the file's: the values to write, and the refusal of a
+  device the sheet removes, adds, changes or wires. The view and the import both
+  ask it which terminals a file already wires.
 - `src/chiplet_system_description/source/compare.py` -- `compare_nets`: two sources
   compared as the systems they elaborate to, one coded difference per connection that
   differs, ports named as the dies serve them. `scope="connections"` compares only
@@ -114,6 +152,9 @@ python -m venv .venv && . .venv/bin/activate
 pip install -e ".[test]"                # the line a runner uses
 pip install -e ../../interposer-pnr     # optional sibling: without it its cases skip
 chiplet-system-description check path/to/system.chiplet   # tiers 0 and 1 over a source
+chiplet-system-description show --json path/to/system.chiplet   # then the source as one JSON document
+chiplet-system-description show --json --json-out show.json path/to/system.chiplet   # the same document in a file too
+chiplet-system-description show --json --package path/to/package path/to/system.chiplet   # a source with carrier device entries, read with its technology package
 INTERPOSER_PDK_ROOT=../../interposer python examples/two_die_ihp.py --out build/two_die_ihp.chiplet
 python -m pytest -q                     # Tier 1: hermetic, starts no tool
 HCDP_STRICT_LIVE=1 python -m pytest -m live_openroad   # the live cases alone

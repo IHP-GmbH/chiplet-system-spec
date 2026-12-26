@@ -16,20 +16,20 @@ A number is written as the shortest decimal that reads back to it, with no
 exponent and no ``.0`` on an integer value. A file is stamped the lowest minor
 its content needs (:func:`.versions.choose_stamp`): the text is read once at the
 highest minor this reader implements, then stamped down to the content's own
-floor: ``"1.5"`` when a rail states a routing requirement, ``"1.4"`` when a
-die names an admission, ``"1.3"`` when it leaves
-anything to placement, ``"1.2"`` for a rail's ``volts``, else ``"1.1"``.
+floor (:func:`.unplaced.content_minor`).
 """
 from __future__ import annotations
 
 from typing import Iterable, List, Optional, Sequence, Tuple, Union
 
 from .._cfio import cfio
-from ..errors import SystemSpecError
+from ..errors import SystemSpecError, carrier_devices_not_handled
 from ..model import PortRef, System
+from .die_power import power_text
 from .document import (
     Carrier,
     DieItem,
+    MacroItem,
     External,
     Finding,
     Source,
@@ -40,7 +40,7 @@ from .document import (
 )
 from .plan import Plan, collapse, plan
 from .rows import flow_list
-from .scalars import number, scalar
+from .scalars import exact, number, scalar
 from .versions import choose_stamp
 
 
@@ -88,9 +88,27 @@ def die_line(die: DieItem) -> str:
                    f"rotation: {die.rotation}"]
     fields.append(f"method: {scalar(die.method)}")
     if die.thickness is not None:
-        fields.append(f"thickness: {number(die.thickness)}")
+        fields.append(f"thickness: {exact(die.thickness)}")
     if die.admission is not None:
         fields.append(f"admission: {scalar(die.admission)}")
+    if die.power:
+        fields.append(f"power: {power_text(die.power)}")
+    return "    - {" + ", ".join(fields) + "}"
+
+
+def _macro_line(entry: MacroItem) -> str:
+    """One carrier device entry, its keys in their one order."""
+    fields = [f"id: {scalar(entry.id)}", f"device: {scalar(entry.device)}"]
+    if entry.params:
+        fields.append("params: {" + ", ".join(f"{name}: {number(value)}" for name, value
+                                              in entry.params.items()) + "}")
+    if entry.rotation and entry.at is None:
+        # The reader refuses an entry turned and not placed; the writer never writes one.
+        raise ValueError(f"entry {entry.id} has a rotation and no at; an entry is placed by both")
+    if entry.at is not None:
+        fields.append(f"at: [{number(entry.at[0])}, {number(entry.at[1])}]")
+        if entry.rotation:
+            fields.append(f"rotation: {int(entry.rotation)}")
     return "    - {" + ", ".join(fields) + "}"
 
 
@@ -105,7 +123,8 @@ def dumps_source(*, name: str, carrier: Carrier, dies: Sequence[DieItem],
                  interposer_adapter: Optional[str] = None,
                  flow_text: Optional[str] = None, comment: Optional[str] = None,
                  finalizer: str = "packaging-flow run",
-                 unplaced: Sequence[Union[PortRef, str]] = ()) -> str:
+                 unplaced: Sequence[Union[PortRef, str]] = (),
+                 macros: Sequence[MacroItem] = ()) -> str:
     """A source file from its items, read back through tier 0 before it is returned.
 
     ``buses`` are (ends, port names, net_prefix, net_suffix); ``links`` are
@@ -114,12 +133,18 @@ def dumps_source(*, name: str, carrier: Carrier, dies: Sequence[DieItem],
     placement has not reached yet (format 1.3) gives dies with ``at`` None, a
     carrier with ``size`` None, no dies, an external with no edges, and in
     ``unplaced`` the external entries (refs or rail names) no edge carries.
+    ``macros`` are carrier device entries (format 1.6); with one the file
+    carries ``requires_reader`` at the minor entries need, so an older reader
+    refuses it, and is stamped at least that minor.
     """
     out: List[str] = []
     if comment:
         out.extend(f"# {line}".rstrip() for line in comment.splitlines())
     stamp_at = len(out)
-    out += [f'format_version: "{cfio.SOURCE_FORMAT_VERSION}"', "_metadata:",
+    out.append(f'format_version: "{cfio.SOURCE_FORMAT_VERSION}"')
+    if macros:
+        out.append(f'requires_reader: "{cfio.SOURCE_KEY_SINCE["system.macros"]}"')
+    out += ["_metadata:",
             "  finalize_required: true",
             f"  finalizer: {scalar(finalizer)}", "assembly:", f"  name: {scalar(name)}"]
     if description:
@@ -137,6 +162,9 @@ def dumps_source(*, name: str, carrier: Carrier, dies: Sequence[DieItem],
     if dies:
         out.append("  dies:")
         out.extend(die_line(d) for d in dies)
+    if macros:
+        out.append("  macros:")
+        out.extend(_macro_line(entry) for entry in macros)
     if buses:
         out.append("  buses:")
         for ends, ports, prefix, suffix in buses:
@@ -209,6 +237,15 @@ def _bus_affixes(ports: Sequence[str], nets: Sequence[str]) -> Optional[Tuple[st
     return None
 
 
+def refuse_devices(source: Source, old: System, new: System) -> None:
+    """:class:`SourceWriteError` when either side has a carrier device: a
+    revision writes dies and nets, and would lose what changed on a device."""
+    ids = dict.fromkeys(item.id for item in (*source.macros, *old.devices, *new.devices))
+    if ids:
+        raise SourceWriteError(0, carrier_devices_not_handled("board revision", ids),
+                               code="carrier_entries_not_handled")
+
+
 def write_revision(source: Source, old: System, new: System,
                    topology: Optional[Plan] = None) -> str:
     """``source``'s text with the tokens ``old`` -> ``new`` moved, and nothing else.
@@ -220,6 +257,7 @@ def write_revision(source: Source, old: System, new: System,
     from .edit import revision_edits
     from .patch import patch_system
 
+    refuse_devices(source, old, new)
     topology = topology or plan(source)
     if topology.refusals:
         raise SourceError(source.path, topology.refusals)

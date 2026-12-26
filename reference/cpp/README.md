@@ -42,7 +42,7 @@ cfio::ChipletDocument d = cfio::loads(text);                // from string
 cfio::validate(doc);                                        // throws on error
 ```
 
-`ACCEPTED_FORMAT_VERSIONS` (`{"1.5"}`) is the highest minor the reader implements:
+`ACCEPTED_FORMAT_VERSIONS` (`{"1.8"}`) is the highest minor the reader implements:
 a document at or below it reads silently, a higher minor of the same major warns,
 another major is refused. A source document (a top-level `system` block) is
 always refused with `SourceDocumentError`; this reader has no source path. A

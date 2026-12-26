@@ -31,6 +31,8 @@ from chiplet_format_io import technology_package as tp  # noqa: E402
 FIXTURE = ROOT / "conformance" / "fixtures" / "technology_package" / "synthetic_carrier"
 SCHEMA = ROOT / "schemas" / "technology_package.schema.json"
 MODULE = ROOT / "reference" / "python" / "chiplet_format_io" / "technology_package.py"
+ROUTING_MODULE = MODULE.with_name("technology_package_routing.py")
+DEVICES_MODULE = MODULE.with_name("technology_package_devices.py")
 DESCRIPTOR = "libs.tech/adk/routing/synthetic_carrier.routing_tech.json"
 BASE = "routing.variants.base"
 
@@ -109,12 +111,15 @@ def test_schema_sets_are_the_module_sets():
 
 
 def _emitted_ids():
-    """The ids the module's code uses, outside the MESSAGE_IDS table itself."""
+    """The ids the package check's code uses, in its three modules, outside
+    the MESSAGE_IDS table itself."""
     tree = ast.parse(MODULE.read_text())
     table = next(node for node in tree.body if isinstance(node, ast.AnnAssign)
                  and getattr(node.target, "id", None) == "MESSAGE_IDS")
     listed = {id(node) for node in ast.walk(table)}
-    return {node.value for node in ast.walk(tree)
+    nodes = (list(ast.walk(tree)) + list(ast.walk(ast.parse(ROUTING_MODULE.read_text())))
+             + list(ast.walk(ast.parse(DEVICES_MODULE.read_text()))))
+    return {node.value for node in nodes
             if id(node) not in listed and isinstance(node, ast.Constant)
             and isinstance(node.value, str) and re.fullmatch(r"PACKAGE_[A-Z_]+", node.value)}
 
@@ -122,7 +127,8 @@ def _emitted_ids():
 def test_every_message_id_is_listed_used_and_tested():
     assert _emitted_ids() == set(tp.MESSAGE_IDS)
     assert {kind for kind, _ in tp.MESSAGE_IDS.values()} == {"refusal", "verdict", "finding", "note"}
-    tested = set(re.findall(r'"(PACKAGE_[A-Z_]+)"', Path(__file__).read_text()))
+    modules = sorted(Path(__file__).parent.glob("test_technology_package*.py"))
+    tested = set(re.findall(r'"(PACKAGE_[A-Z_]+)"', "".join(m.read_text() for m in modules)))
     assert set(tp.MESSAGE_IDS) - tested == set()
 
 
@@ -236,8 +242,20 @@ def test_unknown_member_at_this_minor_is_refused(package):
     assert _refusal(package) == "PACKAGE_SCHEMA_INVALID"
 
 
+def _higher_minor():
+    major, minor = tp.SUPPORTED_TECHNOLOGY_PACKAGE_VERSION.split(".")
+    return f"{major}.{int(minor) + 1}"
+
+
+def test_unknown_member_at_a_lower_minor_is_refused(package):
+    """Only a higher minor may carry members this reader does not know."""
+    _edit_manifest(package, lambda m: m.update(schema_version="1.0", future_member={"path": "x"}))
+    assert _refusal(package) == "PACKAGE_SCHEMA_INVALID"
+
+
 def test_unknown_member_at_a_higher_minor_is_ignored_and_reported(package):
-    _edit_manifest(package, lambda m: m.update(schema_version="1.1", future_member={"path": "x"}))
+    _edit_manifest(package, lambda m: m.update(schema_version=_higher_minor(),
+                                               future_member={"path": "x"}))
     seen = []
     with pytest.warns(ContractVersionWarning):
         report = tp.check_package(package, on_warn=seen.append)
@@ -767,7 +785,8 @@ def test_command_exit_codes_and_report(package, tmp_path, capsys):
     _edit_manifest(package, lambda m: m.pop("drc"))
     assert tp.main([str(package)]) == 1
     assert tp.main([str(package), "--require", "A"]) == 0
-    assert "PACKAGE_MEMBER_ABSENT: set B, drc" in capsys.readouterr().out
+    assert (f"PACKAGE_MEMBER_ABSENT: set B, {tp.manifest_path(package)}: drc:"
+            in capsys.readouterr().out)
 
     _edit_manifest(package, lambda m: m.update(schema_version="2.0"))
     assert tp.main([str(package), "--report", str(out)]) == 2
@@ -784,7 +803,7 @@ def test_command_refuses_a_requirement_it_cannot_judge(package, require):
 
 
 def test_command_prints_a_higher_minor_warning_once(package, capsys):
-    _edit_manifest(package, lambda m: m.update(schema_version="1.1"))
+    _edit_manifest(package, lambda m: m.update(schema_version=_higher_minor()))
     assert tp.main([str(package)]) == 0
     assert capsys.readouterr().err.count("newer than the supported") == 1
 
@@ -794,7 +813,8 @@ def test_command_counts_what_it_did_not_check(measured, tmp_path, capsys):
     out = tmp_path / "report.json"
     assert tp.main([str(package), "--require", "A", "--report", str(out)]) == 0
     printed = capsys.readouterr().out
-    assert "PACKAGE_PITCH_NOT_CHECKED: note, set A, escape_capacity[0]" in printed
+    assert (f"PACKAGE_PITCH_NOT_CHECKED: note, set A, {tp.manifest_path(package)}: escape_capacity[0]"
+            in printed)
     assert "set A: pass, 1 not checked" in printed
     report = json.loads(out.read_text())
     assert report["sets"]["A"]["not_checked"] == 1 and report["refused"] is None

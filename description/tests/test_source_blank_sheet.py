@@ -279,6 +279,19 @@ def test_a_lane_pin_put_on_a_rail_is_refused(tmp_path):
     assert ("held_pin_changed", "U1.d2d_f0") in sheet.refusal()
 
 
+def test_a_lane_pin_put_on_a_rail_keeps_the_sheets_words(tmp_path):
+    # The one message read here: a pin table read for a file made from it
+    # words this refusal its own way, and the sheet's must not move with it.
+    sheet = Sheet(tmp_path)
+    sheet.unwire("d2d_f0")
+    sheet.nets.append({"name": "VSS", "auto_named": False,
+                       "endpoints": [["U1", "PAD_VSS_0"], ["U1", "PAD_d2d_f0_0"]]})
+    with pytest.raises(EditRefused) as info:
+        sheet.edits()
+    assert [f.message for f in info.value.findings if f.port == "U1.d2d_f0"] == [
+        "VSS is fixed by system.chiplet, so U1.d2d_f0 cannot join it on the sheet"]
+
+
 def test_a_carrier_bound_pin_is_held(tmp_path):
     sheet = Sheet(tmp_path, EXTERNAL.replace(BUS, ""))
     sheet.nets[0]["endpoints"].append(["U1", "PAD_CLK_0"])

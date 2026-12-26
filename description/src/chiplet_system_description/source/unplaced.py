@@ -41,10 +41,8 @@ UNPLACED_KEYS = ("pins",)
 
 def content_minor(source: "Source") -> str:
     """The lowest minor that carries everything ``source`` writes, as the
-    vendored reader's floor gives it: 1.5 when a rail states a routing
-    requirement, 1.4 when a die names an admission, 1.3
-    when it leaves anything to placement (or has no dies yet), 1.2 for a rail's
-    ``volts``, else 1.1."""
+    vendored reader's floor gives it (``cfio.SOURCE_KEY_SINCE`` and what a source
+    may leave to placement), else 1.1."""
     return cfio.content_format_floor(source.data) or cfio.SOURCE_FORMAT_VERSION
 
 

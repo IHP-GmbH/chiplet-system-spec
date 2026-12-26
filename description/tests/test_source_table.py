@@ -8,7 +8,8 @@ table equal to its form gives the same edits, or the same refusals with a
 missing symbol read as its missing pins and a lone label as a lone net. The
 form layer is never entered: every table here is read with ``load_form``,
 ``parse_form`` and ``classic_edits`` patched to raise.
-Tests assert codes, subjects and lines, never messages.
+Tests assert codes, subjects and lines, never messages, except the tests of a
+table read for a file made from it, whose only change is a message's words.
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ import sys
 
 import pytest
 
-from chiplet_system_description import classic_import, connectivity, elaborate, schematic_import
+from chiplet_system_description import classic_writeback, connectivity, elaborate, schematic_import
 from chiplet_system_description._cfio import cfio
 from chiplet_system_description.connectivity import SchematicImportRefused
 from chiplet_system_description.schematic_import import GivenDie, read_blank_sheet
@@ -41,8 +42,6 @@ HEAD = "die,pin,net"
 RANGED = SOURCE.replace(BUS, '  links:\n    - {a: "U1.d2d_f[0..2]", b: "U2.d2d_f[0..2]"}\n'
                              "    - {a: U2.d2d_r0, b: U1.d2d_r0, net: d2d_r0_n}\n"
                              "    - {a: U2.d2d_r1, b: U1.d2d_r1, net: d2d_r1_n}\n")
-UNPLACED = GIVEN.replace('format_version: "1.1"', 'format_version: "1.3"').replace(
-    "at: [1000, 2200], ", "")
 
 
 def _pins(cid):
@@ -80,7 +79,7 @@ class _FormRead(AssertionError):
 def _no_form_layer():
     """``load_form``, ``parse_form`` and ``classic_edits`` raise while the
     block runs, under every name a module of the package holds them by."""
-    forms = (connectivity.load_form, connectivity.parse_form, classic_import.classic_edits,
+    forms = (connectivity.load_form, connectivity.parse_form, classic_writeback.classic_edits,
              edit_module.classic_edits)
 
     def entered(*args, **kwargs):
@@ -623,16 +622,6 @@ def test_a_range_of_links_changed_in_one_lane_is_refused(tmp_path):
     assert table.found() == [("not_expressible", _line(RANGED, '{a: "U1.d2d_f[0..2]"'), None)]
 
 
-def test_an_unplaced_file_is_refused_as_the_sheet_refuses_it(tmp_path):
-    sheet = Sheet(tmp_path / "sheet", UNPLACED)
-    with pytest.raises(EditRefused) as info:
-        sheet.edits()
-    table = Table(tmp_path / "table", UNPLACED)
-    assert table.found() == sorted(((f.code, f.line, f.port) for f in info.value.findings),
-                                   key=lambda f: (f[0], f[1], f[2] or ""))
-    assert {code for code, _, _ in table.found()} == {"not_a_source"}
-
-
 def test_an_unreadable_base_is_refused(tmp_path):
     from chiplet_system_description.schematic_import import read_table_sheet
 
@@ -641,3 +630,32 @@ def test_an_unreadable_base_is_refused(tmp_path):
         read_table_sheet(Table(tmp_path / "table").data(), NAME, "system.chiplet",
                          b"\xff not a design", dies)
     assert info.value.codes == ["base_unreadable"]
+
+
+# --- a table read for a file made from it -------------------------------------------------------
+
+def _lane_on_a_rail(tmp_path, made_from_table):
+    from chiplet_system_description.source.edit import table_edits
+
+    table = Table(tmp_path)
+    table.net("U1", "PAD_d2d_f0_0", "VSS")
+    table.net("U2", "PAD_d2d_f0_0", "")         # no lone net on the other end
+    with _no_form_layer(), pytest.raises(EditRefused) as info:
+        table_edits(table.path.read_bytes(), path=table.path, resolver=Resolver(),
+                    table=table.data(), table_name=NAME, made_from_table=made_from_table)
+    return [f for f in info.value.findings if f.code == "held_pin_changed"]
+
+
+def test_a_pin_put_on_a_rail_of_a_new_file_is_refused_as_the_tables_own_rail(tmp_path):
+    [found] = _lane_on_a_rail(tmp_path, made_from_table=True)
+    assert found.port == "U1.d2d_f0"
+    assert found.message == (
+        "VSS is a rail the table's supply pins make, so U1.d2d_f0, which is not a POWER or "
+        "GROUND pin, cannot join it; put it on a net of its own or leave its net empty")
+
+
+def test_the_same_pin_in_an_edit_keeps_the_edits_words_code_and_line(tmp_path):
+    [edit] = _lane_on_a_rail(tmp_path / "edit", made_from_table=False)
+    [new] = _lane_on_a_rail(tmp_path / "new", made_from_table=True)
+    assert (edit.code, edit.line, edit.port) == (new.code, new.line, new.port)
+    assert edit.message == "VSS is fixed by system.chiplet, so U1.d2d_f0 cannot join it in the table"

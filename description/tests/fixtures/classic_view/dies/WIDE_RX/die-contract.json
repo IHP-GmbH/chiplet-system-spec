@@ -1,0 +1,68 @@
+{
+ "schema": "die-output-contract",
+ "version": "1.1",
+ "die": {
+  "name": "WIDE_RX",
+  "layout": "layout.gds",
+  "top_cell": "WIDE_RX",
+  "dbu_um": 0.001,
+  "bbox_um": [
+   0.0,
+   0.0,
+   1000.0,
+   1000.0
+  ],
+  "frame": "die_local_gds_origin"
+ },
+ "process": {
+  "pdk": "ihp-sg13g2",
+  "pdk_version": "0000000000000000000000000000000000000000"
+ },
+ "inventory": {
+  "kind": "pins_json",
+  "path": "pins.json",
+  "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+ },
+ "terminals": [
+  {
+   "name": "PAD_bus_1",
+   "pad_index": 0,
+   "role": "signal",
+   "port": "bus",
+   "ordinal": 1,
+   "direction": "input"
+  },
+  {
+   "name": "PAD_bus_0",
+   "pad_index": 1,
+   "role": "signal",
+   "port": "bus",
+   "ordinal": 0,
+   "direction": "input"
+  },
+  {
+   "name": "PAD_d2d_0",
+   "pad_index": 2,
+   "role": "signal",
+   "port": "d2d",
+   "ordinal": 0,
+   "direction": "input"
+  },
+  {
+   "name": "PAD_VDD_0",
+   "pad_index": 3,
+   "role": "power",
+   "port": "VDD",
+   "ordinal": 0,
+   "direction": "bidir"
+  },
+  {
+   "name": "PAD_VSS_0",
+   "pad_index": 4,
+   "role": "ground",
+   "port": "VSS",
+   "ordinal": 0,
+   "direction": "bidir"
+  }
+ ]
+}

@@ -8,8 +8,10 @@ person would have written in Python" is a byte comparison.
 """
 from __future__ import annotations
 
+import ast
 import dataclasses
 import json
+from collections import Counter
 from pathlib import Path
 from decimal import Decimal
 
@@ -34,6 +36,7 @@ from chiplet_system_description import (
 from chiplet_system_description._cfio import cfio
 from chiplet_system_description.source import SourceError, read_source, supply_pins
 from chiplet_system_description.source.elaborate import elaborate_source
+from chiplet_system_description.source.inventory import InventoryError, read_die_folder
 from chiplet_system_description.source.check import paste_block, run as check_run
 from chiplet_system_description.source.plan import collapse, plan
 
@@ -79,6 +82,89 @@ def _has(p, needle):
     lines = [line for line, message in _messages(p) if needle in message]
     assert lines, _messages(p)
     return lines
+
+
+def _codes(p, needle):
+    """The codes of the findings whose message holds ``needle``."""
+    codes = [f.code for f in p.findings if needle in f.message]
+    assert codes, _messages(p)
+    return codes
+
+
+#: Every code a tier-1 finding takes, wherever in the package it is made: a
+#: reader may match on them, so each is a contract once released.
+TIER_1_CODES = {
+    # plan.py
+    "no_dies", "carrier_unsized", "die_unplaced", "pins_unplaced",
+    "port_unknown", "lane_not_signal", "lane_count_mismatch", "lane_direction_mismatch",
+    "edge_entry_not_one_pad", "port_not_signal", "rail_class_mismatch",
+    "ground_rail_reaches_supply", "rail_volts_mixed", "rail_volts_mismatch",
+    "rail_volts_not_checked", "rail_not_external", "net_name_repeated", "die_off_carrier",
+    "die_overlap", "thickness_not_given", "ports_unaccounted", "die_folder_refused",
+    "power_domain_unknown",
+    # plan_entries.py, through the planner's finding
+    "terminal_unknown", "package_not_given", "device_unknown", "parameter_unknown",
+    # admission.py and elaborate.py
+    "admission_refused", "model_refused", "carrier_unsupported_technology",
+    "carrier_too_small", "kept_outside",
+    # where an entry sits: plan_entries.py and the provisional read
+    "entry_unplaced", "entry_off_carrier", "entry_carrier_unsized", "entry_off_grid",
+    "package_grid_missing", "package_no_technology", "package_other_technology",
+    "package_no_revision"}
+#: The modules whose ``finding(...)`` calls make tier-1 findings (the
+#: planner's method, and the callback it hands to the entry checks).
+TIER_1_FINDERS = ("plan.py", "plan_entries.py")
+
+
+def _tier_1_codes():
+    """(where, code) for every tier-1 finding the package makes: each
+    ``Finding(..., tier=N)`` with N other than 0, and each ``finding(...)``
+    call of the planner's modules; None where no code is given."""
+    import chiplet_system_description.source as source_package
+
+    found = []
+    for module in sorted(Path(source_package.__file__).parent.glob("*.py")):
+        tree = ast.parse(module.read_text(encoding="utf-8"))
+        names = {n.targets[0].id: n.value.value for n in tree.body
+                 if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
+                 and isinstance(n.targets[0], ast.Name)}
+        # The planner's own finding() passes its code through: its callers are
+        # the calls checked, so the Finding it builds is not.
+        funnels = {id(n) for f in ast.walk(tree)
+                   if isinstance(f, ast.FunctionDef) and f.name == "finding"
+                   for n in ast.walk(f)}
+        for call in ast.walk(tree):
+            if not isinstance(call, ast.Call) or id(call) in funnels:
+                continue
+            called = getattr(call.func, "attr", getattr(call.func, "id", None))
+            keywords = {k.arg: k.value for k in call.keywords}
+            tier = keywords.get("tier")
+            tier_1 = (called == "Finding" and tier is not None
+                      and not (isinstance(tier, ast.Constant) and tier.value == 0))
+            if not (tier_1 or called == "finding" and module.name in TIER_1_FINDERS):
+                continue
+            code = keywords.get("code")
+            where = f"{module.name}:{call.lineno}"
+            if code is None:
+                found.append((where, None))
+            elif isinstance(code, ast.Constant):
+                found.append((where, code.value))
+            else:
+                assert isinstance(code, ast.Name) and code.id in names, (
+                    f"{where}: a code that is not a literal or a constant of the module")
+                found.append((where, names[code.id]))
+    return found
+
+
+def test_every_tier_1_finding_has_a_code_from_the_released_set():
+    """Read from the package's own calls, so a new tier-1 finding without a
+    code, or with a name outside the set, fails here before a reader meets it."""
+    found = _tier_1_codes()
+    assert [where for where, code in found if code is None] == []
+    codes = Counter(code for _, code in found)
+    assert set(codes) == TIER_1_CODES
+    # One defect, one code: only the two unaccounted-port findings share theirs.
+    assert {code for code, n in codes.items() if n > 1} == {"ports_unaccounted"}
 
 
 # --- the topology ------------------------------------------------------------
@@ -131,6 +217,7 @@ def test_collapse():
 def test_an_unknown_port_is_named(tmp_path):
     p = _plan(tmp_path, SOURCE.replace('U1.CLK', 'U1.CLOCK'))
     assert _has(p, "die DRIVER serves no port 'CLOCK'") == [24]
+    assert _codes(p, "serves no port") == ["port_unknown"]
 
 
 def test_a_lane_needs_one_output_end_and_one_input_end(tmp_path):
@@ -148,28 +235,42 @@ def test_a_lane_needs_one_output_end_and_one_input_end(tmp_path):
     messages = [m for _, m in _messages(p)]
     assert any("U1.d2d_f0 is OUTPUT and U2.d2d_f0 is OUTPUT" in m for m in messages)
     assert any("U1.d2d_f1 has 1 pad(s) and U2.d2d_f1 has 2" in m for m in messages)
+    assert _codes(p, "is OUTPUT and U2.d2d_f0 is OUTPUT") == ["lane_direction_mismatch"]
+    assert _codes(p, "the lane counts differ") == ["lane_count_mismatch"]
     # INOUT may be either end: it is the input under U1's OUTPUT, the output over U1's INPUT.
     oriented = {link.a.port: link.a.instance for link in p.links}
     assert oriented == {"d2d_f2": "U1", "d2d_r0": "U2", "d2d_r1": "U2"}
+
+
+def test_a_lane_joins_two_signal_ports(tmp_path):
+    text = (SOURCE.replace('"d2d_r[0..1]"]', '"d2d_r[0..1]", VDD]')
+            .replace("    - {name: VDD, class: power, ports: [U1.VDD, U2.VDD]}\n", ""))
+    p = _plan(tmp_path, text)
+    assert _has(p, "U1.VDD is a POWER port; a lane joins two signal ports") == [18]
+    assert set(_codes(p, "a lane joins two signal ports")) == {"lane_not_signal"}
 
 
 def test_a_rail_port_has_the_rail_class(tmp_path):
     p = _plan(tmp_path, SOURCE.replace('ports: [U1.VSS, U2.VSS]', 'ports: [U1.VSS, U2.VDD]')
               .replace('ports: [U1.VDD, U2.VDD]', 'ports: [U1.VDD]'))
     assert _has(p, "U2.VDD is a POWER port and rail 'VSS' is ground") == [21]
+    assert _codes(p, "and rail 'VSS' is ground") == ["rail_class_mismatch"]
 
 
 def test_a_supply_port_does_not_go_alone(tmp_path):
     p = _plan(tmp_path, SOURCE.replace('ports: [U1.VSS, U2.VSS]', 'ports: [U1.VSS]')
               .replace('    - U1.CLK\n', '    - U1.CLK\n    - U2.VSS\n'))
     assert _has(p, "U2.VSS is a GROUND port; it goes in rails") == [25]
+    assert _codes(p, "it goes in rails") == ["port_not_signal"]
 
 
 def test_a_die_outside_the_carrier_or_over_another(tmp_path):
     p = _plan(tmp_path, SOURCE.replace("at: [1000, 1000]", "at: [1000, 400]"))
     assert _has(p, "U2 (1000 x 1000 um at 1000, 400) leaves the carrier") == [16]
+    assert _codes(p, "leaves the carrier") == ["die_off_carrier"]
     p = _plan(tmp_path, SOURCE.replace("at: [1000, 1000]", "at: [1500, 1500]"))
     assert _has(p, "U2 overlaps U1") == [16]
+    assert _codes(p, "U2 overlaps U1") == ["die_overlap"]
     # Touching edges do not overlap.
     assert _plan(tmp_path, SOURCE.replace("at: [1000, 1000]", "at: [1000, 1200]")).refusals == ()
 
@@ -207,11 +308,14 @@ def test_a_missing_thickness_is_a_note(tmp_path):
     assert p.refusals == ()
     assert [(n.line, n.message) for n in p.notes] == [(16, "dies: U2: thickness not given; 0.0 used")]
     assert p.notes[0].render("s") == "s:16: note: dies: U2: thickness not given; 0.0 used"
+    assert p.notes[0].code == "thickness_not_given"
 
 
 def test_net_names_are_unique(tmp_path):
     text = SOURCE.replace('{name: VSS', '{name: U1_PAD_CLK_0')
-    assert _has(_plan(tmp_path, text), "net 'U1_PAD_CLK_0' is also named on line 24") == [21]
+    p = _plan(tmp_path, text)
+    assert _has(p, "net 'U1_PAD_CLK_0' is also named on line 24") == [21]
+    assert _codes(p, "is also named on line") == ["net_name_repeated"]
 
 
 def test_an_unreadable_die_folder_is_one_finding(tmp_path):
@@ -238,7 +342,7 @@ def test_a_die_that_states_no_port_names_no_pad(tmp_path):
     p = _read(tmp_path / "system.chiplet")
     assert "U1" not in p.folders
     found = [f for f in p.findings if f.message.startswith("dies: U1:")]
-    assert len(found) == 1 and found[0].code is None
+    assert len(found) == 1 and found[0].code == "die_folder_refused"
     assert "states no ports" in found[0].message
     assert "serves no port" not in found[0].message
 
@@ -281,7 +385,7 @@ def test_a_pad_that_serves_no_port_is_refused(tmp_path):
     p = _read(tmp_path / "system.chiplet")
     assert "U1" not in p.folders
     found = [f for f in p.findings if "VDDX" in f.message]
-    assert len(found) == 1 and found[0].code is None
+    assert len(found) == 1 and found[0].code == "die_folder_refused"
     assert found[0].message.startswith("dies: U1:")
     assert "pad 'VDDX' serves no port; a source wires the ports its dies state" in found[0].message
 
@@ -305,6 +409,7 @@ def test_unaccounted_ports_come_with_lines_to_paste(tmp_path):
             .replace('    - U1.CLK\n', ''))
     p = _plan(tmp_path, text)
     assert _has(p, "die port(s) are not accounted for")
+    assert set(_codes(p, "die port(s) are not accounted for")) == {"ports_unaccounted"}
     by_block = [(s.block, s.line, s.replace_line) for s in p.suggestions]
     assert by_block == [
         ("buses", '    - {ends: [U1, U2], ports: ["d2d_f[1..2]", "d2d_r[0..1]"]}', None),
@@ -385,9 +490,20 @@ def test_the_padded_fixture_has_no_finding(tmp_path):
 
 def test_a_rail_on_no_edge_is_a_finding(tmp_path):
     text = PADDED.replace('      west: [V12]\n', "")
-    assert _has(_padded(tmp_path, text), "'V12' is on no external edge") == [21]
+    p = _padded(tmp_path, text)
+    assert _has(p, "'V12' is on no external edge") == [21]
+    assert _codes(p, "is on no external edge") == ["rail_not_external"]
     # Without an external block nothing escapes, and no rail is held to an edge.
     assert _plan(tmp_path).findings == ()
+
+
+def test_an_edge_entry_is_one_pad(tmp_path):
+    path = write_source(tmp_path, PADDED)
+    write_die(tmp_path / "dies" / "DRIVER", "DRIVER", [
+        ("CLK", "INPUT", "SIGNAL", "CLK", 2) if row[0] == "CLK" else row for row in LS])
+    p = _read(path)
+    assert _has(p, "U1.CLK has 2 pads; an edge entry is one pad")
+    assert _codes(p, "an edge entry is one pad") == ["edge_entry_not_one_pad"]
 
 
 def test_a_power_port_left_out_goes_on_a_rail_an_edge_carries(tmp_path):
@@ -435,6 +551,7 @@ def test_a_power_port_no_line_can_take_is_still_a_finding(tmp_path):
     rails = text.split("\n").index("  rails:") + 1
     assert _messages(p) == [(rails, "1 die port(s) are not accounted for: U2.VDD; no line is "
                                     "suggested, so add each to the rail it joins")]
+    assert [f.code for f in p.findings] == ["ports_unaccounted"]
     assert paste_block(Path("s.chiplet"), p.suggestions) == []
 
 
@@ -491,6 +608,7 @@ def test_a_rail_whose_volts_differ_from_a_domain_it_reaches_is_refused(tmp_path)
     """Rule 2, the contract note's own case: V33 moved to 1.2 V."""
     p = _volted(tmp_path, VOLTED.replace("volts: 3.3,", "volts: 1.2,"))
     assert _messages(p) == [(22, "rails: V33 is 1.2 V and reaches U1 IOVDD 3.3 V, U2 VDD 3.3 V")]
+    assert [f.code for f in p.findings] == ["rail_volts_mismatch"]
 
 
 def test_a_rail_joining_domains_of_different_volts_is_refused(tmp_path):
@@ -501,6 +619,8 @@ def test_a_rail_joining_domains_of_different_volts_is_refused(tmp_path):
     bare = VOLTED.replace("volts: 3.3, ", "")
     assert _messages(_volted(tmp_path / "b", bare, u2=u2)) == [
         (22, message), (22, "rails: voltage not checked for V33: the rail declares no volts")]
+    assert [f.code for f in _volted(tmp_path / "c", bare, u2=u2).findings] == [
+        "rail_volts_mixed", "rail_volts_not_checked"]
 
 
 def test_a_ground_rail_reaching_a_domain_above_0_is_refused(tmp_path):
@@ -516,6 +636,7 @@ def test_a_ground_rail_reaching_a_domain_above_0_is_refused(tmp_path):
     (echo / "die-contract.json").write_text(json.dumps(contract), encoding="utf-8")
     p = plan(read_source(path))
     assert _messages(p) == [(20, "rails: GND is a ground rail and reaches U2 VDD 3.3 V")]
+    assert [f.code for f in p.findings] == ["ground_rail_reaches_supply"]
 
 
 def test_what_is_not_declared_is_a_note_naming_it(tmp_path):
@@ -547,8 +668,12 @@ def test_a_contract_s_terminals_that_are_not_a_list_name_no_domain(tmp_path):
     assert _read(path).findings == ()
 
 
+def _drawn(**current):
+    return {"VDD": {"volts": 3.3, **current}, "VSS": {"volts": 0}}
+
+
 @pytest.mark.parametrize("change, said", [
-    ({"version": "1.1"}, "supply_domains is a die contract 1.2 key, and this contract is '1.1'"),
+    ({"version": "1.1"}, "supply_domains needs die contract 1.2, and this contract says '1.1'"),
     ({"supply_domains": {"VDD": {"volts": "3.3"}, "VSS": {"volts": 0}}},
      "supply_domains is not {domain: {volts: number}}"),
     ({"supply_domains": {"VDD": {"volts": 3.3}, "AVDD": {"volts": 3.3}}},
@@ -556,6 +681,27 @@ def test_a_contract_s_terminals_that_are_not_a_list_name_no_domain(tmp_path):
      "no power or ground terminal"),
     ({"supply_domains": {"VDD": {"volts": 3.3}, "VSS": {"volts": 0.5}}},
      "supply domain 'VSS' is a ground domain at 0.5 volts; a ground domain is 0"),
+    ({"supply_domains": _drawn(avg_amps=0.1, basis="stated")},
+     "a current in supply_domains needs die contract 1.3, and this contract says '1.2'"),
+    ({"version": "1.2.9", "supply_domains": _drawn(avg_amps=0.1, basis="stated")},
+     "a current in supply_domains needs die contract 1.3, and this contract says '1.2.9'"),
+    ({"version": "1.1.0"}, "supply_domains needs die contract 1.2, and this contract says '1.1.0'"),
+    ({"version": "1.3", "supply_domains": _drawn(avg_amps=0, basis="stated")},
+     "supply domain 'VDD': avg_amps is 0; a current is a number of amperes above 0"),
+    ({"version": "1.3", "supply_domains": _drawn(avg_amps=0.1, peak_amps=-1, basis="stated")},
+     "supply domain 'VDD': peak_amps is -1; a current is a number of amperes above 0"),
+    ({"version": "1.3", "supply_domains": _drawn(avg_amps=0.1, peak_amps=0.05, basis="stated")},
+     "supply domain 'VDD': peak_amps 0.05 is below avg_amps 0.1; a peak is not below the average"),
+    ({"version": "1.3", "supply_domains": _drawn(peak_amps=0.1)},
+     "supply domain 'VDD': peak_amps stated without avg_amps; state the average current too"),
+    ({"version": "1.3", "supply_domains": _drawn(avg_amps=0.1)},
+     "supply domain 'VDD': avg_amps is stated without basis; write"),
+    ({"version": "1.3", "supply_domains": _drawn(avg_amps=0.1, basis="measured")},
+     "supply domain 'VDD': basis is 'measured'; write"),
+    ({"version": "1.3", "supply_domains": {**_drawn(avg_amps=0.1, basis="stated"),
+                                           "AVDD": {"volts": 3.3}}},
+     "supply_domains does not match the terminals' domains: AVDD named by no power or ground "
+     "terminal"),
 ])
 def test_a_contract_admission_refuses_for_its_domains_is_refused(tmp_path, change, said):
     path = write_source(tmp_path, VOLTED)
@@ -564,6 +710,48 @@ def test_a_contract_admission_refuses_for_its_domains_is_refused(tmp_path, chang
     contract = json.loads((echo / "die-contract.json").read_text(encoding="utf-8"))
     (echo / "die-contract.json").write_text(json.dumps({**contract, **change}), encoding="utf-8")
     assert _has(plan(read_source(path)), said) == [16]
+
+
+def _contract(folder, **change):
+    path = folder / "die-contract.json"
+    contract = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**contract, **change}), encoding="utf-8")
+    return read_die_folder(folder)
+
+
+def test_a_die_folder_reads_the_current_of_each_domain_that_states_one(tmp_path):
+    echo = write_die(tmp_path / "ECHO", "ECHO", ECHO, supply=U2_SUPPLY)
+    assert read_die_folder(echo).supply_currents == {}
+    states = _drawn(avg_amps=0.1, peak_amps=0.3, basis="assumed")
+    read = _contract(echo, version="1.3", supply_domains=states)
+    assert read.supply_currents == {"VDD": (0.1, 0.3, "assumed")}
+    assert read.supply_volts == {"VDD": 3.3, "VSS": 0}
+    states["VSS"].update(avg_amps=0.1, basis="stated")
+    assert _contract(echo, supply_domains=states).supply_currents["VSS"] == (0.1, None, "stated")
+
+
+def test_a_newer_contract_s_current_on_an_unknown_basis_is_no_current(tmp_path):
+    echo = write_die(tmp_path / "ECHO", "ECHO", ECHO, supply=U2_SUPPLY)
+    read = _contract(echo, version="1.4", supply_domains=_drawn(avg_amps=0.1, basis="measured"))
+    assert read.supply_currents == {} and read.supply_volts == {"VDD": 3.3, "VSS": 0}
+
+
+@pytest.mark.parametrize("stated, said", [
+    ({"avg_amps": float("nan")}, "avg_amps is nan"),
+    ({"avg_amps": 0.1, "peak_amps": 0.05}, "peak_amps 0.05 is below avg_amps 0.1"),
+    ({"peak_amps": -1}, "peak_amps is -1"),
+])
+def test_the_numbers_of_a_current_hold_on_a_basis_not_known_too(tmp_path, stated, said):
+    echo = write_die(tmp_path / "ECHO", "ECHO", ECHO, supply=U2_SUPPLY)
+    with pytest.raises(InventoryError, match=f"supply domain 'VDD': {said}"):
+        _contract(echo, version="1.4", supply_domains=_drawn(**stated, basis="measured"))
+
+
+@pytest.mark.parametrize("basis", ["", None, ["stated"], 3])
+def test_a_basis_that_is_no_name_is_refused_at_a_newer_minor_too(tmp_path, basis):
+    echo = write_die(tmp_path / "ECHO", "ECHO", ECHO, supply=U2_SUPPLY)
+    with pytest.raises(InventoryError, match="supply domain 'VDD': basis is"):
+        _contract(echo, version="1.4", supply_domains=_drawn(avg_amps=0.1, basis=basis))
 
 
 def _row(instance, pad, port, domain, rail, volts):
@@ -649,12 +837,12 @@ def test_the_source_elaborates_to_the_bytes_the_builder_gives(tmp_path):
 
 @pytest.mark.filterwarnings("ignore:format_version")
 def test_a_key_the_reader_skipped_reaches_the_elaboration_s_notes(tmp_path):
-    newer = SOURCE.replace('format_version: "1.1"', 'format_version: "1.6"').replace(
+    newer = SOURCE.replace('format_version: "1.1"', 'format_version: "1.9"').replace(
         "{name: VSS, class: ground,", "{name: VSS, class: ground, tolerance: 0.05,")
     path = write_source(tmp_path, newer)
     _, extras = elaborate_source(path, Resolver())
     assert checked(extras.notes) == (f"{path}:21: note: rails: key 'tolerance' is not in "
-                                     "format 1.5, which this reader implements; skipped",)
+                                     "format 1.8, which this reader implements; skipped",)
 
 
 def test_a_build_binding_in_the_flow_block_changes_nothing_the_source_says(tmp_path, monkeypatch):
@@ -719,8 +907,9 @@ def test_a_model_refusal_names_the_file(tmp_path):
         def method(self, id, registry):
             return type(CUPILLAR_OPT1)(id, 75.0, die_processes=("gf180mcu",)), Decimal("44")
 
-    with pytest.raises(SourceError, match="DieProcessIncompatible"):
+    with pytest.raises(SourceError, match="DieProcessIncompatible") as refused:
         elaborate_source(write_source(tmp_path), NoProcess())
+    assert [f.code for f in refused.value.findings] == ["model_refused"]
 
 
 def test_a_carrier_other_than_intm4tm2_is_refused_on_its_line(tmp_path):

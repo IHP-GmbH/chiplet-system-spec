@@ -22,8 +22,8 @@ The ports are the net set: every net that lands on the carrier, which is a
 net with a netlist connection to a ``die`` mounted ``flip_chip``, or a net that
 an io_pad of the interposer names. The label writer labels exactly this set.
 Anything the rule does not cover is refused rather than guessed: a connection to
-any other component, an external netlist, more than one interposer. Ports are
-sorted by byte order, on one line, with no ``+`` continuation.
+any other component, an external netlist, more than one interposer, a carrier
+device, on a net or on none. Ports are sorted by byte order, on one line, with no ``+`` continuation.
 
 Names are written raw and never escaped. KLayout's SPICE reader folds case and
 keeps every printable ASCII character inside a name except whitespace, ``=``,
@@ -53,7 +53,7 @@ import yaml
 
 from ._cfio import cfio
 from .connectivity import refusal
-from .errors import SystemSpecError
+from .errors import SystemSpecError, carrier_entries_not_handled
 
 HEADER = "* intended interposer connectivity, from design.chiplet sha256 "
 
@@ -95,6 +95,11 @@ def net_set(doc: Dict[str, Any], out: List[dict]) -> List[str]:
     if len(carriers) != 1:
         out.append(refusal("interposer_count", f"the design has {len(carriers)} interposers; "
                            f"the net set is read from exactly one"))
+    # A device on no net shows in no port, so the reference would not say it is missing.
+    devices = [comp["id"] for comp in comps if comp["type"] == cfio.CARRIER_DEVICE_TYPE]
+    if devices:
+        out.append(refusal("carrier_entries_not_handled",
+                           carrier_entries_not_handled("interposer reference", devices)))
     netlist = doc.get("netlist") or {}
     if not isinstance(netlist, dict):
         out.append(refusal("design_unreadable", "netlist is not a mapping"))

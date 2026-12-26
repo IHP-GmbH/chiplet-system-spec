@@ -7,12 +7,13 @@ asked for keeps its bytes and gains the rest before its ``]``. A new edge row
 goes after the last one, and a new ``unplaced`` block after ``system``.
 
 :class:`_ExternalRows` is mixed into the patcher for now. It expects the
-patcher's ``text``, ``doc``, ``spans``, ``whole_rows``, ``change``, ``token``
-and ``written``.
+patcher's ``text``, ``doc``, ``spans``, ``whole_rows``, ``renamed``, ``change``,
+``token`` and ``written``. A rail the patch renames is written under its new
+name in every row, and :class:`SetEntries` names it so.
 """
 from __future__ import annotations
 
-from typing import List, Optional, Sequence
+from typing import List, Mapping, Optional, Sequence
 
 import yaml
 
@@ -51,10 +52,13 @@ def _entry_members(written: str) -> List[str]:
     return [f"{ref.instance}.{port}" for port in expand(ref.port)]
 
 
-def _after(row: yaml.Node, entries: Sequence[str]) -> Optional[List[str]]:
+def _after(row: yaml.Node, entries: Sequence[str],
+           renamed: Mapping[str, str]) -> Optional[List[str]]:
     """What ``entries`` add after the edge row ``row``'s own entries, when
-    those, by what they stand for, begin ``entries``; else None."""
-    have = [m for node in row.value for m in _entry_members(node.value)]
+    those, by what they stand for and under their new names, begin
+    ``entries``; else None."""
+    have = [m for node in row.value
+            for m in _entry_members(renamed.get(node.value, node.value))]
     stood: List[str] = []
     for n, entry in enumerate(entries):
         if stood == have:
@@ -67,7 +71,8 @@ class _ExternalRows:
     """The :class:`SetEntries` half of the patcher.
 
     Mixed into the patcher for now. It uses ``text``, ``doc``, ``spans``,
-    ``whole_rows``, ``change``, ``token`` and ``written`` from that class.
+    ``whole_rows``, ``renamed``, ``change``, ``token`` and ``written`` from that
+    class.
     """
 
     def edge_rows(self, rows: List[str]) -> None:
@@ -100,7 +105,13 @@ class _ExternalRows:
     def place_entries(self) -> None:
         """Each row :class:`SetEntries` wrote: rewritten, removed or added. New
         edge rows go after the last row, and a new ``unplaced`` block after the
-        last line of ``system``, so the rows land before it."""
+        last line of ``system``, so the rows land before it. In a row that keeps
+        its bytes, only the names of renamed rails change."""
+        for edge, row in self.doc.rows.items():
+            if edge not in self.whole_rows:
+                self.extend_row(row, "external", edge)
+        if self.doc.pins is not None and "unplaced" not in self.whole_rows:
+            self.extend_row(self.doc.pins, "unplaced", "pins")
         if not self.whole_rows:
             return
         new_rows, kept = [], set(self.doc.rows)
@@ -114,14 +125,13 @@ class _ExternalRows:
                     new_rows.append(f"{edge}: {text}")
                 continue
             line = row.start_mark.line + 1
-            added = _after(row, entries)
+            added = _after(row, entries, self.renamed)
             if not entries:
                 self.spans.put(*self.doc.line_span(row.start_mark.line), "")
                 kept.discard(edge)
                 self.change("external", edge, None, self.written(row), None, line)
             elif added is not None:
-                if added:
-                    self.append(row, added, edge)
+                self.extend_row(row, "external", edge, added)
             elif text != self.written(row):
                 self.token(row, text)
                 self.change("external", edge, None, self.written(row), text, line)
@@ -134,19 +144,29 @@ class _ExternalRows:
         if "unplaced" in self.whole_rows:
             self.unplaced_row(self.whole_rows["unplaced"])
 
-    def append(self, row: yaml.Node, added: Sequence[str], edge: str) -> None:
-        """``added`` written at the end of the edge row ``row``, before its ``]``."""
-        close = row.end_mark.index - 1
-        if self.text[close] != "]":
-            raise ValueError(f"external.edges.{edge} does not end its line with ']'")
-        # After the last entry, not before the ``]``: tier 0 allows a trailing comma.
-        tail = ", ".join(scalar(e) for e in added)
-        at, piece = ((row.value[-1].end_mark.index, f", {tail}") if row.value
-                     else (row.start_mark.index + 1, tail))
-        self.spans.put(at, at, piece)
-        start, end = row.start_mark.index, row.end_mark.index
-        self.change("external", edge, None, self.written(row),
-                    self.text[start:at] + piece + self.text[at:end], row.start_mark.line + 1)
+    def extend_row(self, row: yaml.Node, block: str, item: str,
+                   added: Sequence[str] = ()) -> None:
+        """``row`` in its own text, with each renamed rail under its new name and
+        ``added`` before its ``]``. One change is reported when it differs."""
+        new, upto = "", row.start_mark.index
+        for entry in row.value:
+            if entry.value in self.renamed:
+                name = scalar(self.renamed[entry.value])
+                self.token(entry, name)
+                new += self.text[upto:entry.start_mark.index] + name
+                upto = entry.end_mark.index
+        if added:
+            if self.text[row.end_mark.index - 1] != "]":
+                raise ValueError(f"external.edges.{item} does not end its line with ']'")
+            # After the last entry, not before the ``]``: tier 0 allows a trailing comma.
+            tail = ", ".join(scalar(e) for e in added)
+            at, piece = ((row.value[-1].end_mark.index, f", {tail}") if row.value
+                         else (row.start_mark.index + 1, tail))
+            self.spans.put(at, at, piece)
+            new, upto = new + self.text[upto:at] + piece, at
+        if new:
+            new += self.text[upto:row.end_mark.index]
+            self.change(block, item, None, self.written(row), new, row.start_mark.line + 1)
 
     def unplaced_row(self, entries) -> None:
         pins, text = self.doc.pins, flow_list(entries)

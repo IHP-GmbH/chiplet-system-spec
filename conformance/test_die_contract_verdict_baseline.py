@@ -79,6 +79,16 @@ CORPUS = (
     "v1_3_unknown_attestation_result.json",
     "v1_3_unknown_opening_shape.json",
     "v1_3_unknown_inventory_kind.json",
+    "v1_2_supply_currents.json",
+    "v1_3_supply_currents.json",
+    "v1_3_peak_below_average.json",
+    "v1_4_unknown_key.json",
+    "v1_4_port_without_ordinal.json",
+    "v1_4_unknown_terminal_role.json",
+    "v1_4_unknown_attestation_result.json",
+    "v1_4_unknown_opening_shape.json",
+    "v1_4_unknown_inventory_kind.json",
+    "v1_4_unknown_basis.json",
 )
 OUTCOMES = {"bind": {"bound", "incomplete", "refused"},
             "port_profile": {"admitted", "incomplete", "refused", "not_asked"}}
@@ -225,16 +235,27 @@ def test_this_reader_answers_each_document_as_its_row_records(path):
         f"append the new row, or restore the answer; never rewrite the row.")
 
 
+def test_adopting_1_3_moves_no_answer_on_an_earlier_minor():
+    """Revision 5 differs from revision 4 only on what a 1.3 document says: a
+    document stamped 1.2 or below has the same answer in both rows."""
+    rows = {key(row): row for row in ledger()}
+    earlier = [row for (_, capability), row in rows.items()
+               if capability == 5 and row["document_version"] in ("1.0", "1.1", "1.2")]
+    assert len(earlier) == 18
+    for row in earlier:
+        assert rows[(row["document"], 4)]["verdict"] == row["verdict"], row["fixture"]
+
+
 def test_the_two_answers_the_policy_fixes_do_not_move_with_any_capability():
     """Two documents answer to VERSION_POLICY rather than to this reader, so a
     bump cannot legitimise moving them. A minor this reader does not implement
-    is owed every conforming reading it can give, so the unknown key at 1.3 is
-    ignored and reported for as long as 1.3 is above the floor; once adopted,
+    is owed every conforming reading it can give, so the unknown key at 1.4 is
+    ignored and reported for as long as 1.4 is above the floor; once adopted,
     that document is refused for a key its own minor does not define, which is
-    what adopting 1.2 did to its 1.2 twin, and this pin steps aside. A rail
+    what adopting 1.3 did to its 1.3 twin, and this pin steps aside. A rail
     with a hole has no defensible lane at any minor. The hole behaviour is
     tested in test_die_contract.py; this pins the answer, not the behaviour."""
-    path = DOCUMENTS / "v1_3_unknown_key.json"
+    path = DOCUMENTS / "v1_4_unknown_key.json"
     assert path.is_file()
     if dc.reads_element_level(json.loads(path.read_text())):
         assert verdict(path)[0] == {

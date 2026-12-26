@@ -14,6 +14,7 @@ from __future__ import annotations
 from .document import (
     Carrier,
     DieItem,
+    MacroItem,
     BusItem,
     EdgeItem,
     External,
@@ -31,14 +32,17 @@ from .document import (
     parse_ref,
     read_source,
 )
+from .checked import read_package_devices
 from .elaborate import PROVISIONAL_METADATA, elaborate_provisional
 from .place import PROFILE_KEYS, Placed, placement_edits
+from .plan_entries import PackageDevices
 from .sheet_nets import sheet_net_names
 from .supply import supply_pins
 
 __all__ = [
     "Carrier",
     "DieItem",
+    "MacroItem",
     "BusItem",
     "EdgeItem",
     "External",
@@ -57,6 +61,9 @@ __all__ = [
     "read_source",
     "sheet_net_names",
     "supply_pins",
+    # a carrier package's devices
+    "PackageDevices",
+    "read_package_devices",
     # placement
     "PROFILE_KEYS",
     "PROVISIONAL_METADATA",

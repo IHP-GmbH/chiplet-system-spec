@@ -12,8 +12,9 @@ offered only for the sets its package passes.
 Two kinds of outcome, kept apart on purpose:
 
 * **A refusal** stops the read: no manifest, a manifest that is not JSON, a
-  schema major this reader does not accept, a manifest the schema rejects, or a
-  role this version does not model. Nothing about the sets can be said then.
+  schema major this reader does not accept, a manifest the schema rejects or that
+  breaks a rule of the format it states, or a role this version does not model.
+  Nothing about the sets can be said then.
 * **A finding** fails a set and names the missing or wrong fact, where it is
   and a stable message id. Findings are collected, not raised one at a time, so
   a package author sees every gap in one run.
@@ -64,11 +65,14 @@ import traceback
 import warnings
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
 from . import (ChipletFormatError, ContractVersionError, ContractVersionWarning,
                _parse_contract_version, check_contract_version)
-from .die_contract import _read_packaged_schema, digest_file
+from .die_contract import _read_packaged_schema
+from .technology_package_devices import check_devices
+from .technology_package_routing import (RoutingChecks, _Unreadable, _Variant, _by_identity,
+                                         _dig, _positive)
 
 __all__ = [
     "MANIFEST_PATH",
@@ -83,6 +87,7 @@ __all__ = [
     "PackageReport",
     "manifest_path",
     "load_manifest",
+    "package_value",
     "load_method_pitches",
     "FAB_PARAMS_RENAMED",
     "method_fab_params",
@@ -95,7 +100,15 @@ __all__ = [
 MANIFEST_PATH = PurePosixPath("libs.tech/adk/technology.json")
 
 TECHNOLOGY_PACKAGE_SCHEMA = "technology-package"
-SUPPORTED_TECHNOLOGY_PACKAGE_VERSION = "1.0"
+SUPPORTED_TECHNOLOGY_PACKAGE_VERSION = "1.5"
+
+#: The package format from which ``carrier_devices`` needs ``manufacturing_grid_um``.
+_GRID_SINCE = "1.3"
+
+#: The keys a ``carrier_devices`` row gained after 1.2, by their path in the
+#: row, with the package format that adds each. ``*`` is every name there.
+_DEVICE_KEY_SINCE = {"pcell.fixed": "1.3", "derived": "1.4", "xschem": "1.4",
+                     "derived.*.assumed": "1.5", "derived.*.backside": "1.5"}
 
 #: The interconnect method registry minor this reader reads a method's pitch and
 #: pad parameters from.
@@ -131,7 +144,8 @@ SET_MEMBERS: Dict[str, Tuple[str, ...]] = {
 #: without ``kicad_template`` the package has no KiCad view, which the report
 #: notes, because the flow still writes a KiCad board.
 OPTIONAL_MEMBERS: Dict[str, str] = {"pcells": "B", "escape_capacity": "A",
-                                    "kicad_template": "B"}
+                                    "kicad_template": "B", "adapters": "B",
+                                    "default_top_cell": "B", "carrier_devices": "B"}
 
 #: Every message id this module emits, its kind and what it means. A GUI or a
 #: log reader keys on these, so an id is added here before it is used, and
@@ -141,11 +155,12 @@ OPTIONAL_MEMBERS: Dict[str, str] = {"pcells": "B", "escape_capacity": "A",
 MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_MANIFEST_MISSING": ("refusal", "no manifest at libs.tech/adk/technology.json inside the root"),
     "PACKAGE_MANIFEST_UNREADABLE": ("refusal", "the manifest is not a JSON object"),
-    "PACKAGE_SCHEMA_VERSION": ("refusal", "the manifest's schema_version is malformed or of another major"),
-    "PACKAGE_SCHEMA_INVALID": ("refusal", "the manifest does not match the schema"),
+    "PACKAGE_SCHEMA_VERSION": ("refusal", "the manifest's schema_version is malformed, of another major, or older than a key it states"),
+    "PACKAGE_SCHEMA_INVALID": ("refusal", "the manifest does not match the schema, or lacks what its format requires"),
     "PACKAGE_SCHEMA_ABSENT": ("refusal", "this installation cannot validate (schema or jsonschema missing)"),
     "PACKAGE_ROLE_NOT_MODELLED": ("refusal", "the manifest names a role this version does not model"),
     "PACKAGE_METHODS_UNREADABLE": ("refusal", "the interconnect method registry given cannot be read"),
+    "PACKAGE_VALUE_MISSING": ("refusal", "the manifest states no text at a key a reader asked for"),
     "PACKAGE_METHODS_FAB_PARAMS_DISAGREE": ("refusal", "a method gives two values under the two names of one pad parameter"),
     "PACKAGE_METHODS_FAB_PARAMS_MISSING": ("refusal", "a method lacks the 1.x name of a pad parameter"),
     "PACKAGE_VALIDATOR_FAILED": ("refusal", "the validator itself failed; a defect to report, not a verdict"),
@@ -156,6 +171,8 @@ MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_MEMBER_UNREADABLE": ("finding", "a member file cannot be read or parsed"),
     "PACKAGE_DIGEST_MISMATCH": ("finding", "a descriptor's bytes differ from the recorded sha256"),
     "PACKAGE_DEFAULT_VARIANT": ("finding", "default_variant is not one of the variants"),
+    "PACKAGE_DEFAULT_METHOD": ("finding", "attach.default_method is not one of attach.methods"),
+    "PACKAGE_DEFAULT_PROFILE": ("finding", "external.default_profile is not one of the methods' profiles"),
     "PACKAGE_DESCRIPTOR_VERSION": ("finding", "a descriptor's schema_version is absent or outside the accepted range"),
     "PACKAGE_DESCRIPTOR_READER": ("finding", "a descriptor's requires_reader names another major"),
     "PACKAGE_DESCRIPTOR_DISAGREES": ("finding", "a descriptor's dbu or grid differs from the manifest's"),
@@ -169,6 +186,18 @@ MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_ESCAPE_MEASURE": ("finding", "an entry's depths or derived edge load do not agree"),
     "PACKAGE_ESCAPE_AXIS": ("finding", "an entry's descriptor is not one multi-layer variant with a route layer on the axis"),
     "PACKAGE_ESCAPE_PITCH": ("finding", "an entry's pitch is not its method's pitch in the registry"),
+    "PACKAGE_DEVICE_LAYER": ("finding", "a carrier device's terminal layer is not a metal of the stack file"),
+    "PACKAGE_DEVICE_DEFAULT": ("finding", "a carrier device parameter's default is outside its range"),
+    "PACKAGE_DEVICE_FIXED": ("finding", "a carrier device both fixes a cell argument and lets an entry set it"),
+    "PACKAGE_DEVICE_ARG": ("finding", "a carrier device's refusal or derived value names a parameter the device does not have"),
+    "PACKAGE_DEVICE_DC_GROUPS_FORM": ("finding", "a carrier device's dc_groups is not a list of terminal lists"),
+    "PACKAGE_DEVICE_DC_GROUPS_TERMINAL": ("finding", "a carrier device's dc_groups names a terminal it does not have"),
+    "PACKAGE_DEVICE_DC_GROUPS_OVERLAP": ("finding", "a carrier device terminal is in two dc_groups"),
+    "PACKAGE_DEVICE_DC_GROUPS_SIZE": ("finding", "a carrier device dc_group has fewer than two terminals"),
+    "PACKAGE_DEVICE_XSCHEM_TERMINAL": ("finding", "a carrier device's Xschem pins do not name each of its terminals once"),
+    "PACKAGE_DEVICE_XSCHEM_PARAM": ("finding", "a carrier device's Xschem params do not name each of its parameters once"),
+    "PACKAGE_DEVICE_XSCHEM_RESERVED": ("finding", "a carrier device's Xschem params use an attribute name that the tools write themselves"),
+    "PACKAGE_DEVICE_XSCHEM_PIN": ("finding", "a carrier device's Xschem pins are not the pins of its symbol file"),
     "PACKAGE_PITCH_NOT_CHECKED": ("note", "no registry was given, so an entry's pitch was not checked"),
     "PACKAGE_NO_KICAD_VIEW": ("note", "the package has no KiCad view; the flow cannot run on it yet"),
 }
@@ -190,6 +219,16 @@ def _home_sets() -> Dict[str, str]:
 
 
 _HOME_SET = _home_sets()
+
+#: The keys of an external method that name a layer of the layer sheet. Its
+#: profiles and their default are files and ids, not layers.
+_EXTERNAL_LAYER_ROLES = ("opening_layer", "pad_layer")
+
+
+def _external_methods(external: Dict[str, Any]) -> Dict[str, Any]:
+    """The connection methods of ``external``, without its default profile.
+    Every reader of ``external`` goes through here."""
+    return {key: value for key, value in external.items() if key != "default_profile"}
 
 #: Keys of the stack file that consumers read for the body and the mount plane.
 _STACK_KEYS = (("substrate", "thickness_um"), ("beol", "attachment_surface_z_um"))
@@ -221,9 +260,11 @@ class Finding(NamedTuple):
     where: str
     text: str
 
-    def line(self) -> str:
+    def line(self, path: Optional[Path] = None) -> str:
+        """The finding on one line; ``path``, the manifest's, goes before its place."""
         kind = "note, " if MESSAGE_IDS[self.message_id][0] == "note" else ""
-        return f"{self.message_id}: {kind}set {self.capability_set}, {self.where}: {self.text}"
+        where = self.where if path is None else f"{path}: {self.where}"
+        return f"{self.message_id}: {kind}set {self.capability_set}, {where}: {self.text}"
 
 
 class PackageReport(NamedTuple):
@@ -331,7 +372,8 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
     version policy reports them for every governed document. Only the top level
     is opened: the members are closed objects, so a key added inside one needs
     this reader's next minor. A die contract's per-node rules would be
-    machinery a manifest of a dozen members does not need.
+    machinery a manifest of a dozen members does not need. The one exception is
+    a derived value of a carrier device (:func:`_open_derived`).
     """
     path = manifest_path(root)
     if not path.is_file():
@@ -363,12 +405,17 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
         raise TechnologyPackageError("PACKAGE_SCHEMA_VERSION", str(exc)) from exc
 
     schema = _schema()
-    if version != SUPPORTED_TECHNOLOGY_PACKAGE_VERSION:
+    newer = _parse_contract_version(version) > _parse_contract_version(
+        SUPPORTED_TECHNOLOGY_PACKAGE_VERSION)
+    # Only a higher minor may carry members this reader does not know; an
+    # older minor is read by this minor's schema, whose additions are optional.
+    if newer:
         known = schema["properties"]
         for key in sorted(set(manifest) - set(known)):
             _warn(f"{path}: member {key!r} is not known to technology package "
                   f"{SUPPORTED_TECHNOLOGY_PACKAGE_VERSION} and is ignored", on_warn)
         manifest = {k: v for k, v in manifest.items() if k in known}
+        _open_derived(schema)
     errors = sorted(_jsonschema().Draft202012Validator(schema).iter_errors(manifest),
                     key=lambda e: list(map(str, e.absolute_path)))
     if errors:
@@ -378,6 +425,10 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
             f"{path}: {where}: {errors[0].message}"
             + (f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""))
 
+    if newer:
+        _report_new_derived(path, manifest, on_warn)
+    _check_carrier_devices_format(path, manifest)
+
     unmodelled = sorted(set(manifest["roles"]) - MODELLED_ROLES)
     if unmodelled:
         raise TechnologyPackageError(
@@ -386,6 +437,120 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
             f"package {SUPPORTED_TECHNOLOGY_PACKAGE_VERSION}; only "
             f"{', '.join(sorted(MODELLED_ROLES))} is")
     return manifest
+
+
+def _derived_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
+    """The node of ``schema`` that one entry of a device's ``derived`` meets."""
+    return schema["$defs"]["carrier_device"]["properties"]["derived"]["additionalProperties"]
+
+
+def _open_derived(schema: Dict[str, Any]) -> None:
+    """Let ``schema`` take what a newer format adds to a derived value: another
+    key, and another word for ``backside``."""
+    value = _derived_schema(schema)
+    value["additionalProperties"] = True
+    value["properties"]["backside"] = {"type": "string"}
+
+
+def _report_new_derived(path: Path, manifest: Dict[str, Any],
+                        on_warn: Optional[Callable[[str], None]]) -> None:
+    """Report each key of a derived value, and each word for ``backside``, that
+    only a newer format has. They stay in ``manifest``, for the tool that shows
+    the value: they may say when it holds."""
+    known = _derived_schema(_schema())["properties"]
+    for name, row in sorted((manifest.get("carrier_devices") or {}).items()):
+        for value, stated in sorted(row.get("derived", {}).items()):
+            new = {key: key for key in stated if key not in known}
+            word = stated.get("backside")
+            if word is not None and word not in known["backside"]["enum"]:
+                new["backside"] = f"backside {word!r}"
+            for key in sorted(new):
+                _warn(f"{path}: carrier_devices.{name}.derived.{value}.{new[key]} is not known "
+                      f"to technology package {SUPPORTED_TECHNOLOGY_PACKAGE_VERSION}", on_warn)
+
+
+def _stated_at(row: Any, keys: Sequence[str]) -> Optional[str]:
+    """The path in ``row`` where ``keys`` leads to a value, or None. A ``*``
+    stands for every name at its place, and the first in order answers."""
+    if not keys:
+        return None if row is None else ""
+    if not isinstance(row, dict):
+        return None
+    for name in sorted(row) if keys[0] == "*" else keys[:1]:
+        rest = _stated_at(row.get(name), keys[1:])
+        if rest is not None:
+            return f"{name}.{rest}" if rest else name
+    return None
+
+
+def _check_carrier_devices_format(path: Path, manifest: Dict[str, Any]) -> None:
+    """What the package format says of ``carrier_devices``: a row states a key
+    only from the format that adds it, and from 1.3 on a package with devices
+    states the grid their positions are checked against. JSON as Python reads
+    it may hold NaN or Infinity, which the schema lets through."""
+    devices = manifest.get("carrier_devices")
+    if not devices:
+        return
+    version = manifest["schema_version"]
+    stated = _parse_contract_version(version)
+    # The newest first, so that the format a refusal names takes every key of the package.
+    for key, since in sorted(_DEVICE_KEY_SINCE.items(), reverse=True,
+                             key=lambda row: _parse_contract_version(row[1])):
+        # A reader of an older format refuses the key by its schema, so a package
+        # that states one would be read here and refused there.
+        if stated >= _parse_contract_version(since):
+            continue
+        for name, row in sorted(devices.items()):
+            stated_at = _stated_at(row, key.split("."))
+            if stated_at is not None:
+                raise TechnologyPackageError(
+                    "PACKAGE_SCHEMA_VERSION",
+                    f"{path}: carrier_devices.{name}.{stated_at} needs package format "
+                    f"{since}, and this package states {version}. Set its "
+                    f'schema_version to "{since}".')
+    if stated < _parse_contract_version(_GRID_SINCE):
+        return
+    if not _finite(manifest.get("manufacturing_grid_um", math.nan)):
+        raise TechnologyPackageError(
+            "PACKAGE_SCHEMA_INVALID",
+            f"{path}: from package format {_GRID_SINCE} on, a package with "
+            "carrier_devices needs a manufacturing_grid_um above 0. The positions of the "
+            "devices are checked against that grid. Set it to the manufacturing grid of the "
+            "process, such as 0.005.")
+    for name, row in sorted(devices.items()):
+        for argument, value in sorted(row["pcell"].get("fixed", {}).items()):
+            if isinstance(value, float) and not _finite(value):
+                raise TechnologyPackageError(
+                    "PACKAGE_SCHEMA_INVALID",
+                    f"{path}: carrier_devices.{name}.pcell.fixed.{argument} is {value}. "
+                    "Set it to a finite number.")
+
+
+def _finite(number: float) -> bool:
+    """False for NaN and the infinities; an integer of any size is finite."""
+    return -math.inf < number < math.inf
+
+
+def package_value(manifest: Dict[str, Any], key: str, *, root) -> str:
+    """The text ``manifest`` states at the dotted ``key``, such as
+    ``external.wire_bond.pad_layer``; ``manifest`` is the one read from the
+    package at ``root`` (:func:`load_manifest`).
+
+    Refused with ``PACKAGE_VALUE_MISSING``, naming the key, the package and its
+    manifest, when a part of the path is absent or not an object, or the value
+    is not a non-empty string. The caller says what needed the value and what
+    to do; this reader is the one every tool asks, so the refusal is the same
+    whichever tool needed the key.
+    """
+    found: Any = manifest
+    for part in key.split("."):
+        found = found.get(part) if isinstance(found, dict) else None
+    if not isinstance(found, str) or not found:
+        raise TechnologyPackageError(
+            "PACKAGE_VALUE_MISSING",
+            f"where={key}: the package {manifest.get('id')} at {root} names no {key} "
+            f"in {manifest_path(root)}")
+    return found
 
 
 def load_method_pitches(path, *, on_warn: Optional[Callable[[str], None]] = None
@@ -497,76 +662,7 @@ def _unportable(raw: str) -> Optional[str]:
     return None
 
 
-def _dig(data: Any, keys: Sequence[str]) -> Any:
-    for key in keys:
-        if not isinstance(data, dict):
-            return None
-        data = data.get(key)
-    return data
-
-
-def _route_layers(descriptor: Dict[str, Any]) -> List[str]:
-    """The descriptor's ``routability.route_layers`` names; empty when absent."""
-    route = _dig(descriptor, ("routability", "route_layers"))
-    return [name for name in route if isinstance(name, str)] if isinstance(route, list) else []
-
-
-def _axis_layers(descriptor: Dict[str, Any], axis: str) -> List[str]:
-    """The descriptor's route layers whose preferred direction is ``axis``."""
-    layers = descriptor.get("routing_layers")
-    if not isinstance(layers, list):
-        return []
-    direction = {layer.get("abstract_name"): layer.get("preferred_direction")
-                 for layer in layers
-                 if isinstance(layer, dict) and isinstance(layer.get("abstract_name"), str)}
-    return [name for name in _route_layers(descriptor) if direction.get(name) == axis.upper()]
-
-
-def _finite(value: Any) -> bool:
-    """A number that a float holds; a bool is not a number here."""
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
-        return False
-    try:
-        return math.isfinite(value)
-    except OverflowError:  # an int beyond the float range
-        return False
-
-
-def _positive(value: Any) -> bool:
-    return _finite(value) and value > 0
-
-
-def _same(a: float, b: float) -> bool:
-    """Equal within the 1e-9 relative the escape capacity contract states."""
-    return math.isclose(a, b, rel_tol=1e-9, abs_tol=0.0)
-
-
-def _measure_problems(entry: Dict[str, Any]) -> List[str]:
-    """What disagrees among an escape capacity entry's own numbers; empty when nothing does."""
-    clean, failing = entry["depth_clean"], entry["depth_failing"]
-    pitch, load = entry["pitch_um"], entry["edge_load_per_mm"]
-    if not all(_finite(v) for v in (clean, failing, pitch, load)):
-        return ["a depth, the pitch or the edge load is too large to be a measured value"]
-    problems = []
-    if failing <= clean:
-        problems.append(f"depth_failing {failing} is not above depth_clean {clean}")
-    derived = float(clean) * 1000 / pitch
-    if not _same(load, derived):
-        problems.append(f"edge_load_per_mm is {load!r}, depth_clean x 1000 / pitch_um is "
-                        f"{derived!r}; the entry was edited by hand")
-    return problems
-
-
-class _Unreadable(NamedTuple):
-    """A routing variant this reader cannot vouch for, and why (set A says how)."""
-
-    reason: str
-
-
-_Variant = Union[Dict[str, Any], _Unreadable]
-
-
-class _Checker:
+class _Checker(RoutingChecks):
     """Collects the findings of one package.
 
     The order in :meth:`run` is the data flow: member paths are resolved once,
@@ -583,6 +679,8 @@ class _Checker:
         self.manifest = manifest
         self.findings: Dict[str, List[Finding]] = {name: [] for name in SET_MEMBERS}
         self.files: Dict[str, Path] = {}
+        #: The stack file as the stack check read it, None until then or when unreadable.
+        self.stack: Optional[Dict[str, Any]] = None
 
     def add(self, message_id: str, set_name: str, where: str, text: str) -> None:
         self.findings[set_name].append(Finding(message_id, set_name, where, text))
@@ -598,11 +696,14 @@ class _Checker:
         self.check_layer_sheet()
         self.check_stack()
         self.check_pairs()
+        self.check_default_method()
+        self.check_default_profile()
         self.check_routing(variants, names)
         self.check_resistances(variants)
         self.check_escape(variants, names)
         self.check_em_limits()
         self.check_kicad_view(variants)
+        check_devices(self.manifest.get("carrier_devices"), self.stack, self.files, self.add)
 
     def check_absent(self) -> None:
         for set_name, members in SET_MEMBERS.items():
@@ -663,160 +764,27 @@ class _Checker:
             return None
         return data
 
-    # Routing descriptors: read once, judged by sets A and C -------------------
+    # Defaults a new system file takes (set A, since 1.1) ----------------------
 
-    def read_variants(self) -> Dict[str, _Variant]:
-        if "routing" not in self.manifest:
-            return {}
-        variants: Dict[str, _Variant] = {}
-        for variant, spec in sorted(self.manifest["routing"]["variants"].items()):
-            where = f"routing.variants.{variant}.path"
-            path = self.files.get(where)
-            if path is None:
-                variants[variant] = _Unreadable("its file cannot be used")
-                continue
-            try:
-                actual = digest_file(path)
-            except OSError as exc:
-                self.add("PACKAGE_MEMBER_UNREADABLE", "A", where, str(exc))
-                variants[variant] = _Unreadable("it cannot be read")
-                continue
-            if actual != spec["sha256"]:
-                self.add("PACKAGE_DIGEST_MISMATCH", "A", where,
-                         f"{spec['path']} hashes to {actual}, the manifest "
-                         f"records {spec['sha256']}")
-                variants[variant] = _Unreadable("its bytes are not the ones the manifest binds")
-                continue
-            data = self.json_file("routing", where)
-            if data is None:
-                variants[variant] = _Unreadable("it does not parse")
-            elif not self.accepted(variant, data):
-                variants[variant] = _Unreadable("its schema_version is not one this package accepts")
-            else:
-                variants[variant] = data
-        return variants
+    def check_default_method(self) -> None:
+        attach = self.manifest.get("attach") or {}
+        default = attach.get("default_method")
+        if default is not None and default not in attach["methods"]:
+            self.add("PACKAGE_DEFAULT_METHOD", "A", "attach.default_method",
+                     f"{default!r} is not one of the attach methods "
+                     f"({', '.join(attach['methods'])})")
 
-    def accepted(self, variant: str, descriptor: Dict[str, Any]) -> bool:
-        """Whether the descriptor's schema_version is in the accepted range,
-        with a finding when it is not: a shape this reader does not know is
-        one it does not vouch for, in any set."""
-        accepted = self.manifest["routing"]["accepted"]
-        major, min_minor = accepted["major"], accepted["min_minor"]
-        version = _parse_contract_version(descriptor.get("schema_version"))
-        if version is not None and version[0] == major and version[1] >= min_minor:
-            return True
-        self.add("PACKAGE_DESCRIPTOR_VERSION", "A", f"routing.variants.{variant}",
-                 f"schema_version {descriptor.get('schema_version')!r} is not "
-                 f"{major}.{min_minor} or a later minor of major {major}")
-        return False
-
-    def check_routing(self, variants: Dict[str, _Variant], names: Dict[str, List[str]]) -> None:
-        routing = self.manifest.get("routing")
-        if routing is None:
-            return
-        if routing["default_variant"] not in routing["variants"]:
-            self.add("PACKAGE_DEFAULT_VARIANT", "A", "routing.default_variant",
-                     f"{routing['default_variant']!r} is not one of the variants "
-                     f"({', '.join(sorted(routing['variants']))})")
-        for name, holders in sorted(names.items()):
-            if len(holders) > 1:
-                self.add("PACKAGE_DESCRIPTOR_NAME", "A", "routing.variants",
-                         f"variants {', '.join(holders)} all carry identity.name {name!r}; "
-                         "a measurement that names its descriptor could be either")
-        major = routing["accepted"]["major"]
-        for variant, descriptor in sorted(variants.items()):
-            if isinstance(descriptor, _Unreadable):
-                continue
-            where = f"routing.variants.{variant}"
-            if "requires_reader" in descriptor:
-                reader = _parse_contract_version(descriptor["requires_reader"])
-                if reader is None or reader[0] != major:
-                    self.add("PACKAGE_DESCRIPTOR_READER", "A", where,
-                             f"requires_reader {descriptor['requires_reader']!r} is not a "
-                             f"version of major {major}")
-            identity = descriptor.get("identity")
-            identity = identity if isinstance(identity, dict) else {}
-            for key in ("dbu_um", "manufacturing_grid_um"):
-                if key in self.manifest and identity.get(key) != self.manifest[key]:
-                    self.add("PACKAGE_DESCRIPTOR_DISAGREES", "A", where,
-                             f"identity.{key} is {identity.get(key)!r}, the "
-                             f"manifest states {self.manifest[key]!r}")
-
-    def check_resistances(self, variants: Dict[str, _Variant]) -> None:
-        for variant, descriptor in sorted(variants.items()):
-            where = f"routing.variants.{variant}"
-            if isinstance(descriptor, _Unreadable):
-                self.add("PACKAGE_RESISTANCE_MISSING", "C", where,
-                         f"its resistances cannot be checked: {descriptor.reason} (set A)")
-                continue
-            for group, slot in (("routing_layers", "resistance_ohm_per_sq"),
-                                ("vias", "resistance_ohm_per_cut")):
-                entries = descriptor.get(group)
-                if not isinstance(entries, list) or not entries:
-                    self.add("PACKAGE_RESISTANCE_MISSING", "C", where, f"has no {group}")
-                    continue
-                for k, entry in enumerate(entries):
-                    entry = entry if isinstance(entry, dict) else {}
-                    if not _positive(entry.get(slot)):
-                        name = entry.get("emitter_name", f"{group}[{k}]")
-                        self.add("PACKAGE_RESISTANCE_MISSING", "C", where,
-                                 f"{name} has no positive {slot}")
-
-    # Escape capacity (set A, optional) ----------------------------------------
-
-    def check_escape(self, variants: Dict[str, _Variant], names: Dict[str, List[str]]) -> None:
-        seen = set()
-        for k, entry in enumerate(self.manifest.get("escape_capacity", ())):
-            where = f"escape_capacity[{k}]"
-            method, axis, supply = entry["method"], entry["crossing_axis"], entry["supply"]
-            if (method, axis, supply) in seen:
-                self.add("PACKAGE_ESCAPE_KEY", "A", where,
-                         f"another entry already has method {method!r}, crossing_axis "
-                         f"{axis!r} and supply {supply!r}")
-            seen.add((method, axis, supply))
-            if method not in self.manifest.get("attach", {}).get("methods", ()):
-                self.add("PACKAGE_ESCAPE_METHOD", "A", where,
-                         f"method {method!r} is not one of attach.methods")
-            for problem in _measure_problems(entry):
-                self.add("PACKAGE_ESCAPE_MEASURE", "A", where, problem)
-            problem = self.escape_descriptor_problem(entry, variants, names)
-            if problem:
-                self.add("PACKAGE_ESCAPE_AXIS", "A", where, problem)
-            if self.pitches is None:
-                self.note("PACKAGE_PITCH_NOT_CHECKED", "A", where,
-                          "no interconnect method registry was given")
-            elif self.pitches.get(method) is None:
-                self.add("PACKAGE_ESCAPE_PITCH", "A", where,
-                         f"the registry gives no pitch for method {method!r}")
-            elif _finite(entry["pitch_um"]) and not _same(entry["pitch_um"], self.pitches[method]):
-                self.add("PACKAGE_ESCAPE_PITCH", "A", where,
-                         f"pitch_um {entry['pitch_um']!r} is not method {method!r}'s pitch "
-                         f"{self.pitches[method]!r}")
-
-    @staticmethod
-    def escape_descriptor_problem(entry: Dict[str, Any], variants: Dict[str, _Variant],
-                                  names: Dict[str, List[str]]) -> Optional[str]:
-        """Why the entry's descriptor cannot carry it, or None.
-
-        The entry names the descriptor its coupon was routed with; that must be
-        exactly one readable variant, routing with the multi-layer router (more
-        than one route layer, as interposer-pnr selects it) and with a route
-        layer on the entry's axis."""
-        name, axis = entry["router"]["setting"]["descriptor"], entry["crossing_axis"]
-        holders = names.get(name, [])
-        if not holders:
-            return (f"router.setting.descriptor {name!r} is not a readable routing "
-                    "variant of this package")
-        if len(holders) > 1:
-            return f"router.setting.descriptor {name!r} is variants {', '.join(holders)}"
-        descriptor = variants[holders[0]]
-        if len(_route_layers(descriptor)) < 2:
-            return (f"{name} routes with the single-layer backend (fewer than two "
-                    "routability.route_layers); the measurement is of the multi-layer router")
-        if not _axis_layers(descriptor, axis):
-            return (f"{name} has no routability.route_layers entry with preferred "
-                    f"direction {axis}")
-        return None
+    def check_default_profile(self) -> None:
+        """One default across the methods. While only wire_bond is modelled,
+        a profile id is unique across methods by construction."""
+        external = self.manifest.get("external") or {}
+        default = external.get("default_profile")
+        profiles = {pid for spec in _external_methods(external).values()
+                    for pid in spec.get("profiles", {})}
+        if default is not None and default not in profiles:
+            self.add("PACKAGE_DEFAULT_PROFILE", "A", "external.default_profile",
+                     f"{default!r} is not one of the profiles "
+                     f"({', '.join(sorted(profiles)) or 'none listed'})")
 
     # Layer sheet, stack and pairs (set A) -------------------------------------
 
@@ -833,14 +801,16 @@ class _Checker:
         layers = {name.strip().split(".", 1)[0]
                   for name in (p.findtext("name") for p in tree.getroot().iter("properties"))
                   if name}
-        for method, spec in sorted(self.manifest["external"].items()):
-            for role, name in sorted(spec.items()):
+        for method, spec in sorted(_external_methods(self.manifest["external"]).items()):
+            for role in _EXTERNAL_LAYER_ROLES:
+                name = spec[role]
                 if name not in layers:
                     self.add("PACKAGE_LAYER_UNKNOWN", "A", f"external.{method}.{role}",
                              f"{name!r} is not a layer of the package's layer sheet")
 
     def check_stack(self) -> None:
         stack = self.json_file("stack", "stack.path")
+        self.stack = stack
         if stack is None:
             return
         for keys in _STACK_KEYS:
@@ -888,17 +858,6 @@ def _no_kicad_view(root: Path, missing: str) -> str:
             "The package checks pass without one, but the flow still writes a KiCad board, "
             "so packaging-flow refuses to run on this technology. To run the flow on it, add "
             "kicad_template and a kicad_copper_layer for every routing layer.")
-
-
-def _by_identity(variants: Dict[str, _Variant]) -> Dict[str, List[str]]:
-    """The readable variants under each ``identity.name`` they carry."""
-    names: Dict[str, List[str]] = {}
-    for variant, descriptor in sorted(variants.items()):
-        if not isinstance(descriptor, _Unreadable):
-            name = _dig(descriptor, ("identity", "name"))
-            if isinstance(name, str):
-                names.setdefault(name, []).append(variant)
-    return names
 
 
 # --- entry points -------------------------------------------------------------
@@ -978,11 +937,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"PACKAGE_VALIDATOR_FAILED: {text}", file=sys.stderr)
         write(_refused_report(args.root, "PACKAGE_VALIDATOR_FAILED", text))
         return 3
+    path = manifest_path(args.root)
     for note in report.notes:
-        print(note.line())
+        print(note.line(path))
     for name in SET_MEMBERS:
         for finding in report.findings[name]:
-            print(finding.line())
+            print(finding.line(path))
         print(report.verdict(name))
     write(report.as_dict())
     return 1 if report.failing(require) else 0

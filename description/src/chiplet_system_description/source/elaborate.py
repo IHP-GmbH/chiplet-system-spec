@@ -13,18 +13,28 @@ one the frame contract names; the carrier is centred, at z 0, and declares the
 plane as its ``attachment_surface_z``. No body is known here, so its thickness
 stays the plane too.
 
+A carrier device entry (format 1.6) becomes a component of its own beside the
+dies, at the ``at`` and ``rotation`` the file states, with every parameter
+filled, each of its terminals on the metal the technology package gives it, and
+the package's revision on the carrier's technology. The package is the caller's
+to give, as :func:`~.checked.read_package_devices` read it.
+
 A refusal of this package is a :class:`SourceError` carrying the file and the
 line; an error the resolver raises passes through untranslated, so the flow
 keeps its own refusals. The source's notes (tier 1, never refusing) come back on
 :class:`Extras` with what else the flow takes from the file and the model has
 no field for.
 
-The carrier must be IntM4TM2 (``carrier_unsupported_technology``, its message
-led by ``CARRIER_UNSUPPORTED_TECHNOLOGY``, the id packaging-flow and the plugin
-refuse the same carrier with). The System's routing layer is TopMetal2 and the
-flow downstream reads IntM4TM2's files, so another carrier would elaborate to a
-System that looks valid. The refusal is temporary: it goes when a carrier is
-read from its technology package.
+The carrier is the host's to read. A resolver with ``carrier(id)`` answers for
+every carrier id, IntM4TM2 included, with a :class:`CarrierRecord` (the
+technology record and the attach plane, read from the carrier's technology
+package) or ``None``, and ``None`` refuses the carrier
+(``carrier_unsupported_technology``, its message led by
+``CARRIER_UNSUPPORTED_TECHNOLOGY``, the id packaging-flow and the plugin refuse
+the same carrier with). A resolver without ``carrier`` keeps the one carrier
+this package models itself, IntM4TM2, on ``plane()``, and refuses any other
+the same way: its host reads IntM4TM2's files downstream, so another carrier
+would elaborate to a System that looks valid.
 
 A source that leaves its placement open (format 1.3) never elaborates through
 :func:`elaborate_source`. :func:`elaborate_provisional` elaborates it for one
@@ -53,7 +63,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple, Union
+from typing import (Any, Dict, List, NamedTuple, Optional, Protocol, Sequence, Tuple,
+                    Union)
 
 from ..builder import SystemBuilder
 from ..elaborate import elaborate
@@ -66,6 +77,7 @@ from ..model import (
     Interposer,
     InterposerIoPad,
     INTM4TM2,
+    PlacedDevice,
     Port,
     Position,
     Role,
@@ -73,17 +85,27 @@ from ..model import (
     Technology,
 )
 from .document import Finding, Source, SourceError, read_source
+from .macros import refuse_entries
 from .rail_requirement import RequiredRail
 from .geometry import _grid_extent, die_box, turned
-from .plan import NO_DIES, Plan, plan
+from .plan import NO_DIES, Plan, PlannedTie, plan
+from .plan_entries import PACKAGE_NO_REVISION, PackageDevices, unplaced_entries
 from .scalars import number, quantized
 from .unplaced import PLACE
 
 #: The ``_metadata`` of a provisional elaboration: the format's intermediate
 #: marker, naming the verb that places it.
 PROVISIONAL_METADATA = {"finalize_required": True, "finalizer": PLACE}
-#: The code of a carrier other than IntM4TM2 (the module docstring).
+#: The code of a carrier the resolver does not read (the module docstring).
 CARRIER_UNSUPPORTED = "carrier_unsupported_technology"
+
+
+class CarrierRecord(NamedTuple):
+    """What a resolver's ``carrier(id)`` answers for a carrier it reads."""
+
+    technology: Technology
+    #: The attach surface the dies mount on, in um.
+    plane: Decimal
 
 
 class Resolver(Protocol):
@@ -98,7 +120,12 @@ class Resolver(Protocol):
         (absolute, already held to the path rule) or the host's own when None."""
 
     def plane(self) -> Decimal:
-        """The attach surface the dies mount on, in um."""
+        """The attach surface the dies mount on, in um: IntM4TM2's, asked only
+        of a resolver without ``carrier``.
+
+        A resolver may also have ``carrier(id) -> Optional[CarrierRecord]``,
+        left out of this protocol so a resolver without it still satisfies
+        it; with it, every carrier is read through it (the module docstring)."""
 
     def io_pads(self, profile: Union[str, Path], body: Tuple[float, float],
                 edges: Sequence[Tuple[str, Sequence[str]]]) -> Tuple[InterposerIoPad, ...]:
@@ -140,20 +167,38 @@ def _num(value) -> float:
     return float(value)
 
 
+def _carrier(source: Source, resolver: Resolver) -> CarrierRecord:
+    """The record of the source's carrier, read as the module docstring says."""
+    technology = source.carrier.technology
+    read = getattr(resolver, "carrier", None)
+    if read is not None:
+        record = read(technology)
+    elif technology == INTM4TM2.id:
+        record = CarrierRecord(resolver.technology(technology), resolver.plane())
+    else:
+        record = None
+    if record is None:
+        raise SourceError(source.path, [Finding(
+            source.carrier.line, f"CARRIER_UNSUPPORTED_TECHNOLOGY: carrier: technology is "
+                                 f"{technology!r}; IntM4TM2 ({INTM4TM2.id!r}) is the only "
+                                 f"carrier modelled until carriers are read from their "
+                                 f"technology package", tier=1, code=CARRIER_UNSUPPORTED)])
+    return record
+
+
 def build(source: Source, topology: Plan, resolver: Resolver) -> System:
     """The System of a source whose plan has no refusal (or, for a blank sheet's
-    base, none but unaccounted ports, which are then on no net)."""
+    base, none but unaccounted ports, which are then on no net). A plan lets an
+    entry with no ``at`` pass, so one is refused here."""
+    unplaced = unplaced_entries(source)
+    if unplaced:
+        raise SourceError(source.path, unplaced)
     data = source.data
     assembly = data.get("assembly") or {}
     carrier = source.carrier
-    if carrier.technology != INTM4TM2.id:
-        raise SourceError(source.path, [Finding(
-            carrier.line, f"CARRIER_UNSUPPORTED_TECHNOLOGY: carrier: technology is "
-                          f"{carrier.technology!r}; IntM4TM2 ({INTM4TM2.id!r}) is the only "
-                          f"carrier modelled until carriers are read from their technology "
-                          f"package", tier=1, code=CARRIER_UNSUPPORTED)])
+    record = _carrier(source, resolver)
     width, height = (_num(v) for v in carrier.size)
-    plane = resolver.plane()
+    plane = record.plane
     io_pads: Tuple[InterposerIoPad, ...] = ()
     if source.external is not None:
         io_pads = tuple(resolver.io_pads(_profile(source), (width, height), topology.edges))
@@ -165,13 +210,16 @@ def build(source: Source, topology: Plan, resolver: Resolver) -> System:
     builder = SystemBuilder(str(assembly.get("name", "")), interposer,
                             description=str(assembly.get("description", "") or ""))
 
+    technology = record.technology
+    if topology.macros:
+        technology = replace(technology, package_revision=topology.package.revision)
+    builder.add_technology(technology)
     tech_ids: List[str] = [carrier.technology]
     for die in source.dies:
         technology = topology.folders[die.id].technology
         if technology not in tech_ids:
             tech_ids.append(technology)
-    for tech_id in tech_ids:
-        builder.add_technology(resolver.technology(tech_id))
+            builder.add_technology(resolver.technology(technology))
 
     registry = source.folder / source.registry if source.registry else None
     stacks: Dict[str, Decimal] = {}
@@ -181,7 +229,7 @@ def build(source: Source, topology: Plan, resolver: Resolver) -> System:
             builder.add_method(method)
             stacks[die.method] = Decimal(stack)
 
-    ports: Dict[str, List[Port]] = {die.id: [] for die in source.dies}
+    ports: Dict[str, List[Port]] = {end.id: [] for end in (*source.dies, *topology.macros)}
     for link in topology.links:
         definition = InterfaceDefinition(
             f"{link.a.instance}.{link.a.port}-{link.b.instance}.{link.b.port}",
@@ -200,6 +248,12 @@ def build(source: Source, topology: Plan, resolver: Resolver) -> System:
         z = float(plane + stacks[die.method])
         builder.add_die(blueprint, die.id, Position(_num(die.at[0]), _num(die.at[1]), z),
                         rotation_z=float(die.rotation))
+    for entry in topology.macros:
+        builder.add_device(PlacedDevice(
+            id=entry.id, device=entry.device, params=entry.params,
+            terminals=topology.package[entry.device].terminals,
+            position=Position(_num(entry.at[0]), _num(entry.at[1])),
+            rotation_z=float(entry.rotation), ports=tuple(ports[entry.id])))
 
     for link in topology.links:
         builder.connect((link.a.instance, link.a.port), (link.b.instance, link.b.port),
@@ -212,7 +266,8 @@ def build(source: Source, topology: Plan, resolver: Resolver) -> System:
 
 
 def elaborate_source(path: Union[str, Path], resolver: Resolver, *,
-                     sheet_base: bool = False) -> Tuple[System, Extras]:
+                     sheet_base: bool = False, devices: Optional[PackageDevices] = None
+                     ) -> Tuple[System, Extras]:
     """Read, check (tiers 0 and 1) and elaborate the source at ``path``.
 
     ``sheet_base`` is for the base of a blank system sheet only: a file whose
@@ -222,13 +277,34 @@ def elaborate_source(path: Union[str, Path], resolver: Resolver, *,
     A source that leaves its placement open (format 1.3) is refused whatever
     ``sheet_base`` says, one finding per unplaced thing, each naming the fix:
     a run never places by itself.
+
+    ``devices`` is the technology package's ``carrier_devices``, as
+    :func:`~.checked.read_package_devices` returned it. A source with carrier
+    device entries (format 1.6) is refused without it, with an entry that states
+    no ``at``, and with a package that states no revision for the design to
+    record. The base of a blank sheet takes no such source, devices or not: the
+    sheet draws no entry.
     """
     source = read_source(path)
-    topology = plan(source)
+    if sheet_base:
+        refuse_entries(source, "elaborate")
+    topology = plan(source, devices=devices)
     refusals = topology.sheet_base_refusals if sheet_base else topology.refusals
+    if source.macros and devices is not None:
+        refusals = _with_entry_refusals(source, topology, refusals)
     if refusals:
         raise SourceError(source.path, refusals)
     return _built(source, topology, resolver), _extras(source, topology)
+
+
+def _with_entry_refusals(source: Source, topology: Plan,
+                         refusals: Sequence[Finding]) -> List[Finding]:
+    """``refusals`` and what a design with ``source``'s entries needs beside
+    them: a position for each entry, and the revision of their package."""
+    out = [*refusals, *unplaced_entries(source)]
+    if topology.package is not None and topology.package.revision is None:
+        out.append(Finding(0, topology.package.refusal(PACKAGE_NO_REVISION), tier=1, code="package_no_revision"))
+    return sorted(out, key=lambda f: f.line)
 
 
 def _built(source: Source, topology: Plan, resolver: Resolver) -> System:
@@ -239,8 +315,8 @@ def _built(source: Source, topology: Plan, resolver: Resolver) -> System:
     except SystemSpecError as exc:
         # The model's own refusal, after every file rule passed: name the file,
         # since the model knows no line.
-        raise SourceError(source.path, [Finding(0, f"{type(exc).__name__}: {exc}", tier=1)]
-                          ) from exc
+        raise SourceError(source.path, [Finding(0, f"{type(exc).__name__}: {exc}", tier=1,
+                                                code="model_refused")]) from exc
 
 
 def _extras(source: Source, topology: Plan, provisional: Tuple[str, ...] = ()) -> Extras:
@@ -369,7 +445,61 @@ def _drop_unplaced_ties(source: Source, topology: Plan, placed: Source) -> Plan:
     return replace(topology, source=placed, ties=ties)
 
 
-def elaborate_provisional(path: Union[str, Path], resolver: Resolver
+def _without_entries(topology: Plan) -> Plan:
+    """``topology`` with no carrier entry and no link, tie or supply end at
+    one: what the placer, which knows no entry, is handed. Every field that
+    names an instance is filtered here, so a field added to :class:`Plan` that
+    does must be too. A rail left with one pad is a tie, as :func:`.plan.plan`
+    makes one, and a rail left with none is gone."""
+    entries = {entry.id for entry in topology.macros}
+    if not entries:
+        return topology
+    ties = [tie for tie in topology.ties if tie.instance not in entries]
+    supplies = []
+    for supply in topology.supplies:
+        ends = tuple(end for end in supply.endpoints if end[0] not in entries)
+        if len(ends) == 1:
+            ((instance, pad),) = ends
+            port = next(p.name for p in topology.folders[instance].ports if pad in p.pads)
+            ties.append(PlannedTie(instance, pad, supply.net, supply.net_class, supply.line, port,
+                                   supply.origin, item=supply.item))
+        elif ends:
+            supplies.append(replace(supply, endpoints=ends))
+    return replace(
+        topology, macros=(), terminals={}, package=None,
+        links=tuple(link for link in topology.links
+                    if link.a.instance not in entries and link.b.instance not in entries),
+        ties=tuple(ties), supplies=tuple(supplies))
+
+
+def _placed(source: Source, topology: Plan) -> Tuple[Source, Tuple[str, ...]]:
+    """``source`` with its dies and carrier where the provisional row puts them
+    (the module docstring), and the dies it moved. No dies at all is refused."""
+    if not source.dies:
+        raise SourceError(source.path, [replace(f, note=False) for f in topology.notes
+                                        if f.code == NO_DIES])
+    dies, boxes, kept, moved = _lay_out(source, topology)
+    carrier, external = _size_carrier(source, boxes, kept)
+    return replace(source, dies=tuple(dies), carrier=carrier, external=external,
+                   unplaced=None), moved
+
+
+def laid_out(source: Source, topology: Plan) -> Tuple[Source, Plan]:
+    """A source that may leave its placement open, and its plan, for a reader
+    of its nets: a placed source as it stands, an unplaced one with its dies
+    and carrier where :func:`elaborate_provisional` puts them. ``topology`` is
+    the source's plan read with ``unplaced=True``. A layout the source cannot
+    hold is its :class:`SourceError`; the result is built with :func:`build`.
+
+    Unlike that elaboration, every net stays, the ports in ``unplaced.pins``
+    included: a reader of nets, such as a sheet lifted onto the file, holds
+    them as the file binds them, and positions are not its to read."""
+    placed, _ = _placed(source, topology)
+    return placed, replace(topology, source=placed)
+
+
+def elaborate_provisional(path: Union[str, Path], resolver: Resolver,
+                          devices: Optional[PackageDevices] = None
                           ) -> Tuple[Dict[str, Any], Extras]:
     """The ``.chiplet`` mapping of the source at ``path`` elaborated
     provisionally, for interposer-pnr's ``place`` (the module docstring), with
@@ -380,19 +510,23 @@ def elaborate_provisional(path: Union[str, Path], resolver: Resolver
     placement is a note, and any other finding refuses, as do no dies at all.
     A placed source elaborates the same way, with no die provisional, so a
     re-placement reads it too.
+
+    Carrier device entries (format 1.6) are checked against ``devices``, the
+    package's ``carrier_devices`` as :func:`~.checked.read_package_devices`
+    returned them (any other mapping is a TypeError for a file with entries),
+    and are never placed: an entry with no ``at`` is refused, and the placer is
+    handed no entry and no tie that ends at one, since it cannot see an entry
+    until its cell is drawn.
     """
     source = read_source(path)
-    topology = plan(source, unplaced=True)
-    refusals = list(topology.refusals)
+    topology = plan(source, unplaced=True, devices=devices)
+    refusals = sorted([*topology.refusals, *unplaced_entries(source)], key=lambda f: f.line)
     if not source.dies:
         refusals += [replace(f, note=False) for f in topology.notes if f.code == NO_DIES]
     if refusals:
         raise SourceError(source.path, refusals)
-    dies, boxes, kept, moved = _lay_out(source, topology)
-    carrier, external = _size_carrier(source, boxes, kept)
-    placed = replace(source, dies=tuple(dies), carrier=carrier, external=external,
-                     unplaced=None)
-    provisional = _drop_unplaced_ties(source, topology, placed)
+    placed, moved = _placed(source, topology)
+    provisional = _without_entries(_drop_unplaced_ties(source, topology, placed))
     document = elaborate(_built(placed, provisional, resolver))
     document = {"format_version": document.pop("format_version"),
                 "_metadata": dict(PROVISIONAL_METADATA), **document}

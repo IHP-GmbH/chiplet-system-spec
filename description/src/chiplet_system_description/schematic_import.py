@@ -56,6 +56,7 @@ from .connectivity import (
     load_form,
     refusal,
 )
+from .errors import carrier_entries_not_handled
 
 Terminal = Tuple[str, str]
 
@@ -94,6 +95,12 @@ def _read_base(path: Path, out: List[dict], raw: Optional[bytes] = None) -> Opti
         doc = cfio.loads(text)
     except (OSError, UnicodeDecodeError, yaml.YAMLError, cfio.ChipletFormatError) as exc:
         unreadable(exc)
+        return None
+    entries = [comp["id"] for comp in doc.get("components") or []
+               if comp["type"] == cfio.CARRIER_DEVICE_TYPE]
+    if entries:
+        out.append(refusal("carrier_entries_not_handled", carrier_entries_not_handled(
+            "schematic import", entries)))
         return None
     netlist = doc.get("netlist")
     if netlist is None:
@@ -466,9 +473,18 @@ def _blank_held(base: _Base, dies: Dict[str, GivenDie]) -> Dict[str, FrozenSet[T
 
 
 #: How a finding names the edit, and what it says to do with a held pin; a pin
-#: table passes its own.
-_SHEET_PHRASES = {"edit": "the sheet", "on": "on the sheet", "leave": "leave it unconnected"}
-_TABLE_PHRASES = {"edit": "the table", "on": "in the table", "leave": "leave its net empty"}
+#: table passes its own. ``joined`` is the refusal of a pin put on a held net,
+#: with ``{net}``, ``{given}``, ``{pin}`` and ``{on}`` filled in.
+_JOINED = "{net} is fixed by {given}, so {pin} cannot join it {on}"
+_SHEET_PHRASES = {"edit": "the sheet", "on": "on the sheet", "leave": "leave it unconnected",
+                  "joined": _JOINED}
+_TABLE_PHRASES = {"edit": "the table", "on": "in the table", "leave": "leave its net empty",
+                  "joined": _JOINED}
+#: A table read against a file made from the table itself, whose held nets
+#: are only the rails the table's supply rows made (see :func:`read_table_sheet`).
+_NEW_TABLE_PHRASES = dict(_TABLE_PHRASES, joined=(
+    "{net} is a rail the table's supply pins make, so {pin}, which is not a POWER or GROUND "
+    "pin, cannot join it; put it on a net of its own or leave its net empty"))
 
 
 def _hold(base: _Base, dies: Dict[str, GivenDie], held: Dict[str, FrozenSet[Terminal]],
@@ -478,7 +494,7 @@ def _hold(base: _Base, dies: Dict[str, GivenDie], held: Dict[str, FrozenSet[Term
     """The sheet's nets with the held ones as the given file has them. A held
     terminal may be left unconnected, or put on its own net (a power symbol of
     that name); anything else is refused. ``phrases`` names the edit in the
-    messages."""
+    messages and words the refusal of a pin put on a held net (``joined``)."""
     held_of = {t: h for h, ts in held.items() for t in ts}
     sheet_of = {t: n for n, ts in named.items() for t in ts}
     told = set()            # a port of several pads is told once
@@ -490,6 +506,9 @@ def _hold(base: _Base, dies: Dict[str, GivenDie], held: Dict[str, FrozenSet[Term
         told.add(key)
         return True
 
+    # A pin moved off a held net. In a file made from the table this cannot
+    # happen: its held nets are the table's own supply rows, so the words
+    # naming the given file stay.
     for term in sorted(held_of):
         now, was = sheet_of.get(term), held_of[term]
         if now is not None and now != was and once(term, was):
@@ -504,7 +523,8 @@ def _hold(base: _Base, dies: Dict[str, GivenDie], held: Dict[str, FrozenSet[Term
                 continue        # refused above, or told for another pad
             out.append(refusal(
                 "held_pin_changed",
-                f"{net} is fixed by {given}, so {name(term)} cannot join it {phrases['on']}",
+                phrases["joined"].format(net=net, given=given, pin=name(term),
+                                         on=phrases["on"]),
                 net=net, component=term[0], terminal=term[1]))
     full = {n: ts - held_of.keys() for n, ts in named.items() if n not in held}
     full = {n: ts for n, ts in full.items() if ts}
@@ -824,7 +844,7 @@ def _lone_nets(named: Dict[str, FrozenSet[Terminal]], quiet: FrozenSet[str],
 
 
 def read_table_sheet(table: bytes, table_name: str, given: str, base_raw: bytes,
-                     dies: Dict[str, GivenDie]) -> Sheet:
+                     dies: Dict[str, GivenDie], *, made_from_table: bool = False) -> Sheet:
     """The nets of the pin table ``table``, read as a blank sheet is against
     its given file: ``given``, ``base_raw`` and ``dies`` as
     :func:`read_blank_sheet` takes them, and ``table_name`` the table's name for
@@ -832,8 +852,14 @@ def read_table_sheet(table: bytes, table_name: str, given: str, base_raw: bytes,
     per pin of each die, an empty net for a pin on no net; cells are compared
     as written. The held nets are the blank sheet's, and a held pin's net is
     empty or the one the given file has. No form is read. Refused as
-    :func:`read_sheet` is; nothing is written."""
+    :func:`read_sheet` is; nothing is written. ``made_from_table`` says the
+    given file is being made from this table: it holds the dies, the rails the
+    table's supply rows make and every other port open, and no link, ``alone``
+    port, external or carrier net, so its held nets are those rails. It only
+    changes the words of a pin put on one; the caller holds the file to that
+    shape, which nothing here checks."""
     rows = _table_rows(table, table_name)
+    phrases = _NEW_TABLE_PHRASES if made_from_table else _TABLE_PHRASES
 
     def name(term: Terminal) -> str:
         die = dies.get(term[0])
@@ -848,8 +874,8 @@ def read_table_sheet(table: bytes, table_name: str, given: str, base_raw: bytes,
         raise SchematicImportRefused(out)
     held = _blank_held(base, dies)
     _lone_nets(named, frozenset(held) | told, lines, dies, table_name, out)
-    full = _hold(base, dies, held, named, given, name, out, _TABLE_PHRASES) if not out else {}
-    edit = _apply(base, drawn, full, out, _TABLE_PHRASES) if not out else None
+    full = _hold(base, dies, held, named, given, name, out, phrases) if not out else {}
+    edit = _apply(base, drawn, full, out, phrases) if not out else None
     if out:
         raise SchematicImportRefused(out)
     return Sheet(base.nets, edit.nets, frozenset(held), dict(edit.renamed))

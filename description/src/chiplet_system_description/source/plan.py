@@ -47,11 +47,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, FrozenSet, Iterator, List, Literal, Mapping, Optional, Sequence, Tuple, Union
+from typing import (AbstractSet, Any, Dict, FrozenSet, Iterator, List, Literal, Mapping,
+                    Optional, Sequence, Tuple, Union)
 
 from ..model import PortRef
 from .document import (
     Finding,
+    MacroItem,
     RailItem,
     Source,
     SourceError,
@@ -60,9 +62,12 @@ from .document import (
     ref_text,
 )
 from .admission import read_admissions
+from .die_power import unknown_domains
 from .geometry import die_box, overlaps, turned
 from .inventory import DieFolder, InventoryError, InventoryPort, read_die_folder
 from .scalars import scalar
+from .plan_entries import (TERMINAL_ROLE, PackageDevices, anchored_entries, carriers_package,
+                           package_grid, planned_entries, terminal_port)
 from .unplaced import PLACE
 
 #: The note a source with no dies carries. Elaboration promotes it to a refusal.
@@ -70,6 +75,16 @@ NO_DIES = "no_dies"
 
 #: Directions a lane end may have, and which of them drives.
 _DRIVES = {"OUTPUT": True, "INPUT": False}
+
+
+#: The kinds of source item a planned record can come from.
+ItemKind = Literal["bus", "link", "rail", "alone"]
+#: The source item a planned record comes from: its kind and its index in
+#: that list of the source (``buses``, ``links``, ``rails`` or ``alone``).
+#: A record's ``item`` is given by keyword, None by default, and takes no part
+#: in the record's equality or hash, so two plans of one source compare as
+#: they did before records carried it.
+Item = Tuple[ItemKind, int]
 
 
 @dataclass(frozen=True)
@@ -82,6 +97,12 @@ class PlannedLink:
     b_pads: Tuple[str, ...]
     net: str  # the link's net name; lane-indexed when it has two or more lanes
     line: int
+    item: Optional[Item] = field(default=None, compare=False, kw_only=True)
+
+    def lane_nets(self) -> Tuple[str, ...]:
+        """The net of each lane, in lane order: lane j joins pad j at both ends."""
+        lanes = len(self.a_pads)
+        return tuple(link_net(self.net, lanes, lane) for lane in range(lanes))
 
 
 #: Where a tie sits. A rail or a port that does not leave the carrier has none.
@@ -112,6 +133,8 @@ class PlannedTie(_Leaves):
     #: ``edge``, ``unplaced`` or ``alone``. A one-pad rail that does not leave
     #: the carrier has none.
     origin: Optional[Origin]
+    #: None for a port only an external edge or ``unplaced.pins`` names.
+    item: Optional[Item] = field(default=None, compare=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -122,6 +145,7 @@ class PlannedSupply(_Leaves):
     line: int
     #: ``edge`` or ``unplaced`` when the rail leaves the carrier, else none.
     origin: Optional[Origin] = None
+    item: Optional[Item] = field(default=None, compare=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -173,6 +197,16 @@ class Plan:
     #: The findings that only say ports a bus between two dies would take are
     #: unaccounted (part of ``findings``): what a blank sheet draws.
     drawable: Tuple[Finding, ...] = ()
+    #: Each finding that says die ports are unaccounted, with those ports
+    #: (``U1.CLK``).
+    unaccounted: Tuple[Tuple[Finding, FrozenSet[str]], ...] = ()
+    #: The carrier device entries (format 1.6) the package knows, with every
+    #: parameter filled.
+    macros: Tuple[MacroItem, ...] = ()
+    #: Each of those entries' terminals, by its id, in its device's order.
+    terminals: Mapping[str, Tuple[str, ...]] = field(default_factory=dict)
+    #: The package those entries were read from; None with no entry or none given.
+    package: Optional[PackageDevices] = None
 
     @property
     def refusals(self) -> Tuple[Finding, ...]:
@@ -185,6 +219,13 @@ class Plan:
         is what wires them. A rail port or a port with no partner is still the
         file's to state."""
         return tuple(f for f in self.refusals if f not in self.drawable)
+
+    def refusals_leaving(self, unwired: Optional[AbstractSet[str]]) -> Tuple[Finding, ...]:
+        """The refusals of a file that leaves the die ports ``unwired``
+        (``U1.CLK``, None for any port) unaccounted on purpose: a finding that
+        only says some of them are unaccounted is not one."""
+        excused = [f for f, refs in self.unaccounted if unwired is None or refs <= unwired]
+        return tuple(f for f in self.refusals if f not in excused)
 
     @property
     def notes(self) -> Tuple[Finding, ...]:
@@ -202,6 +243,12 @@ def tie_net(instance: str, pad: str) -> str:
     return f"{instance}_{pad}"
 
 
+def external_net(ref: PortRef) -> str:
+    """The net a classic sheet draws an external die port on, every pad of
+    the port and its ``EXT_PAD`` together, named after the port."""
+    return f"{ref.instance}_{ref.port}"
+
+
 @dataclass(frozen=True)
 class PlannedNet(_Leaves):
     """One net :func:`plan` names. Endpoints are die pins only.
@@ -216,38 +263,55 @@ class PlannedNet(_Leaves):
     net_class: str
     endpoints: FrozenSet[Tuple[str, str]]
     origin: Optional[Origin]
+    #: The record's :data:`Item`, which the net carries over.
+    item: Optional[Item] = field(default=None, compare=False, kw_only=True)
 
 
 class PlanRefused(SourceError):
     """:func:`plan` refused the source, so no net list is returned."""
 
 
-def planned_nets(source: Source, *, unplaced: bool = False, sheet_base: bool = False
+def planned_nets(source: Source, *, unplaced: bool = False, sheet_base: bool = False,
+                 unwired: Optional[AbstractSet[str]] = frozenset(),
+                 devices: Optional[PackageDevices] = None
                  ) -> Tuple[Plan, Tuple[PlannedNet, ...]]:
     """The nets :func:`plan` names, or :class:`PlanRefused` when it refuses.
 
     ``sheet_base`` keeps the refusals a blank sheet may leave undrawn out of
-    the check (:attr:`Plan.sheet_base_refusals`). Nothing of the connectivity
-    form is read here.
+    the check (:attr:`Plan.sheet_base_refusals`), and ``unwired`` the ports
+    the file leaves unaccounted on purpose, None for any port
+    (:meth:`Plan.refusals_leaving`); each is then on no net. ``devices`` is
+    the package's carrier devices, as :func:`plan` takes them.
+    Nothing of the connectivity form is read here.
     """
-    topology = plan(source, unplaced=unplaced)
+    topology = plan(source, unplaced=unplaced, devices=devices)
     refusals = topology.sheet_base_refusals if sheet_base else topology.refusals
+    if unwired is None or unwired:
+        left = topology.refusals_leaving(unwired)
+        refusals = tuple(f for f in refusals if f in left)
     if refusals:
         raise PlanRefused(source.path, refusals)
+    return topology, nets_of(topology)
+
+
+def nets_of(topology: Plan) -> Tuple[PlannedNet, ...]:
+    """The nets of a plan that refuses nothing: each link lane, then each tie,
+    then each supply, in the plan's order."""
     nets: List[PlannedNet] = []
     for link in topology.links:
-        lanes = len(link.a_pads)
-        for i, (a, b) in enumerate(zip(link.a_pads, link.b_pads)):
+        for name, a, b in zip(link.lane_nets(), link.a_pads, link.b_pads):
             nets.append(PlannedNet(
-                link_net(link.net, lanes, i), "signal",
-                frozenset({(link.a.instance, a), (link.b.instance, b)}), None))
+                name, "signal", frozenset({(link.a.instance, a), (link.b.instance, b)}), None,
+                item=link.item))
     for tie in topology.ties:
         nets.append(PlannedNet(
-            tie.net, tie.net_class, frozenset({(tie.instance, tie.pad)}), tie.origin))
+            tie.net, tie.net_class, frozenset({(tie.instance, tie.pad)}), tie.origin,
+            item=tie.item))
     for supply in topology.supplies:
         nets.append(PlannedNet(
-            supply.net, supply.net_class, frozenset(supply.endpoints), supply.origin))
-    return topology, tuple(nets)
+            supply.net, supply.net_class, frozenset(supply.endpoints), supply.origin,
+            item=supply.item))
+    return tuple(nets)
 
 
 def collapse(names: Sequence[str]) -> List[str]:
@@ -291,7 +355,7 @@ class _Departures:
     external block, even if ``unplaced.pins`` names a rail.
     """
 
-    wanted: Dict[Tuple[str, str], Tuple[int, Origin]]
+    wanted: Dict[Tuple[str, str], Tuple[int, Origin, Optional[Item]]]
     rail_at: Dict[str, Origin]
     edges: Tuple[Tuple[str, Tuple[str, ...]], ...]
     escaping: Optional[FrozenSet[str]]
@@ -299,55 +363,71 @@ class _Departures:
 
 class _Planner:
     def __init__(self, source: Source, folders: Dict[str, DieFolder],
-                 broken: Dict[str, str]):
+                 broken: Dict[str, str], package: Optional[PackageDevices]):
         self.source = source
         self.folders = folders
+        #: The package the entries are read from; None when there is none to read.
+        self.package = package
+        self.entries = {entry.id: entry for entry in source.macros}
         self.broken = broken  # instance -> why its folder could not be read
         self.findings: List[Finding] = []
         self.accounted: Dict[Tuple[str, str], int] = {}
         self.drawable: List[Finding] = []
+        self.unaccounted_ports: List[Tuple[Finding, FrozenSet[str]]] = []
         # The first walk to name a port sets its line in accounted.
         self.departed = self._departures()
 
-    def finding(self, line: int, message: str, *, note: bool = False,
-                code: Optional[str] = None) -> Finding:
+    def finding(self, line: int, message: str, *, code: str, note: bool = False) -> Finding:
         self.findings.append(Finding(line, message, tier=1, note=note, code=code))
         return self.findings[-1]
 
     def port(self, ref: PortRef, line: int, where: str) -> Optional[InventoryPort]:
         """The inventory port ``ref`` names, or a finding and None."""
+        if ref.instance in self.entries:
+            return self.terminal(ref, line, where)
         if ref.instance in self.broken:
             return None
         folder = self.folders[ref.instance]
         self.accounted.setdefault((ref.instance, ref.port), line)
         if not folder.has_port(ref.port):
             self.finding(line, f"{where}: {ref_text(ref)}: die {folder.name} serves no port "
-                               f"{ref.port!r}")
+                               f"{ref.port!r}", code="port_unknown")
             return None
         return folder.port(ref.port)
+
+    def terminal(self, ref: PortRef, line: int, where: str) -> Optional[InventoryPort]:
+        return terminal_port(self.entries[ref.instance], self.package, ref, line, where,
+                             self.finding, self.accounted)
 
     # --- signal pairs -------------------------------------------------------
     def orient(self, a: PortRef, pa: InventoryPort, b: PortRef, pb: InventoryPort,
                line: int, where: str) -> Optional[Tuple[PortRef, InventoryPort, PortRef, InventoryPort]]:
+        """The lane written output end first, or a finding and None. A carrier
+        device terminal at either end has no direction, so the pair keeps the
+        order the file writes; each die end is still a signal port."""
         ok = True
         for ref, port in ((a, pa), (b, pb)):
-            if port.role != "SIGNAL":
+            if port.role not in ("SIGNAL", TERMINAL_ROLE):
                 self.finding(line, f"{where}: {ref_text(ref)} is a {port.role} port; "
-                                   "a lane joins two signal ports (a supply goes in rails)")
+                                   "a lane joins two signal ports (a supply goes in rails)",
+                             code="lane_not_signal")
                 ok = False
         if len(pa.pads) != len(pb.pads):
             self.finding(line, f"{where}: {ref_text(a)} has {len(pa.pads)} pad(s) and "
-                               f"{ref_text(b)} has {len(pb.pads)}; the lane counts differ")
+                               f"{ref_text(b)} has {len(pb.pads)}; the lane counts differ",
+                         code="lane_count_mismatch")
             ok = False
         if not ok:
             return None
+        if TERMINAL_ROLE in (pa.role, pb.role):
+            return a, pa, b, pb
         da, db = _DRIVES.get(pa.direction), _DRIVES.get(pb.direction)
         # INOUT may be either end, but not both: the pair must still say which
         # end drives, since a lane is written output end first.
         if da is None and db is None or da is not None and da == db:
             self.finding(line, f"{where}: {ref_text(a)} is {pa.direction or 'undirected'} and "
                                f"{ref_text(b)} is {pb.direction or 'undirected'}; a lane needs "
-                               "one output end and one input end")
+                               "one output end and one input end", code="lane_direction_mismatch")
             return None
         if da is True or db is False:
             return a, pa, b, pb
@@ -355,7 +435,7 @@ class _Planner:
 
     def buses(self) -> List[PlannedLink]:
         out = []
-        for bus in self.source.buses:
+        for index, bus in enumerate(self.source.buses):
             for name in bus.ports:
                 a, b = PortRef(bus.ends[0], name), PortRef(bus.ends[1], name)
                 pa, pb = self.port(a, bus.line, "buses"), self.port(b, bus.line, "buses")
@@ -366,12 +446,13 @@ class _Planner:
                     continue
                 x, px, y, py = pair
                 out.append(PlannedLink(x, y, px.pads, py.pads,
-                                       f"{bus.net_prefix}{name}{bus.net_suffix}", bus.line))
+                                       f"{bus.net_prefix}{name}{bus.net_suffix}", bus.line,
+                                       item=("bus", index)))
         return out
 
     def links(self) -> List[PlannedLink]:
         out = []
-        for link in self.source.links:
+        for index, link in enumerate(self.source.links):
             pa = self.port(link.a, link.line, "links")
             pb = self.port(link.b, link.line, "links")
             if pa is None or pb is None:
@@ -381,7 +462,7 @@ class _Planner:
                 continue
             x, px, y, py = pair
             net = link.net if link.net is not None else f"{link.a.instance}_{link.a.port}"
-            out.append(PlannedLink(x, y, px.pads, py.pads, net, link.line))
+            out.append(PlannedLink(x, y, px.pads, py.pads, net, link.line, item=("link", index)))
         return out
 
     def _departures(self) -> "_Departures":
@@ -393,11 +474,11 @@ class _Planner:
         name or the unplaced label, and its origin. The rail names that leave
         are collected on the same walk.
         """
-        wanted: Dict[Tuple[str, str], Tuple[int, Origin]] = {}
-        for item in self.source.alone:
+        wanted: Dict[Tuple[str, str], Tuple[int, Origin, Optional[Item]]] = {}
+        for index, item in enumerate(self.source.alone):
             for ref in item.refs:
                 if self.signal_single(ref, item.line, "alone"):
-                    wanted[(ref.instance, ref.port)] = (item.line, ALONE)
+                    wanted[(ref.instance, ref.port)] = (item.line, ALONE, ("alone", index))
         rail_at: Dict[str, Origin] = {}
         external = self.source.external
         edges: List[Tuple[str, Tuple[str, ...]]] = []
@@ -423,9 +504,10 @@ class _Planner:
                     continue
                 if len(port.pads) != 1:
                     self.finding(line, f"{where}: {ref_text(entry)} has "
-                                       f"{len(port.pads)} pads; an edge entry is one pad")
+                                       f"{len(port.pads)} pads; an edge entry is one pad",
+                                 code="edge_entry_not_one_pad")
                     continue
-                wanted[(entry.instance, entry.port)] = (line, origin)
+                wanted[(entry.instance, entry.port)] = (line, origin, None)
                 nets.append(tie_net(entry.instance, port.pads[0]))
             if edge_name is not None:
                 edges.append((edge_name, tuple(nets)))
@@ -444,44 +526,47 @@ class _Planner:
                 found = wanted.get((die.id, port.name))
                 if found is None:
                     continue
-                line, origin = found
+                line, origin, item = found
                 for pad in port.pads:
                     ties.append(PlannedTie(die.id, pad, tie_net(die.id, pad), "signal", line,
-                                           port.name, origin))
+                                           port.name, origin, item=item))
         return ties, edges
 
     def signal_single(self, ref: PortRef, line: int, where: str) -> Optional[InventoryPort]:
         port = self.port(ref, line, where)
         if port is not None and port.role != "SIGNAL":
             self.finding(line, f"{where}: {ref_text(ref)} is a {port.role} port; it goes "
-                               "in rails")
+                               "in rails", code="port_not_signal")
             return None
         return port
 
     def rails(self) -> Tuple[List[PlannedTie], List[PlannedSupply]]:
         ties, supplies = [], []
-        for rail in self.source.rails:
+        for index, rail in enumerate(self.source.rails):
             endpoints: List[Tuple[str, str]] = []
             joined: List[Tuple[PortRef, InventoryPort]] = []
             for ref in rail.ports:
                 port = self.port(ref, rail.line, "rails")
                 if port is None:
                     continue
-                if port.rail_class != rail.net_class:
+                # A device terminal takes a rail of either class; its DC meaning
+                # is the package's (dc_groups), not the rail's.
+                if port.role != TERMINAL_ROLE and port.rail_class != rail.net_class:
                     self.finding(rail.line, f"rails: {ref_text(ref)} is a {port.role} port and "
-                                            f"rail {rail.name!r} is {rail.net_class}")
+                                            f"rail {rail.name!r} is {rail.net_class}",
+                                 code="rail_class_mismatch")
                     continue
                 endpoints.extend((ref.instance, pad) for pad in port.pads)
                 joined.append((ref, port))
-            self.volts(rail, joined)
+            self.volts(rail, [(r, p) for r, p in joined if p.role != TERMINAL_ROLE])
             origin = self.departed.rail_at.get(rail.name)
             if len(endpoints) == 1:
                 ref, inv = joined[0]
                 ties.append(PlannedTie(ref.instance, inv.pads[0], rail.name, rail.net_class,
-                                       rail.line, inv.name, origin))
+                                       rail.line, inv.name, origin, item=("rail", index)))
             elif endpoints:
                 supplies.append(PlannedSupply(rail.name, rail.net_class, tuple(endpoints),
-                                              rail.line, origin))
+                                              rail.line, origin, item=("rail", index)))
         return ties, supplies
 
     def volts(self, rail: RailItem, joined: Sequence[Tuple[PortRef, InventoryPort]]) -> None:
@@ -503,16 +588,17 @@ class _Planner:
             hot = {key: volts for key, volts in reached.items() if volts != 0}
             if hot:
                 self.finding(rail.line, f"rails: {rail.name} is a ground rail and reaches "
-                                        f"{said(hot)}")
+                                        f"{said(hot)}", code="ground_rail_reaches_supply")
         elif len(set(reached.values())) > 1:
             self.finding(rail.line, f"rails: {rail.name} joins supply domains of different "
-                                    f"volts: {said(reached)}")
+                                    f"volts: {said(reached)}", code="rail_volts_mixed")
         elif reached and rail.volts is not None and {rail.volts} != set(reached.values()):
             self.finding(rail.line, f"rails: {rail.name} is {rail.volts:g} V and reaches "
-                                    f"{said(reached)}")
+                                    f"{said(reached)}", code="rail_volts_mismatch")
         if missing:
             self.finding(rail.line, f"rails: voltage not checked for {rail.name}: "
-                                    f"{'; '.join(missing)}", note=True)
+                                    f"{'; '.join(missing)}", note=True,
+                         code="rail_volts_not_checked")
 
     def reach(self, joined: Sequence[Tuple[PortRef, InventoryPort]]
               ) -> Tuple[Dict[Tuple[str, str], float], List[str]]:
@@ -552,7 +638,8 @@ class _Planner:
                 self.finding(rail.line, f"rails: {rail.name!r} is on no external edge, so "
                                         "nothing outside the carrier supplies it; name it "
                                         "on an edge in external"
-                                        + (" or in unplaced.pins" if held else ""))
+                                        + (" or in unplaced.pins" if held else ""),
+                             code="rail_not_external")
 
     def nets_unique(self, links, ties, supplies) -> None:
         seen: Dict[str, int] = {}
@@ -565,7 +652,7 @@ class _Planner:
         for net, line in names:
             if net in seen:
                 self.finding(line, f"net {net!r} is also named on line {seen[net]}; "
-                                   "net names are unique")
+                                   "net names are unique", code="net_name_repeated")
             else:
                 seen[net] = line
 
@@ -586,10 +673,11 @@ class _Planner:
                 if box[0] < 0 or box[1] < 0 or box[2] > cw or box[3] > ch:
                     self.finding(die.line, f"dies: {die.id} ({w:g} x {h:g} um at "
                                            f"{die.at[0]:g}, {die.at[1]:g}) leaves the carrier "
-                                           f"(0, 0 to {cw:g}, {ch:g})")
+                                           f"(0, 0 to {cw:g}, {ch:g})", code="die_off_carrier")
             for other_id, other in boxes:
                 if overlaps(box, other):
-                    self.finding(die.line, f"dies: {die.id} overlaps {other_id}")
+                    self.finding(die.line, f"dies: {die.id} overlaps {other_id}",
+                                 code="die_overlap")
             boxes.append((die.id, box))
 
     def unplaced(self, note: bool) -> None:
@@ -619,7 +707,7 @@ class _Planner:
         for die in self.source.dies:
             if die.thickness is None:
                 self.finding(die.line, f"dies: {die.id}: thickness not given; 0.0 used",
-                             note=True)
+                             note=True, code="thickness_not_given")
 
     # --- accounting and suggestions ------------------------------------------
     def edge_lines(self, rail_new, lines: List[str]) -> List[Suggestion]:
@@ -794,14 +882,17 @@ class _Planner:
             why = f"; {s.choice}" if s.choice else ""
             found = self.finding(s.replace_line or self.block_line(s.block),
                                  f"{len(owned)} die port(s) are not accounted for: "
-                                 f"{', '.join(owned)}{why}")
+                                 f"{', '.join(owned)}{why}", code="ports_unaccounted")
+            self.unaccounted_ports.append((found, frozenset(owned)))
             if s.block == "buses":
                 self.drawable.append(found)
         rest = [ref for ref in refs if ref not in reported]
         if rest:
-            self.finding(self.block_line("rails"),
-                         f"{len(rest)} die port(s) are not accounted for: {', '.join(rest)}; "
-                         "no line is suggested, so add each to the rail it joins")
+            found = self.finding(
+                self.block_line("rails"),
+                f"{len(rest)} die port(s) are not accounted for: {', '.join(rest)}; "
+                "no line is suggested, so add each to the rail it joins", code="ports_unaccounted")
+            self.unaccounted_ports.append((found, frozenset(rest)))
 
     def block_line(self, block: str) -> int:
         """The line of ``block``'s key, or of ``dies`` when the file has no such
@@ -847,24 +938,42 @@ def read_folders(source: Source) -> Tuple[Dict[str, DieFolder], Dict[str, str], 
         got = cache[path]
         if isinstance(got, str):
             broken[die.id] = got
-            findings.append(Finding(die.line, f"dies: {die.id}: {got}", tier=1))
+            findings.append(Finding(die.line, f"dies: {die.id}: {got}", tier=1,
+                                    code="die_folder_refused"))
             continue
         folders[die.id] = got
     return folders, broken, findings
 
 
-def plan(source: Source, *, unplaced: bool = False) -> Plan:
+def plan(source: Source, *, unplaced: bool = False,
+         devices: Optional[PackageDevices] = None) -> Plan:
     """Tier 1 over ``source``: its topology and every finding, in line order.
 
     ``unplaced`` reads a source that leaves its placement to ``packaging-flow
     place`` (format 1.3): each unplaced thing is a note instead of a refusal.
     Only a reader that never elaborates passes it (``check``, validate, place);
     such a plan's topology is not one to elaborate.
+
+    ``devices`` is the technology package's ``carrier_devices``, which a source
+    with carrier device entries (format 1.6) is checked against, as
+    :func:`~.checked.read_package_devices` returned it, with the package's
+    manufacturing grid; without it such a source is refused, and for such a
+    source any other mapping is a TypeError.
     """
     folders, broken, findings = read_folders(source)
-    planner = _Planner(source, folders, broken)
+    findings.extend(read_admissions(source))
+
+    def finding(line: int, message: str, *, code: str) -> None:
+        findings.append(Finding(line, message, tier=1, code=code))
+
+    package = carriers_package(source, devices, finding)
+    planner = _Planner(source, folders, broken, package)
     planner.findings.extend(findings)
-    planner.findings.extend(read_admissions(source))
+    macros, grid = [], None
+    if package is not None:
+        macros = planned_entries(source, package, planner.finding)
+        grid = package_grid(package, planner.finding)
+    anchored_entries(source, grid, planner.finding)
     links = planner.buses() + planner.links()
     ties, edges = planner.singles()
     rail_ties, supplies = planner.rails()
@@ -873,6 +982,8 @@ def plan(source: Source, *, unplaced: bool = False) -> Plan:
         for ref in item.refs:
             planner.port(ref, item.line, "open")
     planner.nets_unique(links, ties, supplies)
+    for die, refusal in unknown_domains(source.dies, planner.folders, planner.broken):
+        planner.finding(die.line, refusal, code="power_domain_unknown")
     planner.rails_escape()
     planner.placement()
     planner.unplaced(note=unplaced)
@@ -882,4 +993,7 @@ def plan(source: Source, *, unplaced: bool = False) -> Plan:
                 supplies=tuple(supplies), edges=tuple(edges),
                 findings=tuple(sorted(planner.findings, key=lambda f: f.line)),
                 suggestions=tuple(suggestions), accounted=dict(planner.accounted),
-                drawable=tuple(planner.drawable))
+                drawable=tuple(planner.drawable),
+                unaccounted=tuple(planner.unaccounted_ports), macros=tuple(macros),
+                terminals={entry.id: tuple(package[entry.device].terminals) for entry in macros},
+                package=package)

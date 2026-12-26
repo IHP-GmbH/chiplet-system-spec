@@ -6,7 +6,8 @@
 #
 # All positions follow docs/coord_frame_contract.md: interposer-local,
 # GDS-bbox-corner of the interposer top_cell, y-up, micrometers; `position:` is
-# the component's geometric center. Values mirror the documented demo in that
+# the component's anchor point: the bbox centre for `bbox_center`, the GDS (0, 0)
+# for `gds_origin`. Values mirror the documented demo in that
 # contract (sections 2.3 and 3.2). Paths are relative placeholders.
 format_version: "1.0"
 

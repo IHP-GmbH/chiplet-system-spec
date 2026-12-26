@@ -4,13 +4,8 @@
 tier 1 when the reader opts in, a refusal everywhere else, and the writer's stamp."""
 from __future__ import annotations
 
-import hashlib
 import io
 import json
-import os
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
@@ -24,7 +19,7 @@ from chiplet_system_description.source.plan import plan
 from chiplet_system_description.source.unplaced import content_minor
 from chiplet_system_description.source.writer import dumps_source
 
-from tests.conftest import READER_1_2
+from tests.conftest import READER_1_2, run_frozen
 from tests.source_dies import SOURCE, checked, write_source
 
 #: :data:`SOURCE` as a sheet import leaves it: U1 not placed, no carrier size,
@@ -133,10 +128,10 @@ def test_an_unplaced_entry_is_written_once_across_the_edges_and_the_ports():
 def test_a_newer_minor_s_key_inside_unplaced_is_a_note_and_a_root_key_is_refused():
     inside = PINS_ONLY.replace("unplaced:\n", "unplaced:\n  zone: north\n")
     assert [(f.note, f.code) for f in check_text(inside)[1]] == [(False, None)]
-    newer = _stamped(inside, "1.6")
+    newer = _stamped(inside, "1.9")
     assert [f.note for f in check_text(newer)[1]] == [True]
     assert loads_source(newer).unplaced.pins == (PortRef("U2", "STATUS"),)
-    root = _stamped(PINS_ONLY, "1.6").replace("flow:\n  packaging", "probes: 2\nflow:\n  packaging")
+    root = _stamped(PINS_ONLY, "1.9").replace("flow:\n  packaging", "probes: 2\nflow:\n  packaging")
     assert [f.note for f in check_text(root)[1]] == [False]
 
 
@@ -154,26 +149,9 @@ def test_a_walk_without_the_unplaced_key_refuses_it_in_a_higher_minor(monkeypatc
         loads_source(PINS_ONLY)
 
 
-def _verified_reader_1_2_src():
-    """The copy's ``src`` directory, once its files match SHA256SUMS: none
-    differs, none is added, none is missing."""
-    listed = {}
-    for line in (READER_1_2 / "SHA256SUMS").read_text("utf-8").splitlines():
-        digest, name = line.split("  ", 1)
-        listed[name] = digest
-    present = {p.relative_to(READER_1_2).as_posix()
-               for p in (READER_1_2 / "src").rglob("*") if p.is_file()
-               and "__pycache__" not in p.parts}
-    assert present == set(listed), "the 1.2 reader copy gained or lost a file"
-    for name, digest in listed.items():
-        assert hashlib.sha256((READER_1_2 / name).read_bytes()).hexdigest() == digest, name
-    return READER_1_2 / "src"
-
-
 def test_the_1_2_reader_as_released_refuses_a_file_with_unplaced(tmp_path):
     """The real one: the 1.2 reader, run as its own package from the copy
     PROVENANCE.md describes."""
-    src = _verified_reader_1_2_src()
     path = tmp_path / "pins_only.chiplet"
     path.write_text(PINS_ONLY, encoding="utf-8")
     code = ("import json, sys, warnings\nwarnings.simplefilter('ignore')\n"
@@ -181,13 +159,7 @@ def test_the_1_2_reader_as_released_refuses_a_file_with_unplaced(tmp_path):
             "import chiplet_system_description as package\n"
             "_, found = check_text(open(sys.argv[1]).read())\n"
             "print(json.dumps([package.__file__, [[f.line, f.note] for f in found]]))\n")
-    # No bytecode, so no __pycache__ appears in the hashed tree.
-    env = dict(os.environ, PYTHONPATH=str(src), PYTHONDONTWRITEBYTECODE="1")
-    run = subprocess.run([sys.executable, "-c", code, str(path)], capture_output=True,
-                         text=True, env=env, cwd=tmp_path, timeout=60)
-    assert run.returncode == 0, run.stderr
-    imported, found = json.loads(run.stdout)
-    assert Path(imported).is_relative_to(src), imported
+    _, found = json.loads(run_frozen(READER_1_2, code, str(path), cwd=tmp_path))
     assert found == [[26, False]]
 
 

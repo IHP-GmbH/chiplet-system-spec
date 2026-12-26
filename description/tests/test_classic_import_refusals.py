@@ -9,12 +9,15 @@ and lines, never messages.
 from __future__ import annotations
 
 import json
+import shutil
 
 import pytest
 
-from chiplet_system_description._vendor.chiplet_format_io import ContractVersionWarning
+from chiplet_system_description._vendor.chiplet_format_io import (
+    ContractVersionWarning, _reset_version_warnings)
 from chiplet_system_description.connectivity import SchematicImportRefused
-from chiplet_system_description.classic_import import classic_edits, read_classic_sheet
+from chiplet_system_description.classic_import import read_classic_sheet
+from chiplet_system_description.classic_writeback import classic_edits
 from chiplet_system_description.source.document import check_text
 from chiplet_system_description.source.edit import EditRefused, schematic_edits
 from chiplet_system_description.source.inventory import InventoryError, read_die_folder
@@ -156,8 +159,11 @@ def test_an_edge_that_is_none(tmp_path, edge):
 def test_refusals_land_on_the_die_line_on_a_re_import(tmp_path):
     d = two_die(tmp_path)
     text = d.write()
-    d.fields("U2", method=None)
-    d.fields("U1", thickness=None)
+    # A blank on a held die keeps the file's value, so the method is missing
+    # on a die the sheet moves to another folder, and the thickness unusable.
+    shutil.copytree(tmp_path / "dies" / "ECHO", tmp_path / "dies" / "ECHO_B")
+    d.fields("U2", die="dies/ECHO_B", method=None)
+    d.fields("U1", thickness="0")
     lines = {f.code: f.line for f in d.refused()}
     numbered = text.splitlines()
     assert numbered[lines["method_missing"] - 1].startswith("    - {id: U2,")
@@ -536,10 +542,11 @@ def test_an_incomplete_newer_contract_is_not_expressible(tmp_path):
     d = two_die(tmp_path)
     path = tmp_path / "dies" / "DRIVER" / "die-contract.json"
     contract = json.loads(path.read_text(encoding="utf-8"))
-    contract["version"] = "1.3"
+    contract["version"] = "1.4"
     contract["terminals"][0]["role"] = "future"
     path.write_text(json.dumps(contract), encoding="utf-8")
-    with pytest.warns(ContractVersionWarning, match="'1.3' is newer"):
+    _reset_version_warnings()       # it warns once a run, and another test may have read a 1.4
+    with pytest.warns(ContractVersionWarning, match="'1.4' is newer"):
         assert d.codes() == ["not_expressible"]
 
 

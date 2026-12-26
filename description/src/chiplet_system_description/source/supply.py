@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Dict, List, Union
 
 from .document import SourceError, read_source
+from .macros import refuse_entries
 from .plan import plan
 
 
@@ -28,6 +29,7 @@ def supply_pins(path: Union[str, Path]) -> List[Dict[str, object]]:
     A source tier 1 refuses raises :class:`SourceError`, as elaboration does.
     """
     source = read_source(path)
+    refuse_entries(source, "supply pins")
     topology = plan(source)
     if topology.refusals:
         raise SourceError(source.path, topology.refusals)

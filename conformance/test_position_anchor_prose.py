@@ -198,3 +198,31 @@ def test_no_committed_document_declares_gds_origin_on_an_array():
                     comp.get("anchor") == "gds_origin":
                 offenders.append(f"{path.name}:{comp.get('id')}")
     assert not offenders, offenders
+
+
+def test_the_schema_and_the_example_name_the_anchor_too():
+    """The third and fourth copies of the unconditional claim.
+
+    The gate above reads the spec only, and its docstring says it cannot see a
+    third document. Three were found: the schema's `position3d` description
+    ("3D position of the component's GEOMETRIC CENTER"), the spec's template
+    comment and the demo example's header, which sits above two `gds_origin`
+    dies. A reader following the schema text nearly misplaced a `gds_origin`
+    die. All three now say "anchor point" and are gated here.
+
+    What a green here does NOT cover: any other document repeating the claim.
+    """
+    import json
+    schema_text = (ROOT / "schemas" / "chiplet.schema.json").read_text(
+        encoding="utf-8")
+    position = json.loads(schema_text)["definitions"]["position3d"]["description"]
+    assert "geometric center" not in position.lower()
+    for token in ("anchor point", "bbox_center", "gds_origin"):
+        assert token in position, token
+
+    assert "# geometric center, canonical frame" not in SPEC
+
+    example = (ROOT / "examples" / "interposer_demo_design.chiplet").read_text(
+        encoding="utf-8")
+    assert "the component's geometric center" not in example
+    assert "the component's anchor point" in example

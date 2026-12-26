@@ -64,5 +64,6 @@ def read_admissions(source: Source) -> List[Finding]:
         if path not in cache:
             cache[path] = admission_problem(path, die.admission)
         if cache[path] is not None:
-            findings.append(Finding(die.line, f"dies: {die.id}: {cache[path]}", tier=1))
+            findings.append(Finding(die.line, f"dies: {die.id}: {cache[path]}", tier=1,
+                                    code="admission_refused"))
     return findings

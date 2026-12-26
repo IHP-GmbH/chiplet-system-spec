@@ -31,6 +31,11 @@ layout; nothing here reads the layout beyond hashing it.
 | `v1_2_supply_domains` | `v1_1_conforming` restamped `1.2`, its ground domain declared at 0 volts | binds and the port profile admits it under revision 4 |
 | `v1_2_ground_domain_at_volts` | the same with the ground domain at 1.2 volts | refused by the reader's cross-key rule, which the schema cannot hold |
 | `v1_3_*` | each `v1_2_*` element-level document restamped `1.3` | the element-level answers revision 3 gave the `v1_2_*` twins, which revision 4 refuses at its floor |
+| `v1_2_supply_currents` | `v1_2_supply_domains` with `avg_amps` and `basis` on its domain | refused for keys its own minor does not define |
+| `v1_3_supply_currents` | the same at `1.3` with a `peak_amps` | read by revision 4 with the three keys ignored, which is what a reader before the currents owes it |
+| `v1_3_peak_below_average` | the same with a peak below the average | the rule across keys: revision 4 does not see it |
+| `v1_4_*` | each `v1_3_*` element-level document restamped `1.4` | the element-level answers one minor on |
+| `v1_4_unknown_basis` | `1.4` with a `basis` word the schema does not know | the value is ignored and the domain reads as one with no current |
 
 Together they reach every outcome class of both questions and every element
 disposition the reader can report, and the test holds the list to that.

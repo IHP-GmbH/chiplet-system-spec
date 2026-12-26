@@ -88,9 +88,9 @@ second source of truth for placement (see the interop appendix).
 ## File Structure
 
 A `.chiplet` file always carries `format_version` and an `assembly` block; every
-other top-level block is optional. The format defines thirteen top-level keys in
-total: the reference reader recognizes twelve, and a source reader the
-thirteenth, `unplaced` (format 1.3). The full list, with required/optional
+other top-level block is optional. The format defines fourteen top-level keys in
+total: the reference reader recognizes twelve, and a source reader the other
+two, `unplaced` (format 1.3) and `requires_reader` (format 1.6). The full list, with required/optional
 status, is the [Root Level Keys](#root-level-keys) table below. The most common skeleton is:
 
 ```yaml
@@ -125,6 +125,7 @@ components:              # optional
 | `system` | NO | Object | Format 1.1. Makes the document a SOURCE, not an assembly (see [System](#system-format-11)) |
 | `_metadata` | NO | Object | Intermediate-file marker (see [Intermediate files](#intermediate-files-_metadata)) |
 | `unplaced` | NO | Object | Format 1.3, sources only, written after `system`: the external entries no edge carries yet (see [Format 1.3: the unplaced source](#format-13-the-unplaced-source)) |
+| `requires_reader` | NO | String | Format 1.6, sources only: the lowest reader minor that reads the file, stamped with a carrier device entry (see [Format 1.6: carrier device entries](#format-16-carrier-device-entries)) |
 
 Key order is not significant: readers are key-driven and accept the sections in
 any order. (The reference writer emits them in the order `format_version`,
@@ -220,6 +221,7 @@ The `technologies` section defines fabrication processes used by components. Eac
 | `layer_properties` | NO | String | `""` | Path to KLayout `.lyp` file |
 | `stackup` | NO | String | `""` | Path to a layer-stackup YAML this technology ships |
 | `dbu` | NO | Float | `0.001` | Database unit in micrometers |
+| `package_revision` | NO* | String | - | Format 1.7. The revision of the technology package the design's carrier devices were read from. *Required on the interposer's technology when the design holds a carrier device (see [Format 1.7](#format-17-carrier-devices-in-a-design)). |
 
 ### Example
 
@@ -273,13 +275,15 @@ The `components` section is an array of component definitions. Each component re
 | `cells` | NO | String or Array | - | One or more cell names in the layout. `top_cell` is the single-cell shorthand; writers emit `top_cell` for one cell and `cells` for several. |
 | `position` | NO | Object | `{x:0, y:0, z:0}` | 3D position of the component in the canonical frame. WHICH local point of the component it places is decided by `anchor:`, not by this field: the GDS bbox centre for `bbox_center`, the cell's own GDS (0, 0) for `gds_origin` (see [Coordinate frame](#coordinate-frame-anchor-and-z-mounting-normative)). |
 | `rotation` | NO | Object | `{z:0}` | Rotation angles |
-| `orientation` | NO | String | `face_up` | Mounting orientation of a die: `face_up`, `flip_chip`, or `face_down`. Absent is treated as `face_up`. (`die` / `die_array`.) |
+| `orientation` | NO | String | `face_up` | Mounting orientation of a die: `face_up` or `flip_chip` (`face_down` is not a value; it is written `flip_chip`, see the [coordinate-frame contract](./coord_frame_contract.md), section 2.4). Absent is treated as `face_up`. (`die` / `die_array`.) |
 | `connection` | NO | String | `""` | Interconnect method id this die mounts on (e.g. `cupillar_opt1`); references an entry in the interconnect method registry (`interconnect_methods.json`). Drives per-die z-mounting (contract section 3). (`die` / `die_array`.) |
 | `dimensions` | NO | Object | `{width:0, height:0, thickness:0}` | Physical size |
 | `attachment_surface_z` | NO | Float | - | **Interposer only.** Z of the die-attachment (BEOL-top) surface in the component-local frame: the plane dies mount on (`z_die = interposer.position.z + attachment_surface_z + connection height`). Decouples the mount reference from `dimensions.thickness` (the physical body). Optional in the schema; an interposer that seats dies without it has no mount plane, and nothing stands in for it. See the [coordinate-frame contract](./coord_frame_contract.md), sections 1.5 and 3. |
 | `io_pads` | NO | Array | `[]` | Assembly-level I/O pads (e.g. wire-bond pads), nested under the `interposer`. See [io_pads](#io_pads-interposer-only). |
 | `metadata` | NO | Map | `{}` | Custom key-value pairs |
 | `array` | NO | Object | - | Array config (die_array only) |
+| `device` | NO* | String | - | Format 1.7, **carrier_macro only** and required there: a device of the technology package's `carrier_devices` (see [Format 1.7](#format-17-carrier-devices-in-a-design)). |
+| `params` | NO* | Map | - | Format 1.7, **carrier_macro only** and required there: every parameter of the device with its value, `{}` for none. |
 
 ### Component Types
 
@@ -289,8 +293,9 @@ The `components` section is an array of component definitions. Each component re
 | `die_array` | Array of identical dies (e.g., HBM stack) |
 | `interposer` | Silicon interposer connecting multiple dies |
 | `substrate` | Package substrate or carrier |
+| `carrier_macro` | A device of the interposer's technology placed on the interposer (format 1.7) |
 
-These four are the canonical/recommended values. The reference reader requires
+These five are the canonical/recommended values. The reference reader requires
 only a non-empty `type` string and does not reject other values (see Validation
 Rules).
 
@@ -400,13 +405,15 @@ Summary of what the contract fixes:
 
 ### orientation (die / die_array)
 
-Optional string describing how a die is mounted. The reference reader treats it
-as a canonical-string field with three recognized values: `face_up` (the
-default), `flip_chip`, and `face_down`. An absent `orientation` is treated as
-`face_up` downstream, and the reference C++ writer suppresses `face_up` on
-output (it emits `orientation` only when the value is non-empty and not
-`face_up`). The reader does not reject other strings, but writers should stay
-within this vocabulary.
+Optional string describing how a die is mounted. The reference readers treat it
+as a canonical-string field with two values: `face_up` (the default) and
+`flip_chip`. `face_down` is not a value: flip-chip mounting is written
+`flip_chip` (see the [coordinate-frame contract](./coord_frame_contract.md),
+section 2.4). An absent `orientation` is treated as `face_up` downstream, and
+the reference C++ writer suppresses `face_up` on output (it emits `orientation`
+only when the value is non-empty and not `face_up`). The readers do not reject
+other strings: they carry the value as written and report it on the warn
+channel. Writers MUST stay within the two values.
 
 `orientation` records the assembly intent; the geometric effect of mirroring is
 realized by the writer when it emits the layout (e.g. `gds_to_kicad
@@ -838,18 +845,19 @@ on the higher minor and carries an undeclared root key additively, so without th
 the marker, any caller that allows intermediate files still would.
 
 **Keys.** `system` is a closed mapping, written in this order: `carrier`,
-`registry`, `dies`, `buses`, `links`, `rails`, `alone`, `open`, `external`,
-`fill_keepout`. Only `carrier` and `dies` are required, and from format 1.3
+`registry`, `dies`, `macros` (format 1.6), `buses`, `links`, `rails`, `alone`,
+`open`, `external`, `fill_keepout`. Only `carrier` and `dies` are required, and from format 1.3
 `dies` may be absent or empty (see [Format 1.3](#format-13-the-unplaced-source)).
 
 | Key | Holds |
 |-----|-------|
 | `carrier` | `technology`, `top_cell`, `size: [w, h]` in um (optional from 1.3) |
 | `registry` | interconnect registry root, relative to the file; absent means the consuming flow's own |
-| `dies` | one item per instance: `id`, `die` (the folder holding its contract, relative), `at: [x, y]` (die centre, canonical frame, um; optional from 1.3), `rotation` (0, 90, 180 or 270, default 0; never written without `at`), `method` (interconnect method id), `thickness` (um, as written; absent is 0.0), `admission` (optional, format 1.4: a relative `.json` holding the die's admission, see [Format 1.4](#format-14-a-dies-admission)) |
+| `dies` | one item per instance: `id`, `die` (the folder holding its contract, relative), `at: [x, y]` (die centre, canonical frame, um; optional from 1.3), `rotation` (0, 90, 180 or 270, default 0; never written without `at`), `method` (interconnect method id), `thickness` (um, as written; absent is 0.0), `admission` (optional, format 1.4: a relative `.json` holding the die's admission, see [Format 1.4](#format-14-a-dies-admission)), `power` (optional, format 1.8: the current the die draws, by supply domain, see [Format 1.8](#format-18-the-currents-of-a-die-and-the-voltage-drop-of-a-rail)) |
+| `macros` | format 1.6: one carrier device entry per line, `id`, `device`, `params`, `at`, `rotation` (see [Format 1.6](#format-16-carrier-device-entries)) |
 | `buses` | `ends: [inst, inst]`, `ports`, optional `net_prefix`, `net_suffix` |
 | `links` | `a`, `b` (port refs), optional `net` |
-| `rails` | `name`, `class` (`power` or `ground`), `volts` (optional, format 1.2: the rail's nominal supply in volts, a positive number, on a `power` rail only), `width_um`, `amps`, `current_density_ma_per_um` (optional, format 1.5, on a rail of either class: the width it is routed at in um, or the current in A with the density in mA/um it is drawn at, never both forms, see [Format 1.5](#format-15-a-rails-routing-requirement)), `ports` |
+| `rails` | `name`, `class` (`power` or `ground`), `volts` (optional, format 1.2: the rail's nominal supply in volts, a positive number, on a `power` rail only), `width_um`, `amps`, `current_density_ma_per_um` (optional, format 1.5, on a rail of either class: the width it is routed at in um, or the current in A with the density in mA/um it is drawn at, never both forms, see [Format 1.5](#format-15-a-rails-routing-requirement)), `ir_drop_limit_percent` (optional, format 1.8, on a rail of either class: the largest voltage drop allowed) and `power_rail` (optional, format 1.8, on a `ground` rail only: the power rail that limit is a percentage of; see [Format 1.8](#format-18-the-currents-of-a-die-and-the-voltage-drop-of-a-rail)), `ports` |
 | `alone` | port refs whose pads each get their own net |
 | `open` | port refs that get no net and no connection |
 | `external` | `profile` (a shipped profile name or a relative `.json`), `edges` (`north`, `south`, `west`, `east`, each at most once, each a list of port refs or rail names; optional from 1.3) |
@@ -864,8 +872,9 @@ ABOVE the minor it implements skips an item or `system` key it does not know and
 reports it,
 because the minor's promise is that a reader may skip it; at or below its own
 minor an unknown key is still refused. The keys are `rails[].volts` (1.2),
-`dies[].admission` (1.4), and `rails[].width_um`, `rails[].amps` and
-`rails[].current_density_ma_per_um` (1.5). Format 1.3 adds no `system` key: it adds the root key `unplaced` and lets
+`dies[].admission` (1.4), `rails[].width_um`, `rails[].amps` and
+`rails[].current_density_ma_per_um` (1.5), and `dies[].power`,
+`rails[].ir_drop_limit_percent` and `rails[].power_rail` (1.8). Format 1.3 adds no `system` key: it adds the root key `unplaced` and lets
 a source leave keys out, and a writer stamps `"1.3"` only when the file uses one
 of those, so the rule is the same one, the lowest minor the content needs.
 
@@ -924,8 +933,8 @@ tolerance, since they are nominal.
    so a source or a die from before 1.2 checks as it did.
 
 A die folder whose contract carries `supply_domains` that admission would refuse
-(a 1.0 or 1.1 contract, or one breaking a supply-domain rule of
-STRICT_ADMISSION_API.md revision 4, which `chiplet_format_io.supply_domains`
+(a 1.0 or 1.1 contract, a 1.2 contract that states a current, or one breaking a
+supply-domain rule of STRICT_ADMISSION_API.md revisions 4 and 5, which `chiplet_format_io.supply_domains`
 holds for both readers) is refused as unreadable. Rule 3 therefore meets only a pad the inventory serves as
 ground whose terminal the contract names as power. The Python reference gives
 the labels these checks rest on as
@@ -1086,6 +1095,166 @@ carry the three keys, and refuses a reading that skipped any `rails` key, before
 it builds anything. A root key would restate every rail name in a second place
 that can drift from the first. See VERSION_POLICY.md, "Stamps per document
 kind".
+
+## Format 1.6: carrier device entries
+
+From format 1.6 a source may place devices on the carrier itself, beside the
+dies: a capacitor, a resistor or any other device the carrier's technology
+package lists under `carrier_devices`. They are the `system.macros` list,
+written after `dies` and before `buses`, one entry per line.
+The name is meant in the LEF sense: a macro is anything placed on the carrier
+that is not a die; today that is a device entry, and the reserved macro kind
+comes in a later minor.
+
+| Key | Holds |
+|-----|-------|
+| `id` | the entry's id; it shares the instance ids with the dies |
+| `device` | a device name of the package's `carrier_devices` |
+| `params` | a value for any of the device's parameters; one left out takes the package default |
+| `at` | the entry's centre x, y in the carrier frame, um; absent before placement |
+| `rotation` | 0, 90, 180 or 270; absent before placement |
+
+A device parameter's unit is `um` or `count`; a new unit comes in a minor
+version of the technology package format.
+
+An entry's terminals are port references `<id>.<terminal>`, written in `links`
+and `rails` as a die's ports are. A terminal has no direction, so a link with an
+entry end pairs it with one pad and checks no direction, and a terminal may sit
+on a rail of either class. Buses, `alone`, `external` and `unplaced` take die
+ports only. A terminal on no net is legal. The key `macro` is reserved for a
+later minor; a 1.6 reader refuses an entry that uses it.
+
+```yaml
+format_version: "1.6"
+requires_reader: "1.6"
+# _metadata and assembly as in any source
+system:
+  # carrier and dies as in any source
+  macros:
+    - {id: C1, device: cap_cmim, params: {w: 10.0}, at: [500, 1600]}
+  links:
+    - {a: U1.CLK, b: C1.PLUS}
+  rails:
+    - {name: VSS, class: ground, ports: [U1.VSS, U2.VSS, C1.MINUS]}
+```
+
+**The reader guard.** A source reader skips an unknown `system` key of a newer
+minor with a note, so a reader before 1.6 would read a carrier with its devices
+left out. The root key set, though, is closed at every minor. So a writer stamps
+the root key `requires_reader: "1.6"` on a source that holds an entry, and only
+then: every reader before 1.6 refuses that file at the root key, and a reader
+below the value of `requires_reader` refuses it in its own words. A reader
+checks the value too: a file with entries that states one below 1.6 is
+refused, and so is a value above the file's own `format_version`, which no
+writer stamps. A source with no entry keeps its bytes, its stamp and its keys.
+
+**Who reads it.** The source reader checks entries at tier 1 against the
+package's `carrier_devices`, which `chiplet-system-description check
+--package <package root>` gives it from the package's manifest: the device
+exists, each terminal named in a link or rail is one of the device's, and the
+plan holds each entry with its parameters filled from the package defaults. An
+entry's `at` lies inside the carrier and on the package's
+`manufacturing_grid_um`; one off that grid is refused with the nearest position
+on it, and so is a file with entries when the package lists devices and states
+no grid. A die's `at` is not held to the grid here. An entry parameter the device does not have
+is refused, and so is a file with entries that does not state
+`requires_reader`. A file with entries and no package is refused at tier 1, and so is
+one read with a package whose `id` is not the carrier's technology.
+`chiplet-system-description show` takes `--package` too, and gives each entry
+as an instance beside the dies. `elaborate` writes each entry into the design as a
+component (see [Format 1.7](#format-17-carrier-devices-in-a-design)); it needs every
+entry's `at`, and a package that states its `revision`. Until each command handles
+entries, a command that does not (the base of a blank sheet, convert, compare, an edit
+drawn from a board, a generated or a blank sheet or a pin table, supply pins)
+refuses a file with one rather than leaving them out.
+
+A classic sheet shows each entry and gives its values back. The view it is drawn from
+holds a symbol per entry with every parameter, the defaults filled in, and the import
+writes each value that differs as a number, as `edit --param` does. A sheet does not
+add, remove, rename or wire an entry: each is refused by name. A file that names an
+entry's terminal on a net, or as left open, is not drawn on a sheet and no sheet is read
+into it, because the sheet could not show that connection. The sheet digest covers each
+entry's device and the values the file states, and not its place.
+
+## Format 1.7: carrier devices in a design
+
+From format 1.7 a design, the assembly a source elaborates to, holds each device
+placed on its interposer as a component of type `carrier_macro`. It is the entry of
+[Format 1.6](#format-16-carrier-device-entries) with everything filled in. Three keys
+are new, and each is refused in a design stamped below 1.7 and in a source:
+
+| Key | Where | Holds |
+|-----|-------|-------|
+| `device` | the component | a device name of the technology package's `carrier_devices` |
+| `params` | the component | every parameter of the device with its value, the package's defaults filled in; `{}` for a device with none |
+| `package_revision` | the interposer's technology | the `revision` in the `technology.json` of the package the devices were read from |
+
+```yaml
+format_version: "1.7"
+technologies:
+  intm4tm2:
+    dbu: 0.001
+    package_revision: "1.0.0"
+components:
+  # the interposer and the dies as in any design
+  - id: C1
+    type: carrier_macro
+    device: cap_cmim
+    params: {w: 10.0, l: 5.0}
+    anchor: bbox_center
+    position: {x: 500, y: 1600, z: 0}
+    rotation: {z: 0}
+netlist:
+  nets:
+    - name: VSS
+      connections:
+        - {component: U1, pin: VSS, layer: TopMetal1}
+        - {component: C1, pin: MINUS, layer: Metal4}
+```
+
+**Rules.** A `carrier_macro` states `device`, `params` and `anchor: bbox_center`;
+any other component type states neither `device` nor `params`. A design with one has
+exactly one interposer, and that interposer's technology states `package_revision`,
+so a reader can tell which package the devices are from. A value in `params` is a
+finite number, in the parameter's unit in the package (`um` or `count`). Both
+reference readers hold these at every stamp, and refuse the document with the
+component and the key named.
+
+**Where it is.** *A die:* `position` places its anchor point, which is its own GDS
+(0, 0) for `gds_origin` or the centre of its GDS bounding box for `bbox_center`. *A
+carrier device:* `position` places the centre of everything its cell draws, texts
+left out. That centre is rounded, per coordinate and toward minus infinity, to the
+package's manufacturing grid, in the cell's own frame and before rotation, and the
+cell turns about that point. On a 0.005 um grid a centre of -0.0025 um becomes
+-0.005 um. A device is part of the interposer, so its `position.z` is 0.
+
+**Its connections.** A terminal is a `pin` of the netlist like a die's pad.
+`layer` at a device is the metal its terminal is on, from
+`carrier_devices.<device>.terminals.<name>.layer`; at a die it stays the metal the
+die lands on. Both are metals of the interposer's own stack. A terminal on no net has
+no connection, and that is legal.
+
+**How numbers are written.** Write a parameter as a decimal: `12`, `0.5`, or with a
+dot and a signed exponent, `1.0e-05`. Both reference writers write only these. A
+number with an exponent and no dot (`1e3`, `1e-05`) is text in YAML 1.1, and both
+readers refuse it. The C++ reader also refuses the other YAML 1.1 spellings, which
+the Python reader takes at their YAML 1.1 value: `010` is 8, `1:30` is 90, `0x10` is
+16. No writer may use one. The C++ writer writes a whole number with a dot (`1.0`
+for `1`); the value is the same. A malformed `params` or `device` is refused in C++ whatever
+`LoadOptions::validate` says.
+
+**The stamp.** A writer stamps `"1.7"` on a design that holds a carrier device and
+nowhere else, so every other document keeps its bytes. A design has no
+`requires_reader`: a reader before 1.7 warns about the minor, and carries a component
+whose type it does not know. A consumer that writes, checks or fabricates from a
+design therefore refuses a component type it does not handle, rather than leaving it
+out.
+
+**Who reads it.** `chiplet_system_description` writes it: `elaborate_source` takes the
+package's devices (`devices=`) and writes one component for each entry. Board
+revision, schematic import and conversion back to a source refuse a design with a
+carrier device by name, and so does the interposer's LVS reference, whether the device
+is on a net or on none.
 
 ## Top-level block grammar (normative)
 
@@ -1526,6 +1695,80 @@ one.
 
 ---
 
+## Format 1.8: the currents of a die and the voltage drop of a rail
+
+A supply net that is connected and wide enough by a rule can still lose too much
+voltage between the pad that feeds it and the die that uses it. To check that, a
+tool needs the current each die draws and the drop that is allowed. From format
+1.8 a source can state both. The three keys are optional, and a source that
+writes none keeps its bytes and its stamp.
+
+| Key | Holds |
+|-----|-------|
+| `dies[].power` | a map from a supply domain of the die to its current: `avg_amps`, `peak_amps` (optional) and `basis` |
+| `rails[].ir_drop_limit_percent` | the largest voltage drop allowed on the rail, in percent; above 0 and at most 100 |
+| `rails[].power_rail` | on a `ground` rail only: the name of the power rail whose `volts` the limit is a percentage of |
+
+```yaml
+format_version: "1.8"
+# _metadata and assembly as in any source
+system:
+  # carrier and the other wiring as in any source
+  dies:
+    - {id: U1, die: dies/DRIVER, at: [1000, 2200], rotation: 90, method: cupillar_opt1, thickness: 750, power: {VDD: {avg_amps: 0.05, peak_amps: 0.12, basis: assumed}, VSS: {avg_amps: 0.05, basis: assumed}}}
+    - {id: U2, die: dies/ECHO, at: [1000, 1000], method: cupillar_opt1, thickness: 725.5}
+  rails:
+    - {name: GND, class: ground, ir_drop_limit_percent: 2.5, power_rail: VDD, ports: [U1.VSS, U2.VSS]}
+    - {name: VDD, class: power, volts: 1.2, ir_drop_limit_percent: 5, ports: [U1.VDD, U2.VDD]}
+```
+
+**The current of a die.** Die contract 1.3 states the current of each supply
+domain, with the same keys and the same rules
+([STRICT_ADMISSION_API.md](./STRICT_ADMISSION_API.md), revision 5). `power` is
+for a source that uses the die in a different way, or whose contract states no
+current.
+1. `avg_amps` is the sustained average current in A, leakage included. It is
+   above 0, on a ground domain too, where it is the current that returns. It is
+   not a worst case.
+2. `peak_amps` is the highest current in A, not below `avg_amps`. It says nothing
+   about how long the peak lasts, so it does not serve a heat or a spectrum
+   estimate.
+3. `basis` says where the numbers come from: `assumed` for an estimate, `stated`
+   for a value the owner of the die gives. It is required.
+4. An entry replaces the contract's whole entry for that domain, its `basis`
+   included. Nothing is merged, so a stated average is never read with an
+   assumed peak.
+5. A domain the contract does not name is refused by tier 1, with the domains it
+   has (`power_domain_unknown`). A contract from before 1.3 is no obstacle: it
+   names its domains and states no current.
+
+**The voltage drop of a rail.** On a power rail the limit is a percentage of the
+rail's own `volts`. A ground rail is 0 V, so its limit needs a reference:
+`power_rail` names a power rail of the same source. A name that is no rail, or
+that is a ground rail, is refused, and so is `power_rail` on a power rail. A
+`power_rail` with no limit beside it is legal and has no effect. A limit on a
+power rail with no `volts`, or on a ground rail with no `power_rail`, is legal
+too, so that a source can be written step by step; it is a percentage of nothing
+yet, and a tool that judges the drop says what is missing and gives no verdict.
+
+**What an edit does with them.** A schematic sheet does not show the three keys.
+An edit taken from a sheet leaves them as they are, and a rail that is renamed is
+renamed in every `power_rail` too. Removing a rail that a `power_rail` still
+names is refused with both names (`power_rail_removed`). A rail that keeps its
+name and none of its pins, as when two rails exchange their names or a new rail
+takes the old name of another, is refused when a limit is stated for it, against
+it, or for the rail whose pins it takes (`rail_limit_unclear`). A removed rail
+that stated a limit is named in a note, with the limit; a rail renamed along with
+any other change is one removed and one added. A die moved to another
+folder keeps its `power`, and tier 1 then refuses a domain the new contract does
+not have.
+
+**Who reads it.** The source reader checks the rules above and calculates nothing.
+A power analysis takes the currents and the limits, and reports the drop. A
+source reader before 1.8 skips the keys with a note. A flow that judges a supply
+from a source therefore requires a reader that knows them, as a flow that routes
+does for the keys of 1.5.
+
 ## YAML Formatting
 
 Both compact (flow) and expanded (block) styles are supported:
@@ -1799,7 +2042,7 @@ components:
     type: "<die|die_array|interposer|substrate>"
     technology: "<TECH_ID>"
     anchor: "<gds_origin|bbox_center>"
-    orientation: "<face_up|flip_chip|face_down>"   # dies only; default face_up
+    orientation: "<face_up|flip_chip>"   # dies only; default face_up
     connection: "<INTERCONNECT_METHOD_ID|>"   # dies only; drives z-mounting
     layout: "<PATH_TO_GDS>"
     top_cell: "<CELL_NAME>"
@@ -1807,7 +2050,7 @@ components:
       width: <WIDTH_UM>
       height: <HEIGHT_UM>
       thickness: <THICKNESS_UM>
-    position:                          # geometric center, canonical frame
+    position:                          # the anchor point, canonical frame
       x: <X_UM>
       y: <Y_UM>
       z: <Z_UM>                        # 0 to defer to per-die auto z-mounting
@@ -1835,8 +2078,12 @@ components:
 | 1.0 | 2026-09-04 | Defined the anchor of a `die_array`, which the format had never stated. `anchor` applies PER ELEMENT: `array.start_position` places the FIRST element's anchor point and every element is placed by that same anchor, so a `die_array` has one definition of `anchor` and its effect does not depend on the component's type. The gap was live rather than theoretical: the frame contract, which this document names as the source of truth for the anchor convention, defined the anchor for a component's own mesh and never mentioned `die_array` or `start_position`, so both readings of `start_position` were admissible and consumers had silently picked one, with three interposer-pnr tests declaring `gds_origin` on an array and then asserting the centre reading. A MINOR clarification that reinterprets zero existing documents: exactly two `die_array` components exist across the ecosystem, and the other declares no anchor, so `conformance/fixtures/v1_0_all_blocks.chiplet` moves from `gds_origin` to `bbox_center` in the same commit rather than have its meaning restated after the fact. No document shape changed and `format_version` stays `"1.0"`. |
 | 1.0 | 2026-11-09 | Withdrew the stand-ins for a missing interposer `attachment_surface_z` that the 2026-07-21 row introduced: neither `dimensions.thickness` nor a technology stackup's plane is a mount plane any more. An interposer that seats dies without the field has none; an exporter refuses the file and a viewer may show the dies on `thickness` with a warning (rule 17; coordinate-frame contract, section 3.4). The field stays optional and the reference readers do not change; `format_version` stays `"1.0"`. |
 | 1.0 | 2026-11-13 | Cited 3Dblox as IEEE 3537-2026, an active standard approved on 2026-11-04, with the public IEEE SA page and the day it was read, in place of the draft designation the 2026-07-09 row used. Scoped "references no artwork files" and the P&R binding to OpenROAD's reader, which is what was read: public material describes the language at three abstraction levels, black box, LEF/DEF and GDSII; the scope section cites it and says that "3Dblox" there means what that reader takes. `conformance/test_standard_citations.py` now fails on "P3537" in any tracked file outside this history table. No on-disk format change. |
+| 1.0 | 2026-12-07 | Closed component `orientation` to the two values the [coordinate-frame contract](./coord_frame_contract.md) (section 2.4) has defined since 2026-07-20: `face_up` and `flip_chip`. The schema enum, the key table, the `orientation` section and the file skeleton named `face_down` as a third value; they no longer do, and `face_down` is written `flip_chip`. This is a correction, not a new rule: the contract already said writers MUST emit only the two values, and no committed document carries `face_down`. The reference readers carry any other value as written and report it on the warn channel, as for every closed vocabulary, and export the set (`KNOWN_ORIENTATIONS`, `kKnownOrientations`) so a consumer can refuse the element. Reader release 1.29.0 to 1.30.0; no document shape changed and `format_version` stays `"1.0"`. |
 | 1.1 | 2026-10-18 | Added the optional top-level `system` block, taking the root key count from eleven to twelve, and with it a second kind of document: a SOURCE, which names dies, placements and wiring and from which a tool derives the assembly (see [System](#system-format-11)). A source is stamped `"1.1"`, carries `_metadata.finalize_required: true` and none of the derived blocks; an assembly is still stamped `"1.0"`, because a writer stamps the lowest minor its content needs. Every assembly read path in both reference readers refuses a source with `SourceDocumentError`, whatever `allow_intermediate` or `validate` say; the Python reference reads one only under `allow_source=True`. Readers now implement 1.1, so a `"1.1"` document reads without a warning. In the same minor: each closed-vocabulary member added after 1.0 carries the minor that added it (`x-since`), `solder_bump` is format 1.1, and `assembly.units` is closed to `um`, its default when absent, with any other value refused. Reader release 1.14.0. |
 | 1.2 | 2026-10-26 | Added the optional `volts` key to a `power` rail of the `system` block: the rail's nominal supply, a positive number in volts, refused on a `ground` rail, which is 0 by its class. It is the first source key added after 1.1, so each such key now carries the minor that added it as schema data (`x-since` on the property, `SOURCE_KEY_SINCE`): a source stamped below it is refused, and a writer stamps a source that writes `volts` `"1.2"` and one that writes none `"1.1"`. A source reader reading a source above its own minor now skips an unknown item key and reports it, as this policy always promised; at or below its minor the key is still refused. Readers implement 1.2, so a `"1.2"` document reads without a warning and `"1.3"` is the first that warns. No assembly key changed; an assembly is still stamped `"1.0"`. Reader release 1.15.0. |
 | 1.3 | 2026-10-26 | Added the unplaced source, so a source drawn on a schematic sheet is a `.chiplet` before anything is placed: a die may omit `at` and `rotation` (together; `rotation` alone is refused at every minor), the carrier may omit `size`, `external` may omit `edges`, `system.dies` may be absent or empty, and the new root key `unplaced: {pins: [...]}`, written after `system`, holds the external entries no edge carries yet. Each is refused in a source stamped below 1.3. A writer stamps `"1.3"` only when the content needs it, and drops back once placement has filled everything in. The source reader reads it; tier 1 refuses it unless the caller opts in, `check` opts in, and the elaborator always refuses it. `unplaced` is a root key so that a reader before 1.3 refuses the file rather than reading on without those externals. The schema relaxes the four requirements from 1.3 on and keeps them below. No assembly key changed. Both reference readers implement 1.3, so a `"1.3"` document reads without a warning and `"1.4"` is the first that warns; the Python reference holds what a source may leave open by its stamp (`SOURCE_KEY_SINCE` gains `unplaced`). Reader release 1.16.0. |
 | 1.4 | 2026-10-29 | Added the optional `admission` key to a `dies` item of the `system` block: a relative `.json` naming the die's admission, for a die the run does not build. The file holds `reason`, `scope` and `not_verified` (see [Format 1.4](#format-14-a-dies-admission)); the format has no key for who admits the die. The key carries its minor as schema data (`x-since` on the property, `SOURCE_KEY_SINCE`), so a source stamped below 1.4 that writes it is refused, and a writer stamps a source that writes it `"1.4"`; the schema states the same as an `allOf` branch on the stamp. Tier 1 of the source reader reads the file and refuses an absent or malformed one on the die's line. A source reader before 1.4 skips the key with a note, which fails closed: the die is not admitted. Readers implement 1.4, so a `"1.4"` document reads without a warning and `"1.5"` is the first that warns. No assembly key changed; an assembly is still stamped `"1.0"`. Reader release 1.18.0. |
 | 1.5 | 2026-10-30 | Added the optional routing requirement of a rail of the `system` block, on either class: `width_um`, or `amps` with `current_density_ma_per_um` (see [Format 1.5](#format-15-a-rails-routing-requirement)), written after `volts` and before `ports`. `amps` without the density, the density without `amps`, `width_um` beside either, and a value that is not a positive finite number are refused at every minor that has the keys. Each key carries its minor as schema data (`x-since` on the property, `SOURCE_KEY_SINCE`), so a source stamped below 1.5 that writes one is refused, and a writer stamps a source that writes one `"1.5"`; the schema states the same as an `allOf` branch on the stamp. The width a rail is routed at, its rounding and the cap of each layer are the router's; the format holds none of them. A source reader before 1.5 skips the keys with a note, which would route the rail narrow, so the consumer that routes from the source refuses such a reading. Readers implement 1.5, so a `"1.5"` document reads without a warning and `"1.6"` is the first that warns. No assembly key changed; an assembly is still stamped `"1.0"`. Reader release 1.20.0. |
+| 1.6 | 2026-12-20 | Added carrier device entries, `system.macros`, written after `dies` (see [Format 1.6](#format-16-carrier-device-entries)): each entry is a device of the technology package's `carrier_devices` (technology package 1.2), with its parameters, `at` and `rotation`; its terminals are port references in `links` and `rails`. A writer stamps the root key `requires_reader` on a source that holds an entry, so a reader before 1.6, whose root keys are closed, refuses the file rather than reading the carrier with its devices left out; a reader below the value refuses it too. Both keys carry their minor as schema data (`x-since`, `SOURCE_KEY_SINCE`) and the schema's `allOf` branch on the stamp. A source with no entry keeps its bytes, its stamp and its keys. Readers implement 1.6, so `"1.7"` is the first minor that warns. No assembly key changed. Reader release 1.34.0. |
+| 1.7 | 2026-12-23 | Added carrier devices to a design: a component of type `carrier_macro` with `device` and `params`, and `package_revision` on the interposer's technology (see [Format 1.7](#format-17-carrier-devices-in-a-design)). `position` places the centre of everything the device's cell draws, texts left out, rounded toward minus infinity to the manufacturing grid. The three keys carry their minor as schema data (`x-since`, `DESIGN_KEY_SINCE`) and in the schema's `allOf` branch on the stamp; a design stamped below 1.7 that holds one is refused. A design without a device keeps its bytes and its `"1.0"` stamp, and no source key changed. Readers implement 1.7, so `"1.8"` is the first minor that warns. Reader release 1.41.0. |
+| 1.8 | 2026-12-23 | Added the current of a die and the voltage drop a rail allows to the `system` block (see [Format 1.8](#format-18-the-currents-of-a-die-and-the-voltage-drop-of-a-rail)): `dies[].power`, by supply domain, with the keys and rules of die contract 1.3, and `rails[].ir_drop_limit_percent`, with `power_rail` on a ground rail. An entry of `power` replaces the contract's whole entry for that domain. Each key carries its minor as schema data (`x-since`, `SOURCE_KEY_SINCE`) and in the schema's `allOf` branch on the stamp; a source stamped below 1.8 that writes one is refused, and a writer stamps `"1.8"` only on a source that writes one. Readers implement 1.8, so `"1.9"` is the first minor that warns. No assembly key changed. Reader release 1.43.0. |

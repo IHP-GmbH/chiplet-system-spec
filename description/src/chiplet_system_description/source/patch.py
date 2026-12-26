@@ -8,7 +8,8 @@ consults no clock or environment, so a caller can show the diff, check the
 file's digest and write the result itself. The edits, each naming its item as
 the input file names it:
 
-- :class:`Replace` rewrites one field of an item, or adds it when absent;
+- :class:`Replace` rewrites one field of an item, or adds it when absent, or one
+  number in a carrier device entry's ``params``;
 - :class:`Insert` adds an item line at the end of its block, writing the block
   key too when the block is absent;
 - :class:`Delete` removes an item line, and the block key with its last item;
@@ -48,7 +49,7 @@ import difflib
 import hashlib
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import yaml
 
@@ -56,6 +57,7 @@ from .._cfio import cfio
 from ..errors import SystemSpecError
 from ..model import PortRef
 from .document import (
+    Source,
     ITEM_KEYS,
     REQUIRED_KEYS,
     ROTATIONS,
@@ -66,10 +68,13 @@ from .document import (
     expand,
     parse_ref,
 )
+from .macros import entries_not_handled
 from .plan import collapse
+from .die_power import power_text
 from .rail_requirement import RAIL_REQUIREMENT_KEYS
 from .rows import _ExternalRows, flow_list, inserted_at_end, last_row
-from .scalars import number, quantized, quote, scalar
+from .scalars import (KEPT_AS_WRITTEN, exact, is_number, number, quantized, quote, same_exact,
+                      scalar)
 from .unplaced import content_minor
 from .versions import choose_stamp
 
@@ -77,19 +82,27 @@ from .versions import choose_stamp
 BLOCKS = ("dies", "buses", "links", "rails", "alone", "open")
 #: The fields a Replace may set, per block.
 FIELDS = {
-    "dies": ("at", "rotation"),
+    "dies": ("die", "at", "rotation", "method", "thickness", "admission"),
     "buses": ("ports", "net_prefix", "net_suffix"),
     "links": ("net",),
-    "rails": ("name", "ports"),
+    "rails": ("name", "class", "volts", "ports"),
 }
+#: What the one field of a carrier device entry (``macros``, format 1.6) a
+#: Replace may set begins with: ``params.<name>``, a parameter by the name its
+#: device states. No other edit touches an entry.
+ENTRY_PARAM = "params."
 
 
 @dataclass(frozen=True)
 class Replace:
     """Set ``field`` of ``item`` in ``block``. ``value`` is, by field: ``at`` an
-    (x, y) pair of numbers, ``rotation`` one of 0, 90, 180, 270, ``ports`` the
-    refs (rails) or port names (buses) in order, any other field a string, or
-    None to drop an optional one."""
+    (x, y) pair of numbers, ``rotation`` one of 0, 90, 180, 270, ``thickness``
+    and ``volts`` a number (compared as the system holds them:
+    :mod:`.scalars`), ``ports`` the refs (rails) or port names (buses) in
+    order, any other field a string, or None to drop an optional one (``at``
+    included: the die is unplaced again). On ``macros`` (carrier device
+    entries), ``field`` is ``params.<name>`` and ``value`` a number: an entry's
+    id, device, at and rotation are not this edit's to write."""
 
     block: str
     item: str
@@ -218,6 +231,16 @@ def _encode(text: str, crlf: bool) -> bytes:
     return (text.replace("\n", "\r\n") if crlf else text).encode("utf-8")
 
 
+def refuse_unhandled_entries(source: Source, command: str) -> None:
+    """:class:`EditRefused` when ``command`` does not handle ``source``'s
+    carrier device entries yet, in the one sentence the guard gives
+    (:func:`.macros.entries_not_handled`): the file reads as a source, so no
+    "fix it with check" goes before it."""
+    found = entries_not_handled(source, command)
+    if found is not None:
+        raise EditRefused([EditFinding(found.code, found.line, None, found.message)])
+
+
 def not_a_source(findings: Sequence[Finding]) -> EditRefused:
     lines = [EditFinding("not_a_source", 0, None,
                          "The file does not read as a source; fix it with "
@@ -279,6 +302,9 @@ class Composed:
         self.system = self.roots["system"][1]
         self.keys: Dict[str, Tuple[yaml.Node, yaml.Node]] = {}
         self.items: Dict[Tuple[str, str], yaml.Node] = {}
+        #: Carrier device entries by id, under ``macros``: apart from
+        #: :attr:`items`, since no edit inserts, deletes or names one.
+        self.entries: Dict[Tuple[str, str], yaml.Node] = {}
         self.edges: List[yaml.Node] = []
         #: Each edge row by its edge, and the ``edges`` mapping (None: absent).
         self.rows: Dict[str, yaml.Node] = {}
@@ -288,6 +314,9 @@ class Composed:
             if key.value in BLOCKS:
                 for item in value.value:
                     self.items[(key.value, identity(key.value, item))] = item
+            elif key.value == "macros":
+                for item in value.value:
+                    self.entries[("macros", _get(item, "id").value)] = item
             elif key.value == "external":
                 edges = _get(value, "edges")
                 if edges is not None:
@@ -300,7 +329,7 @@ class Composed:
 
     def item(self, block: str, name: str) -> yaml.Node:
         try:
-            return self.items[(block, name)]
+            return self.entries[(block, name)] if block == "macros" else self.items[(block, name)]
         except KeyError:
             raise ValueError(f"{block} has no item {name!r}") from None
 
@@ -347,8 +376,12 @@ def _value_text(block: str, key: str, value: Any) -> str:
         return f"[{number(quantized(value[0]))}, {number(quantized(value[1]))}]"
     if key == "rotation":
         return str(int(value))
-    if key in ("thickness", "volts", *RAIL_REQUIREMENT_KEYS):
+    if key in KEPT_AS_WRITTEN:
+        return exact(value)
+    if key in RAIL_REQUIREMENT_KEYS or key == "ir_drop_limit_percent":
         return number(value)
+    if key == "power":
+        return power_text(value)
     if key == "ports":
         return flow_list(ref_list(value) if block == "rails" else collapse(list(value)))
     if key == "ends":
@@ -428,21 +461,86 @@ class _Patcher(_ExternalRows):
         self.inserts: Dict[str, List[Tuple[str, str]]] = {}
         #: External rows written whole, by row (:class:`SetEntries`).
         self.whole_rows: Dict[str, Tuple[str, ...]] = {}
+        #: Rails an edit renames, old name to new; their entries follow in
+        #: :meth:`place_entries`.
+        self.renamed: Dict[str, str] = {}
+        #: Parameters added to an entry that did not state them, by entry id.
+        self.added_params: Dict[str, Dict[str, str]] = {}
+        #: Each parameter an edit set, by (entry id, name).
+        self.set_params: Set[Tuple[str, str]] = set()
 
     def change(self, block, item, field, old, new, line):
         self.changes.append(Change(block, item, field, old, new, line))
 
+    def no_aliases(self, what: str) -> None:
+        """Refuse ``what`` in a file that uses YAML aliases. A value held by
+        reference is another place's too, so writing it here would change both,
+        or land on the place that holds it."""
+        if any(isinstance(token, yaml.AliasToken) for token in yaml.scan(self.text)):
+            raise EditRefused([EditFinding(
+                "not_expressible", 0, None,
+                f"{what} cannot be written in a file that uses YAML "
+                "aliases (*name); write each value out where it is used")])
+
     # --- replace ------------------------------------------------------------
+    def entry_param(self, edit: Replace) -> None:
+        """Set one number in an entry's ``params``, written as :func:`exact`
+        writes it: in place when the entry states it, else added after the ones
+        it states."""
+        name = edit.field.removeprefix(ENTRY_PARAM)
+        if not edit.field.startswith(ENTRY_PARAM) or not name:
+            raise ValueError(f"macros: field {edit.field!r} cannot be replaced")
+        value = edit.value
+        if not is_number(float(value) if isinstance(value, Decimal) else value):
+            raise ValueError(f"macros: {edit.field} takes a number, not {value!r}")
+        entry = self.doc.item("macros", edit.item)
+        self.no_aliases(f"macros: {edit.item} {edit.field}")
+        if (edit.item, name) in self.set_params:
+            raise ValueError(f"macros: {edit.item} {edit.field} is set twice")
+        self.set_params.add((edit.item, name))
+        new, params = exact(value), _get(entry, "params")
+        held = None if params is None else _get(params, name)
+        if held is not None:
+            # Compared as the reader reads it: YAML 1.1 takes 010 for 8.
+            if exact(yaml.safe_load(held.value)) == new:
+                return
+            self.token(held, new)
+        else:
+            self.added_params.setdefault(edit.item, {})[name] = new
+        self.change("macros", edit.item, edit.field, None if held is None else held.value, new,
+                    entry.start_mark.line + 1)
+
+    def place_params(self) -> None:
+        """Write the parameters :meth:`entry_param` adds, together per entry."""
+        for item, added in self.added_params.items():
+            entry = self.doc.item("macros", item)
+            text = ", ".join(f"{scalar(name)}: {value}" for name, value in added.items())
+            params = _get(entry, "params")
+            if params is None:
+                at = _get(entry, "device").end_mark.index
+                text = f", params: {{{text}}}"
+            elif params.value:
+                at = params.value[-1][1].end_mark.index
+                text = f", {text}"
+            else:
+                # Before its brace: an anchor or a tag may stand before the opening one.
+                at = params.end_mark.index - 1
+            self.spans.put(at, at, text)
+
     def replace(self, edit: Replace) -> None:
+        if edit.block == "macros":
+            self.entry_param(edit)
+            return
         if edit.field not in FIELDS.get(edit.block, ()):
             raise ValueError(f"{edit.block}: field {edit.field!r} cannot be replaced")
         item = self.doc.item(edit.block, edit.item)
         self.touched.add((edit.block, edit.item))
         line = item.start_mark.line + 1
         node = _get(item, edit.field)
-        if edit.block == "dies" and _get(item, "at") is None:
+        placing = edit.field in ("at", "rotation") and edit.value is not None
+        if edit.block == "dies" and placing and _get(item, "at") is None:
             raise ValueError(f"dies: {edit.item} has no at; place it")
-        if edit.field == "at":
+        if edit.field == "at" and edit.value is not None:
             moved = False
             for i, value in enumerate(edit.value):
                 if _decimal(node.value[i]) != quantized(value):
@@ -452,7 +550,7 @@ class _Patcher(_ExternalRows):
                 self.change(edit.block, edit.item, "at", self.written(node),
                             _value_text("dies", "at", edit.value), line)
             return
-        if edit.field == "rotation":
+        if edit.field == "rotation" and edit.value is not None:
             turned = _rotation(edit.value)
             if node is not None and int(node.value) != turned:
                 self.token(node, str(turned))
@@ -462,8 +560,7 @@ class _Patcher(_ExternalRows):
                 self.spans.put(at.end_mark.index, at.end_mark.index, f", rotation: {turned}")
                 self.change("dies", edit.item, "rotation", None, str(turned), line)
             return
-        if edit.value is None and (edit.field in ITEM_KEYS[edit.block][:1]
-                                   or edit.field == "ports"):
+        if edit.value is None and edit.field in REQUIRED_KEYS[edit.block]:
             raise ValueError(f"{edit.block}: field {edit.field!r} is required")
         new = None if edit.value is None else _value_text(edit.block, edit.field, edit.value)
         old = None if node is None else self.written(node)
@@ -473,7 +570,9 @@ class _Patcher(_ExternalRows):
                       else collapse(list(edit.value)))
             if self._expanded(current, edit.block) == self._expanded(wanted, edit.block):
                 return
-        elif node is not None and edit.value is not None and node.value == edit.value:
+        elif node is not None and edit.value is not None and (
+                same_exact(node.value, str(edit.value))
+                if edit.field in KEPT_AS_WRITTEN else node.value == edit.value):
             return
         if node is None and edit.value is None:
             return
@@ -490,10 +589,19 @@ class _Patcher(_ExternalRows):
             self.spans.put(after.end_mark.index, after.end_mark.index, f", {edit.field}: {new}")
         self.change(edit.block, edit.item, edit.field, old, new, line)
         if edit.block == "rails" and edit.field == "name":
-            for edge in self.doc.edges + ([self.doc.pins] if self.doc.pins else []):
-                for entry in edge.value:
-                    if entry.value == edit.item:
-                        self.token(entry, new)
+            self.no_aliases(f"rails: the new name of {edit.item}")
+            self.renamed[edit.item] = edit.value
+
+    def rename_power_rails(self) -> None:
+        """Each ``power_rail`` that names a renamed rail, under its new name."""
+        gone = self.deleted.get("rails", set())
+        for (block, name), item in self.doc.items.items():
+            node = _get(item, "power_rail") if block == "rails" and name not in gone else None
+            if node is not None and node.value in self.renamed:
+                new = scalar(self.renamed[node.value])
+                self.change("rails", name, "power_rail", self.written(node), new,
+                            item.start_mark.line + 1)
+                self.token(node, new)
 
     def set_size(self, edit: SetSize) -> None:
         """Set the carrier's size, or add it after ``top_cell`` when absent."""
@@ -575,7 +683,10 @@ class _Patcher(_ExternalRows):
         self.inserts.setdefault(edit.block, []).append((name, item_line(edit.block, edit.item)))
 
     def place_inserts(self) -> None:
-        for block, lines in self.inserts.items():
+        # two new blocks may land after one line: they go in the order the
+        # format writes blocks, whatever the order the edits came in
+        for block in sorted(self.inserts, key=SYSTEM_KEYS.index):
+            lines = self.inserts[block]
             seq = self.doc.keys[block][1] if block in self.doc.keys else None
             if seq is not None and seq.value:
                 last = seq.value[-1]
@@ -624,8 +735,7 @@ class _Patcher(_ExternalRows):
 
 def _restamp(patcher: "_Patcher", before, name: str) -> None:
     """Set the stamp to the lowest minor the patched content needs, when the
-    edits added content of a higher minor than the stamp (a rail's ``volts`` or
-    routing requirement),
+    edits added content of a higher minor than the stamp (a rail's ``volts``, say)
     or took away what needed more (placing an unplaced source); else it stays
     as the author wrote it. The content is read once, under the highest minor
     this reader implements, to learn what it needs; content that does not read
@@ -673,8 +783,10 @@ def patch_system(data: bytes, edits: Sequence[Edit], *, name: str = "system.chip
         else:
             raise TypeError(f"not an edit: {edit!r}")
     patcher.check()
+    patcher.place_params()
     patcher.place_inserts()
     patcher.place_entries()
+    patcher.rename_power_rails()
     patcher.drop_empty_blocks()
     if patcher.spans.apply(text) == text:
         return Patch(data, "", sha, ())

@@ -59,7 +59,7 @@ inline constexpr const char* SOURCE_FORMAT_VERSION = "1.1";
 // open, and it is a promise that the code path for that major exists here. The
 // static_assert below is the half of the rule a comment cannot keep: every stamp
 // this library states must be something it reads without a warning.
-inline constexpr std::array<const char*, 1> ACCEPTED_FORMAT_VERSIONS{{"1.5"}};
+inline constexpr std::array<const char*, 1> ACCEPTED_FORMAT_VERSIONS{{"1.8"}};
 
 namespace detail {
 constexpr bool same_text(const char* a, const char* b) {
@@ -110,7 +110,7 @@ static_assert(detail::is_readable(SUPPORTED_FORMAT_VERSION) &&
 // a reader RELEASE, so a vendored mirror can be gated on a version instead of on
 // bytes. The two reference implementations ship one release number, and
 // conformance/test_version_policy.py fails if they drift apart.
-inline constexpr const char* READER_RELEASE = "1.27.0";
+inline constexpr const char* READER_RELEASE = "1.44.0";
 
 // The closed interfaces[].type vocabulary (spec validation rule 4), exported
 // because a consumer needs it. This library carries whatever string the document
@@ -125,6 +125,17 @@ inline constexpr const char* READER_RELEASE = "1.27.0";
 // reads all four.
 inline constexpr std::array<const char*, 5> kKnownInterfaceTypes = {
     {"micro_bump", "copper_pillar", "tsv", "wire_bond", "solder_bump"}};
+
+// The closed components[].orientation vocabulary: the two values the coordinate
+// frame contract (2.4) defines. "face_down" is not one of them; flip-chip
+// mounting is written "flip_chip". This library carries any other string as
+// written and reports it through LoadOptions::on_warn at parse; a consumer that
+// cannot place a die with an unknown orientation refuses it, and this array is
+// exported so it can. Its three machine-readable copies (this array,
+// schemas/chiplet.schema.json and the Python KNOWN_ORIENTATIONS) are compared
+// by conformance/test_orientation_vocabulary.py.
+inline constexpr std::array<const char*, 2> kKnownOrientations = {
+    {"face_up", "flip_chip"}};
 
 // Per closed vocabulary, the members added after 1.0 and the format minor that
 // added each; a member with no row is since 1.0. A document stamped below a
@@ -141,6 +152,20 @@ struct MemberSince {
 };
 inline constexpr std::array<MemberSince, 1> kMemberSince{{
     {"interfaces[].type", "solder_bump", "1.1"},
+}};
+
+// A key of a design added after 1.0 with the minor that added it, by its path.
+// The same rule as kMemberSince, and the same data as the Python reference's
+// DESIGN_KEY_SINCE; conformance/test_member_since.py holds both to the schema.
+struct KeySince {
+    const char* path;
+    const char* since;
+};
+
+inline constexpr std::array<KeySince, 3> kDesignKeySince{{
+    {"components[].device", "1.7"},
+    {"components[].params", "1.7"},
+    {"technologies.<id>.package_revision", "1.7"},
 }};
 
 // Throw ChipletFormatError when `member` of vocabulary `field` appears in a
@@ -164,6 +189,9 @@ inline constexpr std::array<const char*, 1> kKnownUnits = {{"um"}};
 // consumer that has to write the loop itself will write it slightly differently
 // somewhere, and then two consumers disagree about one document.
 bool is_known_interface_type(const std::string& t);
+
+// Whether `o` is a member of kKnownOrientations, for the same reason.
+bool is_known_orientation(const std::string& o);
 
 // Apply the tolerant format_version policy (parity-bound to the Python
 // check_format_version): malformed, or a major outside ACCEPTED_FORMAT_VERSIONS
@@ -218,12 +246,13 @@ public:
 // Enum-like fields (component type, interface type, io_class, orientation,
 // anchor) are kept as their canonical YAML *strings*, and that is now true of
 // every one of them without exception: nothing in this library refuses a
-// document over an unrecognised member, and an unrecognised interfaces[].type is
-// reported through LoadOptions::on_warn at parse. The format owns the
-// vocabulary, the schema closes each list for WRITERS, and consumers (e.g. a GPL
-// host) map these strings into their own richer enums, own any UX such as
-// warnings on unknown values, and refuse the ELEMENT they cannot act on;
-// kKnownInterfaceTypes above is exported so they can. Net `class` is not in the
+// document over an unrecognised member, and an unrecognised interfaces[].type or
+// components[].orientation is reported through LoadOptions::on_warn at parse.
+// The format owns the vocabulary, the schema closes each list for WRITERS, and
+// consumers (e.g. a GPL host) map these strings into their own richer enums, own
+// any UX such as warnings on unknown values, and refuse the ELEMENT they cannot
+// act on; kKnownInterfaceTypes and kKnownOrientations above are exported so they
+// can. Net `class` is not in the
 // list because the format owns no net-class vocabulary at all: `Net::net_class`
 // is a free-form string with a default, not a closed set with an unlisted
 // member. Paths are kept verbatim as written in the file -- this library never
@@ -268,6 +297,9 @@ struct Technology {
     std::string stackup;
     double dbu = 0.001;
     bool has_dbu = false;        // whether dbu was present in the file
+    // The revision of the technology package the design's carrier devices were
+    // read from (format 1.7). std::nullopt when the key is absent.
+    std::optional<std::string> package_revision;
 };
 
 struct ConnectionStackLayer {
@@ -316,10 +348,11 @@ struct Component {
     Position3D position;
     Rotation3D rotation;
     // Raw orientation string. The contract defines only "face_up" (default)
-    // and "flip_chip" (see coord_frame_contract.md 2.4); "face_down" is a
-    // non-canonical alias consumers may accept-with-warning. Empty means the
-    // field was absent (treated as face_up downstream). The consumer validates
-    // the value.
+    // and "flip_chip" (see coord_frame_contract.md 2.4); "face_down" is not
+    // canonical, and interactive viewers may accept it with a warning (2.4).
+    // Any value outside kKnownOrientations is reported through on_warn at
+    // parse and kept as written. Empty means the field was absent (treated as
+    // face_up downstream). The consumer validates the value.
     std::string orientation;
     // Raw anchor string if the field was present; std::nullopt if absent. The
     // consumer validates the value and owns the "missing anchor" warning.
@@ -339,6 +372,11 @@ struct Component {
     // Insertion-ordered key/value metadata.
     std::vector<std::pair<std::string, std::string>> metadata;
     std::vector<IOPad> io_pads;
+    // A carrier_macro's device and the values it is drawn with (format 1.7), in
+    // file order. std::nullopt when the key is absent, which is not the empty
+    // `params: {}` of a device with no parameters.
+    std::optional<std::string> device;
+    std::optional<std::vector<std::pair<std::string, double>>> params;
 };
 
 struct InterfaceEndpoint {

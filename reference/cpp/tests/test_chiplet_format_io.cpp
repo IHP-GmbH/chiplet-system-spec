@@ -361,6 +361,68 @@ void test_unknown_vocabulary_is_carried_across_the_cross_product() {
           "and the membership test with it");
 }
 
+// components[].orientation is closed to the two values of coordinate frame
+// contract 2.4. face_down is carried as written and reported exactly once on
+// on_warn, under either setting of validate; the two values and an absent one
+// raise nothing. The Python half is conformance/test_orientation_vocabulary.py,
+// over the same fixture and the same words.
+void test_face_down_orientation_is_carried_with_one_note() {
+    const std::string note =
+        "component U1: orientation 'face_down' is neither face_up nor flip_chip, "
+        "the two values the format defines (coordinate frame contract 2.4). The "
+        "value is kept as written. Write face_up or flip_chip; face_down is "
+        "written flip_chip.";
+    check(cfio::kKnownOrientations.size() == 2 &&
+              cfio::is_known_orientation("face_up") &&
+              cfio::is_known_orientation("flip_chip") &&
+              !cfio::is_known_orientation("face_down"),
+          "the exported orientation set is face_up and flip_chip");
+    for (bool validate : {true, false}) {
+        std::vector<std::string> sink;
+        cfio::LoadOptions opts;
+        opts.validate = validate;
+        opts.on_warn = [&sink](const std::string& m) { sink.push_back(m); };
+        cfio::ChipletDocument doc;
+        check_no_throw([&] {
+            doc = cfio::load(kFixturesDir + "/v1_0_face_down_orientation.chiplet",
+                             opts);
+        }, "face_down is not refused (validate " +
+               std::string(validate ? "on" : "off") + ")");
+        check(sink.size() == 1 && sink[0] == note,
+              "face_down gives exactly one note, in the approved words (validate " +
+                  std::string(validate ? "on" : "off") + ")");
+        check(doc.components.size() == 3 &&
+                  doc.components[0].orientation == "face_down",
+              "and the value is carried as written");
+    }
+    for (const std::string& value :
+         {std::string("face_up"), std::string("flip_chip"), std::string()}) {
+        std::string text =
+            "format_version: \"1.0\"\nassembly:\n  name: a\ncomponents:\n"
+            "- id: D\n  type: die\n";
+        if (!value.empty()) text += "  orientation: " + value + "\n";
+        std::vector<std::string> sink;
+        cfio::LoadOptions opts;
+        opts.on_warn = [&sink](const std::string& m) { sink.push_back(m); };
+        cfio::loads(text, opts);
+        check(sink.empty(), "orientation '" + value + "' raises no note");
+    }
+    // A value that is not a scalar cannot be carried in the string field, and
+    // reading it as absent would place the die face_up with no word: it is
+    // reported, with the node as written in flow style.
+    {
+        std::vector<std::string> sink;
+        cfio::LoadOptions opts;
+        opts.validate = false;
+        opts.on_warn = [&sink](const std::string& m) { sink.push_back(m); };
+        cfio::loads("format_version: \"1.0\"\nassembly:\n  name: a\ncomponents:\n"
+                    "- id: D\n  type: die\n  orientation: [a]\n", opts);
+        check(sink.size() == 1 &&
+                  sink[0].rfind("component D: orientation [a] is neither", 0) == 0,
+              "a non-scalar orientation gives exactly one note");
+    }
+}
+
 // One document per member of the closed vocabulary of validation rule 4. That
 // the four copies of the LIST agree (this reader, the schema, the spec prose,
 // the Python constant) is checked by conformance/test_interface_types.py on the
@@ -1419,6 +1481,85 @@ void test_member_since_matches_the_oracle() {
     check(ran >= 5, "the member-since oracle ran its rows");
 }
 
+// Carrier devices in a design (format 1.7), over the oracle the Python reader and
+// the schema run in conformance/test_carrier_devices.py. A case that reads is
+// also written back: the device, every value and the package revision survive,
+// and the stamp is the content's.
+void test_carrier_devices_match_the_oracle() {
+    const std::string path = kFixturesDir + "/carrier_device_cases.json";
+    YAML::Node oracle;
+    try {
+        oracle = YAML::LoadFile(path);
+    } catch (const YAML::Exception&) {
+        check(false, "no carrier-device oracle at " + path);
+        return;
+    }
+    int ran = 0;
+    for (const auto& c : oracle["cases"]) {
+        const std::string name = "carrier-device oracle: " + c["name"].as<std::string>();
+        const std::string text = c["text"].as<std::string>();
+        ++ran;
+        if (c["verdict"].as<std::string>() == "refuse") {
+            const std::string says = c["says"].as<std::string>();
+            std::string said = "(read)";
+            try {
+                cfio::loads(text);
+            } catch (const cfio::ChipletFormatError& e) {
+                said = e.what();
+            } catch (const std::exception& e) {
+                said = std::string("(not a ChipletFormatError) ") + e.what();
+            }
+            check(said == says, name + " says: " + said);
+            continue;
+        }
+        cfio::ChipletDocument doc;
+        cfio::ChipletDocument again;
+        try {
+            doc = cfio::loads(text);
+            again = cfio::loads(cfio::dumps(doc));
+        } catch (const std::exception& e) {
+            check(false, name + " did not read: " + e.what());
+            continue;
+        }
+        check(again.format_version == "1.7", name + " is written at 1.7");
+        check(again.components.size() == doc.components.size(), name + " keeps its components");
+        for (std::size_t i = 0; i < doc.components.size(); ++i) {
+            const auto& was = doc.components[i];
+            const auto& is = again.components[i];
+            check(is.device == was.device && is.params == was.params &&
+                      is.position.x == was.position.x && is.position.y == was.position.y &&
+                      is.rotation.z == was.rotation.z && is.anchor == was.anchor,
+                  name + " keeps " + was.id);
+        }
+        check(again.technologies.at(0).package_revision == std::string("2.1"),
+              name + " keeps the package revision");
+    }
+    check(ran >= 30, "the carrier-device oracle ran its cases");
+}
+
+// A character the writer must escape turns every text of the file to double
+// quotes, and a number written so is not a number to either reader.
+void test_an_escaped_text_leaves_a_parameter_a_number() {
+    const YAML::Node oracle = YAML::LoadFile(kFixturesDir + "/carrier_device_cases.json");
+    cfio::ChipletDocument doc;
+    for (const auto& c : oracle["cases"]) {
+        if (c["verdict"].as<std::string>() == "refuse") continue;
+        doc = cfio::loads(c["text"].as<std::string>());
+        break;
+    }
+    check(!doc.components.empty(), "the oracle has a case that reads");
+    for (auto& comp : doc.components) {
+        if (comp.params && !comp.params->empty()) comp.params->begin()->second = 0.00001;
+    }
+    doc.assembly.description = "demo" + utf8_of("U+2028") + "x";
+    const std::string text = cfio::dumps(doc);
+    check(text.find("1.0e-05") != std::string::npos && text.find("\"1.0e-05\"") == std::string::npos,
+          "the parameter is written without quotes: " + text);
+    cfio::ChipletDocument again;
+    check_no_throw([&] { again = cfio::loads(text); }, "the file this writer produced loads");
+    check(again.assembly.description == doc.assembly.description, "the text round-trips");
+}
+
 void test_implemented_minor_reads_silently() {
     // 1.1 is the highest minor this reader implements, so it does not warn,
     // although the assembly stamp is still "1.0".
@@ -1487,12 +1628,12 @@ void test_an_assembly_never_carries_unplaced() {
 }
 
 void test_higher_minor_warns_and_accepts() {
-    const std::string text = "format_version: \"1.6\"\nassembly:\n  name: a\n";
+    const std::string text = "format_version: \"1.9\"\nassembly:\n  name: a\n";
     std::vector<std::string> sink;
     cfio::LoadOptions opts;
     opts.on_warn = [&sink](const std::string& m) { sink.push_back(m); };
     cfio::ChipletDocument doc = cfio::loads(text, opts);
-    check(doc.format_version == "1.6",
+    check(doc.format_version == "1.9",
           "same-major higher minor is accepted");
     check(!doc.warnings.empty(),
           "higher minor records a per-document warning");
@@ -1519,10 +1660,10 @@ void test_malformed_version_rejected() {
 
 void test_typed_writer_stamps_supported_for_higher_minor() {
     // The C++ struct writer is lossy (unknown top-level keys are not carried),
-    // so a "1.6" input is written back as the supported "1.0" -- the OPPOSITE of
+    // so a "1.9" input is written back as the supported "1.0" -- the OPPOSITE of
     // the Python passthrough writer, and the impl-class distinction the
     // conformance manifest encodes.
-    const std::string text = "format_version: \"1.6\"\nassembly:\n  name: a\n";
+    const std::string text = "format_version: \"1.9\"\nassembly:\n  name: a\n";
     cfio::LoadOptions opts;
     opts.allow_intermediate = true;
     cfio::ChipletDocument doc = cfio::loads(text, opts);
@@ -1769,6 +1910,7 @@ int main() {
     test_unknown_interface_type_is_carried_not_refused();
     test_unknown_vocabulary_is_carried_across_the_cross_product();
     test_every_known_interface_type_is_accepted();
+    test_face_down_orientation_is_carried_with_one_note();
     test_pad_usage_rule_refuses_a_mismatched_pad();
     test_flow_block_is_the_exact_source_slice();
     test_flow_block_is_re_emitted_byte_for_byte();
@@ -1786,6 +1928,8 @@ int main() {
     test_interconnect_adapter_and_technology();
     test_technology_stackup_roundtrip();
     test_member_since_matches_the_oracle();
+    test_carrier_devices_match_the_oracle();
+    test_an_escaped_text_leaves_a_parameter_a_number();
     test_solder_bump_is_held_to_its_minor();
     test_units_are_closed_to_um();
     test_implemented_minor_reads_silently();

@@ -79,14 +79,14 @@ def test_accept_additive_unknown_key_roundtrips():
 
 def test_higher_minor_warns_and_accepts():
     with pytest.warns(cfio.FormatVersionWarning):
-        assert cfio.check_format_version("1.6") == "1.6"
+        assert cfio.check_format_version("1.9") == "1.9"
 
 
 def test_warn_once_deduped_default_channel():
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always")
-        cfio.check_format_version("1.6")
-        cfio.check_format_version("1.6")
+        cfio.check_format_version("1.9")
+        cfio.check_format_version("1.9")
     fired = [w for w in rec if issubclass(w.category, cfio.FormatVersionWarning)]
     assert len(fired) == 1  # deduped per distinct version
 
@@ -95,8 +95,8 @@ def test_on_warn_callback_is_undeduped():
     events = []
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        cfio.check_format_version("1.6", on_warn=events.append)
-        cfio.check_format_version("1.6", on_warn=events.append)
+        cfio.check_format_version("1.9", on_warn=events.append)
+        cfio.check_format_version("1.9", on_warn=events.append)
     assert len(events) == 2  # every event, undeduped
 
 

@@ -56,13 +56,22 @@ SCHEMA_NEGATIVE = {
     "v1_0_unknown_type_meets_known_io_class.chiplet":
         "the same, on an interface that meets a pad with a known io_class",
     "v1_1_units_other.chiplet": "assembly.units outside the closed set",
+    "v1_0_face_down_orientation.chiplet":
+        "a component orientation outside the closed enum (face_down)",
     "v1_3_unplaced_assembly.chiplet": "the root unplaced without a system block",
+    "v1_9_higher_minor.chiplet": "an undeclared root key, carried by a higher minor",
 }
 
 #: The ONLY documents where the structural schema and the reference reader
 #: disagree, each with the reason it is deliberate. schema/reader are the two
 #: verdicts: True == accepts.
 DIVERGENCES = {
+    "v1_9_higher_minor.chiplet": {
+        "schema": False, "reader": True,
+        "why": "A higher minor's undeclared ROOT key: the reader warns on the stamp and "
+               "carries the key additively, as it does v1_0_additive_unknown_key's; the "
+               "schema closes the root, so it refuses the key at any stamp.",
+    },
     "v1_0_additive_unknown_key.chiplet": {
         "schema": False, "reader": True,
         "why": "An undeclared ROOT key. The reader is a passthrough and carries "
@@ -106,6 +115,16 @@ DIVERGENCES = {
                "violation. Rule 8 relates two closed vocabularies and a member "
                "of neither is outside its domain, so it is skipped the way an "
                "unrecognised io_class already was.",
+    },
+    "v1_0_face_down_orientation.chiplet": {
+        "schema": False, "reader": True,
+        "why": "A die written face_down. The coordinate frame contract (2.4) "
+               "defines only face_up and flip_chip, so the schema closes the "
+               "orientation enum to those two and binds WRITERS; the reference "
+               "readers carry the string and warn, by the carry rule above. A "
+               "consumer that places dies refuses the die, which is what "
+               "KNOWN_ORIENTATIONS and the C++ kKnownOrientations are exported "
+               "for.",
     },
     "v1_0_system_block.chiplet": {
         "schema": True, "reader": False,
@@ -180,14 +199,14 @@ def test_chiplet_schema_is_wellformed_draft07():
     cls.check_schema(CHIPLET_SCHEMA)
 
 
-def test_root_is_closed_and_declares_the_thirteen_spec_keys():
+def test_root_is_closed_and_declares_the_fourteen_spec_keys():
     # The root key table in docs/CHIPLET_FORMAT_SPEC.md is the contract; this is
     # that table, executable. A key added to one and not the other fails here.
     assert CHIPLET_SCHEMA["additionalProperties"] is False
     assert set(CHIPLET_SCHEMA["properties"]) == {
         "format_version", "assembly", "technologies", "connection_stacks",
         "components", "interconnect", "interposer", "interfaces", "netlist",
-        "flow", "system", "unplaced", "_metadata",
+        "flow", "system", "unplaced", "requires_reader", "_metadata",
     }
     assert set(CHIPLET_SCHEMA["required"]) == {"format_version", "assembly"}
 
@@ -222,12 +241,14 @@ def test_every_committed_chiplet_validates_except_pinned_divergences():
 def test_all_blocks_fixture_exercises_every_root_key():
     # A coverage fixture that stops covering is worse than none: it reports green
     # over blocks nothing validates any more.
-    # `system` and `unplaced` are the root keys it cannot carry: they are a
-    # source document's, which holds no derived block, so the system block has
-    # its own coverage fixture.
+    # `system`, `unplaced` and `requires_reader` are the root keys it cannot
+    # carry: they are a source document's, which holds no derived block, so the
+    # system block has its own coverage fixture.
     present = set(ALL_BLOCKS) | {"_metadata"}
-    assert present == set(CHIPLET_SCHEMA["properties"]) - {"system", "unplaced"}
-    system_keys = set(CHIPLET_SCHEMA["definitions"]["system"]["properties"])
+    assert present == set(CHIPLET_SCHEMA["properties"]) - {"system", "unplaced", "requires_reader"}
+    # `macros` (format 1.6) needs a 1.6 stamp, which this 1.1 fixture cannot
+    # carry; description/tests/test_source_macros.py covers it.
+    system_keys = set(CHIPLET_SCHEMA["definitions"]["system"]["properties"]) - {"macros"}
     assert set(SYSTEM_SOURCE["system"]) == system_keys
 
 
@@ -405,6 +426,17 @@ def test_unknown_orientation_is_rejected():
     doc = copy.deepcopy(ALL_BLOCKS)
     doc["components"][1]["orientation"] = "upside_down"
     assert not _valid(doc)
+
+
+def test_face_down_orientation_is_rejected():
+    # Not a value of the format (coordinate frame contract 2.4): flip-chip
+    # mounting is written flip_chip. The two values stay valid.
+    doc = copy.deepcopy(ALL_BLOCKS)
+    doc["components"][1]["orientation"] = "face_down"
+    assert not _valid(doc)
+    for value in ("face_up", "flip_chip"):
+        doc["components"][1]["orientation"] = value
+        assert _valid(doc), value
 
 
 def test_position_is_closed_and_numeric():
@@ -704,7 +736,7 @@ NEVER = {
 
 
 @pytest.mark.filterwarnings("ignore::chiplet_format_io.FormatVersionWarning")
-@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6"])
+@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8"])
 @pytest.mark.parametrize("edit", sorted(LEFT_OPEN) + sorted(NEVER))
 def test_schema_and_reader_agree_on_what_a_stamp_lets_a_source_leave_open(edit, stamp):
     """The schema's 1.3 branch and the reference reader give one verdict on
@@ -719,7 +751,7 @@ def test_schema_and_reader_agree_on_what_a_stamp_lets_a_source_leave_open(edit, 
 
 
 @pytest.mark.filterwarnings("ignore::chiplet_format_io.FormatVersionWarning")
-@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6"])
+@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8"])
 @pytest.mark.parametrize("admission, shaped", [
     ("admission.json", True), ("admissions/U1.json", True), ("C:/admission.json", True),
     ("dies\\admission.json", True), ("x:a.json", True), ("\\\\srv\\a.json", True),
@@ -740,7 +772,7 @@ def test_schema_and_reader_agree_on_a_die_s_admission(admission, shaped, stamp):
 
 
 @pytest.mark.filterwarnings("ignore::chiplet_format_io.FormatVersionWarning")
-@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6"])
+@pytest.mark.parametrize("stamp", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8"])
 @pytest.mark.parametrize("rail, requirement, shaped", [
     (1, {"width_um": 20}, True), (1, {"width_um": 0.5}, True),
     (0, {"width_um": 20}, True), (1, {"amps": 1.5, "current_density_ma_per_um": 75}, True),
@@ -763,4 +795,79 @@ def test_schema_and_reader_agree_on_a_rail_s_requirement(rail, requirement, shap
     doc["system"]["rails"][rail].update(requirement)
     expected = shaped and \
         cfio.parse_format_version(stamp) >= cfio.parse_format_version("1.5")
+    assert (_valid(doc), _reader_accepts(doc)) == (expected, expected)
+
+
+def test_below_1_6_a_source_writes_no_entry_and_no_requires_reader():
+    """Format 1.6 adds system.macros and the root requires_reader; the schema
+    holds a source stamped below it to neither, as the reader does."""
+    import copy
+
+    from jsonschema.validators import validator_for
+
+    check = validator_for(CHIPLET_SCHEMA)(CHIPLET_SCHEMA)
+    entry = copy.deepcopy(SYSTEM_SOURCE)
+    entry["system"]["macros"] = [{"id": "C1", "device": "cap"}]
+    entry["requires_reader"] = "1.6"
+    reader = copy.deepcopy(SYSTEM_SOURCE)
+    reader["requires_reader"] = "1.6"
+    for doc in (entry, reader):
+        for stamp, valid in (("1.5", False), ("1.6", True)):
+            doc["format_version"] = stamp
+            assert check.is_valid(doc) is valid, (stamp, sorted(doc))
+
+
+def test_from_1_6_entries_come_with_requires_reader_and_a_turned_entry_is_placed():
+    """The schema holds what the reader refuses at 1.6: entries with no
+    requires_reader, and an entry with a rotation and no at."""
+    import copy
+
+    from jsonschema.validators import validator_for
+
+    check = validator_for(CHIPLET_SCHEMA)(CHIPLET_SCHEMA)
+    doc = copy.deepcopy(SYSTEM_SOURCE)
+    doc["format_version"] = "1.6"
+    doc["requires_reader"] = "1.6"
+    doc["system"]["macros"] = [{"id": "C1", "device": "cap", "at": [1, 2], "rotation": 90}]
+    assert check.is_valid(doc)
+    no_reader = copy.deepcopy(doc)
+    del no_reader["requires_reader"]
+    assert not check.is_valid(no_reader)
+    turned = copy.deepcopy(doc)
+    del turned["system"]["macros"][0]["at"]
+    assert not check.is_valid(turned)
+
+
+@pytest.mark.filterwarnings("ignore::chiplet_format_io.FormatVersionWarning")
+@pytest.mark.parametrize("stamp", ["1.1", "1.6", "1.7", "1.8"])
+@pytest.mark.parametrize("block, index, stated, shaped", [
+    ("dies", 0, {"power": {"VDD": {"avg_amps": 0.1, "basis": "assumed"}}}, True),
+    ("dies", 0, {"power": {"VDD": {"avg_amps": 0.1, "peak_amps": 0.1, "basis": "stated"},
+                           "VSS": {"avg_amps": 1, "basis": "stated"}}}, True),
+    ("dies", 0, {"power": {}}, False), ("dies", 0, {"power": []}, False),
+    ("dies", 0, {"power": {"": {"avg_amps": 0.1, "basis": "assumed"}}}, False),
+    ("dies", 0, {"power": {"VDD": 0.1}}, False), ("dies", 0, {"power": {"VDD": {}}}, False),
+    ("dies", 0, {"power": {"VDD": {"avg_amps": 0.1}}}, False),
+    ("dies", 0, {"power": {"VDD": {"basis": "stated"}}}, False),
+    ("dies", 0, {"power": {"VDD": {"peak_amps": 0.1, "basis": "stated"}}}, False),
+    ("dies", 0, {"power": {"VDD": {"avg_amps": 0, "basis": "stated"}}}, False),
+    ("dies", 0, {"power": {"VDD": {"avg_amps": "1", "basis": "stated"}}}, False),
+    ("dies", 0, {"power": {"VDD": {"avg_amps": 0.1, "basis": "measured"}}}, False),
+    ("rails", 0, {"ir_drop_limit_percent": 5}, True),
+    ("rails", 1, {"ir_drop_limit_percent": 100}, True),
+    ("rails", 1, {"ir_drop_limit_percent": 100.5}, False),
+    ("rails", 1, {"ir_drop_limit_percent": 0}, False),
+    ("rails", 1, {"ir_drop_limit_percent": "5"}, False),
+    ("rails", 0, {"power_rail": "VDD"}, True), ("rails", 1, {"power_rail": "VDD"}, False),
+    ("rails", 0, {"power_rail": ""}, False), ("rails", 0, {"power_rail": 1}, False),
+])
+def test_schema_and_reader_agree_on_the_currents_and_the_limit(block, index, stated, shaped, stamp):
+    """A die's currents and a rail's voltage drop limit (format 1.8), on the
+    ground rail (0) and the power rail (1): one verdict at each stamp. A peak
+    below its average, a rail name that is not a power rail's and a value that
+    is not finite are the reader's alone, and are in its own tests."""
+    doc = copy.deepcopy(SYSTEM_SOURCE)
+    doc["format_version"] = stamp
+    doc["system"][block][index].update(stated)
+    expected = shaped and stamp == "1.8"
     assert (_valid(doc), _reader_accepts(doc)) == (expected, expected)

@@ -32,7 +32,7 @@
     },
     "description": {"type": "string"},
     "dbu_um": {"$ref": "#/$defs/positive_um", "x-capability-set": ["A"]},
-    "manufacturing_grid_um": {"$ref": "#/$defs/positive_um", "x-capability-set": ["A"]},
+    "manufacturing_grid_um": {"$ref": "#/$defs/positive_um", "x-capability-set": ["A"], "description": "Set A. From 1.3 on, required beside carrier_devices, and finite; the reader checks both."},
     "layer_properties": {
       "type": "object",
       "additionalProperties": false,
@@ -91,15 +91,19 @@
           "minItems": 1,
           "uniqueItems": true,
           "items": {"$ref": "#/$defs/name"}
+        },
+        "default_method": {
+          "$ref": "#/$defs/name",
+          "description": "Since 1.1. The method a new system file gives a die when neither the die nor its sheet names one. One of methods."
         }
       }
     },
     "external": {
       "type": "object",
       "additionalProperties": false,
-      "minProperties": 1,
+      "anyOf": [{"required": ["wire_bond"]}],
       "x-capability-set": ["A"],
-      "description": "Set A. How the carrier connects outside the assembly. Only wire_bond is modelled; a package naming another method is refused by the schema.",
+      "description": "Set A. How the carrier connects outside the assembly: at least one method, and since 1.1 the default profile across them. Only wire_bond is modelled; a package naming another method is refused by the schema.",
       "properties": {
         "wire_bond": {
           "type": "object",
@@ -107,8 +111,19 @@
           "required": ["pad_layer", "opening_layer"],
           "properties": {
             "pad_layer": {"$ref": "#/$defs/layer_name"},
-            "opening_layer": {"$ref": "#/$defs/layer_name"}
+            "opening_layer": {"$ref": "#/$defs/layer_name"},
+            "profiles": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {"$ref": "#/$defs/name"},
+              "additionalProperties": {"$ref": "#/$defs/member_path"},
+              "description": "Since 1.1. The wire-bond profiles the package ships, by id, each a file inside the package. A profile id is unique across the methods."
+            }
           }
+        },
+        "default_profile": {
+          "$ref": "#/$defs/name",
+          "description": "Since 1.1. The profile a new system file takes for its external pads: one of the methods' profiles."
         }
       }
     },
@@ -264,6 +279,25 @@
         }
       ]
     },
+    "adapters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["interposer", "interconnect"],
+      "x-capability-set": ["B"],
+      "x-capability-optional": true,
+      "description": "Set B, optional, since 1.1. The interposer and interconnect adapters a new system file names, by registry id. The package checks pass without it; a create that needs it says so.",
+      "properties": {
+        "interposer": {"$ref": "#/$defs/registry_id"},
+        "interconnect": {"$ref": "#/$defs/registry_id"}
+      }
+    },
+    "default_top_cell": {
+      "type": "string",
+      "pattern": "^[^\\s]+(?![\\s\\S])",
+      "x-capability-set": ["B"],
+      "x-capability-optional": true,
+      "description": "Set B, optional, since 1.1. The carrier's top cell a new system file names when none is given."
+    },
     "pcells": {
       "type": "object",
       "additionalProperties": false,
@@ -298,10 +332,111 @@
       "x-capability-set": ["C"],
       "description": "Set C. The electromigration limits file. Set C also needs the resistance slots of every routing layer and via filled in each descriptor variant, and a variant with no routing layer or no via fails it.",
       "properties": {"path": {"$ref": "#/$defs/member_path"}}
+    },
+    "carrier_devices": {
+      "type": "object",
+      "x-capability-set": ["B"],
+      "x-capability-optional": true,
+      "description": "Since 1.2. Set B, optional: the devices a source may place on the carrier as system.macros entries, keyed by device name. Each row states the device's PCell, its terminals and the metal each surfaces on, its parameters with their units and defaults, optionally the PDK's own refusal function (named, never run by this validator), its DC-connected terminal sets, its views, the values derived from its parameters, and its Xschem symbol. The validator checks terminal layers against the stack file, defaults against their ranges, that no pcell.fixed name is also a parameter, the arguments of the refusal and of each derived value against the parameters, their files as member paths, dc_groups as sets of the device's own terminals, the Xschem symbol's pins against its file and the terminals, and its attributes against the parameters (not against the file).",
+      "additionalProperties": {"$ref": "#/$defs/carrier_device"}
     }
   },
   "$defs": {
+    "carrier_device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pcell", "terminals", "params"],
+      "properties": {
+        "pcell": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["library", "cell"],
+          "properties": {
+            "library": {"type": "string", "minLength": 1},
+            "cell": {"type": "string", "minLength": 1},
+            "fixed": {
+              "type": "object",
+              "description": "Since 1.3. Arguments of the cell that every device of this row is drawn with, by the cell's own names. They are passed to the cell as they stand; an entry cannot set them, so no name is also in params.",
+              "minProperties": 1,
+              "propertyNames": {"minLength": 1},
+              "additionalProperties": {"type": ["string", "number", "boolean"]}
+            }
+          }
+        },
+        "terminals": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["layer"],
+            "properties": {"layer": {"type": "string", "minLength": 1}}
+          }
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["unit", "default"],
+            "properties": {
+              "unit": {"enum": ["um", "count"]},
+              "default": {"type": "number"},
+              "min": {"type": "number"},
+              "max": {"type": "number"}
+            }
+          }
+        },
+        "refusal": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file", "function", "args"],
+          "properties": {
+            "file": {"$ref": "#/$defs/member_path"},
+            "function": {"type": "string", "minLength": 1},
+            "args": {"type": "array", "items": {"type": "string", "minLength": 1}}
+          }
+        },
+        "dc_groups": {"description": "A list of terminal-name lists, each one DC-connected set; [] when no two terminals are DC-connected; absent when the package does not say. Its shape is the validator's check, so this schema leaves it open."},
+        "views": {"type": "object", "additionalProperties": {"type": "string"}},
+        "derived": {
+          "type": "object",
+          "description": "Since 1.4. Values a tool may show for a device, by name, such as capacitance: each is what a function of the package returns for the parameters named in args, in their order and in the row's units. It returns one finite number in unit. This validator never runs it, and cannot tell a number in another unit. A tool that shows the value shows its assumed and backside with it.",
+          "minProperties": 1,
+          "propertyNames": {"minLength": 1},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "function", "args", "unit"],
+            "properties": {
+              "file": {"$ref": "#/$defs/member_path"},
+              "function": {"type": "string", "minLength": 1},
+              "args": {"type": "array", "items": {"type": "string", "minLength": 1}},
+              "unit": {"enum": ["F", "H", "ohm"]},
+              "assumed": {"type": "boolean", "description": "Since 1.5. True when the value rests on a number that nobody has confirmed for this process, such as one taken from another process."},
+              "backside": {"enum": ["none", "grounded", "not_connected"], "description": "Since 1.5. The one case of the carrier's backside the value holds for: none, no metal there; grounded, metal connected to ground; not_connected, metal that is connected to nothing. Absent when the package names no case. The value for another case is a value of its own, with its own name."}
+            }
+          }
+        },
+        "xschem": {
+          "type": "object",
+          "description": "Since 1.4. The device on an Xschem sheet: its symbol file, each pin of that file with the terminal it stands for, and each attribute that holds a value with the parameter it holds, as in {\"len\": \"l\"}. Every terminal and every parameter is named once. The row's unit says how a value is written: um in metres, count as a whole number.",
+          "additionalProperties": false,
+          "required": ["symbol", "pins", "params"],
+          "properties": {
+            "symbol": {"$ref": "#/$defs/member_path"},
+            "pins": {"type": "object", "propertyNames": {"minLength": 1}, "additionalProperties": {"type": "string"}},
+            "params": {"type": "object", "propertyNames": {"minLength": 1}, "additionalProperties": {"type": "string"}}
+          }
+        }
+      }
+    },
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"},
+    "registry_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?![\\s\\S])",
+      "description": "Since 1.1. An id of the ADK registry, its ID_PATTERN: a path in its place is refused."
+    },
     "layer_name": {
       "type": "string",
       "minLength": 1,

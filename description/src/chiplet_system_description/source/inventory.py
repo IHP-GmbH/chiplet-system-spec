@@ -7,9 +7,10 @@ The folder holds ``die-contract.json`` beside the files it binds. This module
 reads only what a source needs to elaborate and to check at tier 1: the top
 cell, the box, the technology, per port its direction, role, net and pads in
 ordinal order, and the supply domain of each power and ground pad with the
-volts the contract declares for it (die contract 1.2). It does not admit the die. Admission (the digests the contract
-binds, the strict contract read) belongs to the flow that runs the source, so a
-green here says nothing about whether the bytes are the die the contract names.
+volts (die contract 1.2) and the current (1.3) the contract declares for it. It
+does not admit the die. Admission (the digests the contract binds, the strict
+contract read) belongs to the flow that runs the source, so a green here says
+nothing about whether the bytes are the die the contract names.
 
 The technology joins the contract's ``process.pdk`` through
 ``chiplet_format_io.technology.TECHNOLOGY_OF_PDK``, the one table, or is the
@@ -22,11 +23,12 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Tuple
 
 from .._vendor.chiplet_format_io import ContractVersionError, _parse_contract_version, check_contract_version
-from .._vendor.chiplet_format_io.die_contract import ACCEPTED_DIE_CONTRACT_VERSIONS
-from .._vendor.chiplet_format_io.supply_domains import SupplyDomainError, read_supply_domains
+from .._vendor.chiplet_format_io.die_contract import ACCEPTED_DIE_CONTRACT_VERSIONS, reads_element_level
+from .._vendor.chiplet_format_io.supply_domains import (
+    SupplyCurrent, SupplyDomainError, read_supply_currents, read_supply_domains, states_current)
 from .._vendor.chiplet_format_io.technology import TECHNOLOGY_OF_PDK
 from ..errors import SystemSpecError
 from ..model import DiePin
@@ -84,6 +86,13 @@ class DieFolder:
     supply_volts: Optional[Mapping[str, float]] = None
     #: The lower-left corner of ``die.bbox_um``, in the frame the pins are in.
     origin: Tuple[float, float] = (0.0, 0.0)
+    #: The current of each domain the contract states one for, by domain.
+    supply_currents: Mapping[str, SupplyCurrent] = field(default_factory=dict)
+
+    @property
+    def domains(self) -> FrozenSet[str]:
+        """Every supply domain the contract names, on a terminal or with volts."""
+        return frozenset(self.pad_domains.values()) | frozenset(self.supply_volts or ())
 
     def port(self, name: str) -> InventoryPort:
         for port in self.ports:
@@ -165,18 +174,25 @@ def _ports(inventory: Path, rows: Any) -> Tuple[InventoryPort, ...]:
 
 
 def _supply(contract: Dict[str, Any], where: Path
-            ) -> Tuple[Dict[str, str], Optional[Dict[str, float]]]:
-    """The domain of each power and ground pad, and the volts per domain the
-    contract declares (None when it declares none), read by admission's own
-    rules (:mod:`supply_domains`). A contract stamped below 1.2 carrying them
-    is refused, as admission refuses it."""
+            ) -> Tuple[Dict[str, str], Optional[Dict[str, float]], Dict[str, SupplyCurrent]]:
+    """The domain of each power and ground pad, the volts per domain the
+    contract declares (None when it declares none) and the current of each
+    domain it states one for, read by admission's own rules
+    (:mod:`supply_domains`). A contract stamped below the minor that added a key
+    (1.2, and 1.3 for a current) is refused when it carries it, as admission
+    refuses it."""
+    above = reads_element_level(contract)
     stamped = _parse_contract_version(contract.get("version"))
-    if contract.get("supply_domains") is not None and stamped is not None and stamped < (1, 2):
-        raise InventoryError(f"{where}: supply_domains is a die contract 1.2 key, and this "
-                             f"contract is {contract.get('version')!r}")
     try:
-        return read_supply_domains(contract, str(where),
-                                   above_floor=stamped is not None and stamped > (1, 2))
+        by_terminal, volts = read_supply_domains(contract, str(where), above_floor=above)
+        entries = (contract.get("supply_domains") or {}).values()
+        for since, what, carried in (
+                ((1, 2), "supply_domains", volts is not None),
+                ((1, 3), "a current in supply_domains", any(map(states_current, entries)))):
+            if carried and stamped is not None and stamped < since:
+                raise InventoryError(f"{where}: {what} needs die contract {since[0]}.{since[1]}, "
+                                     f"and this contract says {contract['version']!r}")
+        return by_terminal, volts, read_supply_currents(contract, str(where), above_floor=above)
     except SupplyDomainError as exc:
         raise InventoryError(str(exc)) from exc
 
@@ -221,10 +237,11 @@ def read_die_folder(folder: Path) -> DieFolder:
         raise InventoryError(f"{inventory}: the inventory the contract binds cannot be "
                              f"read: {exc}") from exc
     name = die.get("name") if isinstance(die.get("name"), str) and die.get("name") else top_cell
-    pad_domains, supply_volts = _supply(contract, where)
+    pad_domains, supply_volts, supply_currents = _supply(contract, where)
     return DieFolder(folder=folder, name=name, top_cell=top_cell,
                      width=float(box[2] - box[0]), height=float(box[3] - box[1]),
                      technology=technology, inventory=inventory, pins=pins,
                      ports=_ports(inventory, rows), inventory_document=document,
                      pad_domains=pad_domains, supply_volts=supply_volts,
+                     supply_currents=supply_currents,
                      origin=(float(box[0]), float(box[1])))

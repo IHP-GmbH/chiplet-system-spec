@@ -1,0 +1,35 @@
+# The classic view's public fixture: one case of each thing a classic sheet draws.
+format_version: "1.3"
+_metadata:
+  finalize_required: true
+  finalizer: "packaging-flow run"
+assembly:
+  name: classic_view_fixture
+  description: "Two dies: a two-lane port, a one-lane link, a rail on an edge and one whose external entry waits for placement, an external die port, an open port, a bare port and an open thickness"
+  units: um
+interposer:
+  adapter: intm4tm2
+system:
+  carrier: {technology: intm4tm2, top_cell: CF_CARRIER}
+  dies:
+    - {id: U1, die: dies/WIDE_TX, method: cupillar_opt1, thickness: 750}
+    - {id: U2, die: dies/WIDE_RX, method: cupillar_opt1}
+  links:
+    - {a: U1.bus, b: U2.bus, net: bus}
+    - {a: U1.d2d, b: U2.d2d, net: d2d}
+  rails:
+    - {name: VDD, class: power, volts: 1.2, ports: [U1.VDD, U2.VDD]}
+    - {name: VIO, class: power, volts: 3.3, ports: [U1.VIO]}
+    - {name: GND, class: ground, ports: [U1.VSS, U2.VSS]}
+  open:
+    - U1.SPARE
+  external:
+    profile: intm4tm2_wire_bond_v0
+    edges:
+      west: [U1.CLK, VDD]
+      east: [GND]
+unplaced:
+  pins: [VIO]
+flow:
+  packaging_flow:
+    checks: {template: workshop}

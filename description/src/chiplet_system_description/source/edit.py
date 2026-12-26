@@ -20,13 +20,22 @@ A flow verb reads the file once and passes its bytes here with what was edited:
   pads ``alone``, a port on no net ``open``. On a blank sheet a port on no net
   is refused instead, unless the file already states it ``open``: the sheet is
   what wires the dies, so a port it leaves bare is a connection not drawn yet.
-- :func:`classic_edits` (:mod:`chiplet_system_description.classic_import`,
-  exported here) takes the form of a classic sheet (form 1.2), drawn from
-  blank with no file behind it, and writes the whole system it draws into its
-  project file; :func:`schematic_edits` hands a classic form there.
+- :func:`classic_edits` (:mod:`chiplet_system_description.classic_writeback`,
+  exported here) takes the form of a classic sheet (form 1.2 or later)
+  and writes the system it draws into its
+  project file, item by item as the other sheets are
+  (:mod:`~chiplet_system_description.source.lift`); :func:`schematic_edits`
+  hands a classic form there.
 - :func:`table_edits` takes a pin table, a CSV table of die pins and their
   nets, against the file itself: a blank sheet's second front end, with the
   same held nets and the same lift, and no form read.
+
+A blank sheet and a pin table set nets, which need no position, so the file
+they are read against may leave its placement open (format 1.3): it is read
+as ``place`` lays it out (:func:`.elaborate.laid_out`), the pins it binds to
+the carrier, on an edge or in ``unplaced.pins``, are held as on a placed
+file, and the patched file leaves open what it left open. A board revision
+moves dies, so it reads a placed file only.
 
 Each returns the :mod:`~chiplet_system_description.source.patch` edits that write the
 change, after proving them: the patched text is elaborated again and must give
@@ -43,15 +52,15 @@ from __future__ import annotations
 import dataclasses
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
 from .._cfio import cfio
 from ..elaborate import elaborate
 from ..errors import SystemSpecError
 from ..model import System
 from ..revision import BoardRevisionError, revise_system
-from .document import BusItem, Source, check_text, ref_text
-from .elaborate import Resolver, build
+from .document import Source, SourceError, check_text, ref_text
+from .elaborate import Resolver, build, laid_out
 from .patch import (
     Change,
     Delete,
@@ -67,12 +76,14 @@ from .patch import (
     item_names,
     not_a_source,
     patch_system,
-    ref_list,
+    refuse_unhandled_entries,
 )
 from .lanes import read_lanes
+from .lift import Policy, Rail, Wanted, item_edits, lost_limits
 from .plan import Plan, plan, tie_net
+from .plan_entries import PackageDevices
 from .scalars import quantized
-from .writer import SourceWriteError, _bus_affixes
+from .writer import SourceWriteError, _bus_affixes, refuse_devices
 
 __all__ = ["Change", "Delete", "Edit", "EditFinding", "EditRefused", "Insert", "Patch",
            "Place", "Replace", "SetSize", "board_edits", "classic_edits", "patch_system",
@@ -81,11 +92,14 @@ __all__ = ["Change", "Delete", "Edit", "EditFinding", "EditRefused", "Insert", "
 
 def classic_edits(data: bytes, *, path: Union[str, Path], form: Union[str, Path],
                   resolver: Optional[Any] = None,
-                  previous: Optional[Union[str, Path]] = None):
-    """Classic-sheet edits. Imported from :mod:`chiplet_system_description.classic_import`
+                  previous: Optional[Union[str, Path]] = None,
+                  note: Optional[Callable[[str], None]] = None,
+                  devices: Optional[PackageDevices] = None):
+    """Classic-sheet edits. Imported from :mod:`chiplet_system_description.classic_writeback`
     on the call, so importing this module does not import that one."""
-    from ..classic_import import classic_edits as _classic_edits
-    return _classic_edits(data, path=path, form=form, resolver=resolver, previous=previous)
+    from ..classic_writeback import classic_edits as _classic_edits
+    return _classic_edits(data, path=path, form=form, resolver=resolver, previous=previous,
+                          note=note, devices=devices)
 
 BOARD_REPORT = "interposer_pnr.board_revision"
 
@@ -109,6 +123,7 @@ def revision_edits(source: Source, topology: Plan, old: System, new: System) -> 
     and supplies are matched by position, which elaboration and revision both
     keep. What the file has no field for raises :class:`SourceWriteError`.
     """
+    refuse_devices(source, old, new)
     if (len(old.links), len(old.ties), len(old.supplies)) != (
             len(topology.links), len(topology.ties), len(topology.supplies)) or (
             (len(new.links), len(new.ties), len(new.supplies))
@@ -201,16 +216,32 @@ def revision_edits(source: Source, topology: Plan, old: System, new: System) -> 
 # ----------------------------------------------------------------------
 # The board
 # ----------------------------------------------------------------------
-def _read(text: str, path: Union[str, Path], *, sheet_base: bool = False
-          ) -> Tuple[Source, Plan]:
+def _read(text: str, path: Union[str, Path], *, sheet_base: bool = False,
+          unplaced: bool = False) -> Tuple[Source, Plan]:
+    """The source in ``text`` and its plan, or ``not_a_source``. ``unplaced``
+    reads what the file leaves to placement as notes (the module docstring)."""
     source, findings = check_text(text, path)
     if findings or source is None:
         raise not_a_source(findings)
-    topology = plan(source)
+    refuse_unhandled_entries(source, "edit")
+    topology = plan(source, unplaced=unplaced)
     refusals = topology.sheet_base_refusals if sheet_base else topology.refusals
     if refusals:
         raise not_a_source(refusals)
     return source, topology
+
+
+def _nets_design(source: Source, topology: Plan, resolver: Resolver) -> Dict[str, Any]:
+    """The design a sheet or a table is read against: the file's, placed or
+    not (the module docstring). A provisional row the file cannot hold is
+    ``not_a_source``, as any other refusal of the file is; what the build
+    refuses, such as a carrier the resolver does not read, it raises as it
+    does on a placed file."""
+    try:
+        source, topology = laid_out(source, topology)
+    except SourceError as exc:
+        raise not_a_source(exc.findings) from exc
+    return elaborate(build(source, topology, resolver))
 
 
 def _refused(exc: Union[SourceWriteError, BoardRevisionError], line: int = 0) -> EditRefused:
@@ -233,14 +264,21 @@ _BOARD_WORDS = {
 }
 
 
-def _on_grid(system: System) -> System:
-    """``system`` with each placement on the 1 nm grid and its rotation in [0, 360)."""
+def _written(old: System, new: System) -> System:
+    """``new`` as the edits write it: a coordinate the board moves is on the 1 nm
+    grid, any other is the one the file has, which can lie between two
+    nanometres, and each rotation is in [0, 360)."""
+    def coordinate(before: float, after: float) -> float:
+        return before if quantized(after) == quantized(before) else float(quantized(after))
+
+    was = {inst.id: inst.position for inst in old.instances}
     instances = tuple(dataclasses.replace(
-        inst, position=dataclasses.replace(inst.position, x=float(quantized(inst.position.x)),
-                                           y=float(quantized(inst.position.y))),
+        inst, position=dataclasses.replace(
+            inst.position, x=coordinate(was[inst.id].x, inst.position.x),
+            y=coordinate(was[inst.id].y, inst.position.y)),
         rotation_z=float(_rotation(inst.rotation_z, 0, inst.id)))
-        for inst in system.instances)
-    return dataclasses.replace(system, instances=instances)
+        for inst in new.instances)
+    return dataclasses.replace(new, instances=instances)
 
 
 def _prove(data: bytes, path, resolver: Resolver, want: System) -> None:
@@ -278,7 +316,7 @@ def board_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
         edits = revision_edits(source, topology, old, new)
     except (SourceWriteError, BoardRevisionError) as exc:
         raise _refused(exc) from exc
-    _prove(patch_system(data, edits).text, path, resolver, _on_grid(new))
+    _prove(patch_system(data, edits).text, path, resolver, _written(old, new))
     return edits
 
 
@@ -317,17 +355,26 @@ def _connectivity(rows) -> set:
     return {(r["name"], r.get("class", "signal"), _terms(r)) for r in rows}
 
 
+#: How a generated or blank sheet, and a pin table, edit the file: the dies and a
+#: rail's class and volts stand as written, a bus or range of links the edit
+#: changes apart is refused, and new ``alone`` and ``open`` ports collapse into
+#: ranges.
+_SHEET_POLICY = Policy(dies="file", rails="ports", lines="refuse", refs="ranges",
+                       phrases=_SHEET_PHRASES)
+_TABLE_POLICY = dataclasses.replace(_SHEET_POLICY, phrases=_TABLE_PHRASES)
+
+
 class _Lift:
-    """The items a sheet's nets ask for, against the items the file has.
-    ``phrases`` names the edit in the messages."""
+    """The items a sheet's nets ask for, written into the items the file has
+    (:func:`.lift.item_edits`). A blank sheet (or a pin table) also refuses a
+    port it leaves bare. ``policy`` names the edit in the messages."""
 
     def __init__(self, source: Source, topology: Plan, sheet, *, blank: bool = False,
-                 phrases: Mapping[str, str] = _SHEET_PHRASES):
+                 policy: Policy = _SHEET_POLICY):
         self.source, self.topology, self.sheet, self.blank = source, topology, sheet, blank
-        self.phrases = phrases
-        self.names = item_names(source.text)
+        self.policy = policy
+        self.phrases = policy.phrases
         self.findings: List[EditFinding] = []
-        self.edits: List[Edit] = []
         self.order = {d.id: n for n, d in enumerate(source.dies)}
         self.ports: Dict[Port, Any] = {}
         self.port_of: Dict[Tuple[str, str], Port] = {}
@@ -412,106 +459,6 @@ class _Lift:
                             "is wired whole.")
         return rails, pairs, alone, open_
 
-    # --- the edits --------------------------------------------------------------
-    def rails(self, wanted: Dict[str, Tuple[str, List[Port]]]) -> None:
-        for rail in self.source.rails:
-            if rail.name in self.sheet.held:
-                continue
-            name = self.sheet.renamed.get(rail.name, rail.name)
-            if name not in wanted:
-                self.edits.append(Delete("rails", rail.name))
-                continue
-            _, ports = wanted.pop(name)
-            if name != rail.name:
-                self.edits.append(Replace("rails", rail.name, "name", name))
-            have = [(r.instance, r.port) for r in rail.ports]
-            if set(have) != set(ports):
-                keep = [p for p in have if p in ports] + [p for p in ports if p not in have]
-                self.edits.append(Replace("rails", rail.name, "ports",
-                                          [self.text(p) for p in keep]))
-        for name, (net_class, ports) in wanted.items():
-            self.edits.append(Insert("rails", (("name", name), ("class", net_class),
-                                               ("ports", [self.text(p) for p in ports]))))
-
-    def pairs(self, wanted: Dict[frozenset, str]) -> None:
-        by_line: Dict[int, List[Any]] = {}
-        for planned in self.topology.links:
-            by_line.setdefault(planned.line, []).append(planned)
-        lines = {b.line: b for b in self.source.buses}
-        lines.update({l.line: l for l in self.source.links})
-        for line, planned in by_line.items():
-            item = lines[line]
-            keys = [frozenset(((p.a.instance, p.a.port), (p.b.instance, p.b.port)))
-                    for p in planned]
-            bases = [p.net for p in planned]
-            if isinstance(item, BusItem):
-                kept = [(item_port, wanted.pop(k)) for item_port, k in zip(
-                    (p.a.port for p in planned), keys) if k in wanted]
-                self._bus(item, planned, kept)
-                continue
-            if len(planned) > 1:
-                if any(wanted.get(k) != b for k, b in zip(keys, bases)):
-                    self.refuse("not_expressible", None,
-                                f"Line {line} writes a range of links, and "
-                                f"{self.phrases['edit']} changes one of them; write its links one "
-                                "per line first.", line)
-                for k in keys:
-                    wanted.pop(k, None)
-                continue
-            name = self.names[("links", line)]
-            if keys[0] not in wanted:
-                self.edits.append(Delete("links", name))
-                continue
-            net = wanted.pop(keys[0])
-            if net != bases[0]:
-                default = f"{item.a.instance}_{item.a.port}"
-                self.edits.append(Replace("links", name, "net", None if net == default else net))
-        for key, net in sorted(wanted.items(), key=lambda kv: sorted(map(self.rank.get, kv[0]))):
-            a, b = sorted(key, key=lambda p: (self.ports[p].direction != "OUTPUT",
-                                              self.rank[p]))
-            self.edits.append(Insert("links", (("a", self.text(a)), ("b", self.text(b)),
-                                               ("net", net))))
-
-    def _bus(self, bus: BusItem, planned, kept: List[Tuple[str, str]]) -> None:
-        name = self.names[("buses", bus.line)]
-        if not kept:
-            self.edits.append(Delete("buses", name))
-            return
-        ports = [p for p, _ in kept]
-        if ports != [p.a.port for p in planned]:
-            # the bus's port names are the a end's and the b end's alike
-            self.edits.append(Replace("buses", name, "ports", ports))
-        affixes = _bus_affixes(ports, [net for _, net in kept])
-        if affixes is None:
-            moved = next(p for p, net in kept
-                         if net != f"{bus.net_prefix}{p}{bus.net_suffix}")
-            lane = f"{bus.ends[0]}.{moved}"
-            self.refuse("rename_no_field", (bus.ends[0], moved),
-                        f"Lane {lane} was renamed alone; the bus {bus.ends[0]}-{bus.ends[1]} "
-                        "names all its lanes with one prefix and suffix. Rename every lane, or "
-                        "none.", bus.line)
-            return
-        for key, value, was in zip(("net_prefix", "net_suffix"), affixes,
-                                   (bus.net_prefix, bus.net_suffix)):
-            if (value or "") != was:
-                self.edits.append(Replace("buses", name, key, value or None))
-
-    def refs(self, block: str, items, wanted: set) -> None:
-        put: List[Port] = []
-        for item in items:
-            ports = [(r.instance, r.port) for r in item.refs]
-            if all(p in wanted for p in ports):
-                wanted -= set(ports)
-                continue
-            self.edits.append(Delete(block, self.names[(block, item.line)]))
-            for p in ports:
-                if p in wanted:
-                    put.append(p)
-                    wanted.discard(p)
-        put.extend(wanted)
-        for ref in ref_list([self.text(p) for p in sorted(put, key=self.rank.get)]):
-            self.edits.append(Insert(block, ref))
-
     def run(self) -> Tuple[Edit, ...]:
         rails, pairs, alone, open_ = self.wanted()
         if self.blank:
@@ -522,13 +469,18 @@ class _Lift:
                             _line(self.topology, self.source, port))
         if self.findings:
             raise EditRefused(self.findings)
-        self.rails(rails)
-        self.pairs(pairs)
-        self.refs("alone", self.source.alone, alone)
-        self.refs("open", self.source.open, open_)
-        if self.findings:
-            raise EditRefused(self.findings)
-        return tuple(self.edits)
+        ranked = lambda ports: [self.text(p) for p in sorted(ports, key=self.rank.get)]  # noqa: E731
+        links = {}
+        for key, net in sorted(pairs.items(), key=lambda kv: sorted(map(self.rank.get, kv[0]))):
+            a, b = sorted(key, key=lambda p: (self.ports[p].direction != "OUTPUT",
+                                              self.rank[p]))
+            links[frozenset({self.text(a), self.text(b)})] = (self.text(a), self.text(b), net)
+        wanted = Wanted(
+            rails={name: Rail(net_class, None, [self.text(p) for p in ports])
+                   for name, (net_class, ports) in rails.items()},
+            pairs=links, alone=ranked(alone), open=ranked(open_),
+            held=frozenset(self.sheet.held))
+        return item_edits(self.source, wanted, self.policy)
 
 
 def _line(topology: Plan, source: Source, port: Optional[Port] = None,
@@ -596,8 +548,9 @@ def _given_dies(source: Source, topology: Plan):
 
 def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
                     form: Union[str, Path], design: Optional[bytes] = None,
-                    previous: Optional[Union[str, Path]] = None
-                    ) -> Tuple[Edit, ...]:
+                    previous: Optional[Union[str, Path]] = None,
+                    note: Optional[Callable[[str], None]] = None,
+                    devices: Optional[PackageDevices] = None) -> Tuple[Edit, ...]:
     """The edits that write an edited system sheet into the source ``data``.
 
     ``path`` is where ``data`` was read from. ``form`` is the connectivity
@@ -609,7 +562,13 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
     itself, elaborated as a sheet base, and takes no ``design``; a sheet of the
     other kind than ``design`` says is refused (``sheet_kind``). ``previous``
     is the form that produced the current source, passed on to a classic sheet.
-    On a blank or generated sheet it is refused (``sheet_kind``).
+    On a blank or generated sheet it is refused (``sheet_kind``). ``note``
+    gets a line for each removed rail that stated a voltage drop limit, and on a
+    classic sheet also each line about what the file keeps against the sheet (a
+    placed die's place when its folder changes, a pad's edge), as
+    :func:`classic_edits` gives them. ``devices``, the carrier
+    devices of the file's package, is passed on to a classic sheet too: no other
+    sheet reads a file that has them.
     """
     text, _ = decode(data)
     from ..schematic_import import (SchematicImportRefused, load_form, read_blank_sheet,
@@ -626,7 +585,8 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
                 "sheet_kind", 0, None,
                 f"{Path(form).name} is a classic sheet, which is read into its project file, "
                 "not against a run's design.chiplet.")])
-        return classic_edits(data, path=path, form=form, resolver=resolver, previous=previous)
+        return classic_edits(data, path=path, form=form, resolver=resolver, previous=previous,
+                             note=note, devices=devices)
     if previous is not None:
         raise EditRefused([EditFinding(
             "sheet_kind", 0, None,
@@ -639,8 +599,9 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
             f"{Path(form).name} is a {'blank' if drawn_blank else 'generated'} sheet, which "
             + ("is read against the file it was drawn on, not a run's design.chiplet."
                if drawn_blank else "is read against the run's design.chiplet."))])
-    source, topology = _read(text, path, sheet_base=blank)
-    old_design = elaborate(build(source, topology, resolver))
+    source, topology = _read(text, path, sheet_base=blank, unplaced=blank)
+    old_design = (_nets_design(source, topology, resolver) if blank
+                  else elaborate(build(source, topology, resolver)))
     try:
         if blank:
             sheet = read_blank_sheet(form, Path(path).name,
@@ -659,11 +620,13 @@ def schematic_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver,
     edits = _Lift(source, topology, sheet, blank=blank).run()
     if edits:
         _prove_sheet(patch_system(data, edits).text, path, resolver, old_design, sheet.nets)
+    for line in lost_limits(source, edits) if note is not None else ():
+        note(line)
     return edits
 
 
 def table_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver, table: bytes,
-                table_name: str) -> Tuple[Edit, ...]:
+                table_name: str, made_from_table: bool = False) -> Tuple[Edit, ...]:
     """The edits that write a pin table into the source ``data``.
 
     ``path`` is where ``data`` was read from. ``table`` is the bytes of a CSV
@@ -671,21 +634,26 @@ def table_edits(data: bytes, *, path: Union[str, Path], resolver: Resolver, tabl
     ``table_name`` names it in the findings. The table is read as a blank sheet
     is, against ``data`` elaborated as a sheet base: it sets the nets between
     dies, and the rails, external pins and carrier nets stay as the file has
-    them. No connectivity form is read or written.
+    them. No connectivity form is read or written. ``made_from_table`` says
+    ``data`` is a file being made from this table, holding only its dies, the
+    rails the table's supply rows make and every other port open: a pin put
+    on one of those rails is then refused as joining the table's own rail
+    (:func:`~chiplet_system_description.schematic_import.read_table_sheet`).
     """
     text, _ = decode(data)
     from ..schematic_import import SchematicImportRefused, read_table_sheet
 
-    source, topology = _read(text, path, sheet_base=True)
-    old_design = elaborate(build(source, topology, resolver))
+    source, topology = _read(text, path, sheet_base=True, unplaced=True)
+    old_design = _nets_design(source, topology, resolver)
     try:
         sheet = read_table_sheet(table, table_name, Path(path).name,
                                  cfio.dumps(old_design).encode("utf-8"),
-                                 _given_dies(source, topology))
+                                 _given_dies(source, topology),
+                                 made_from_table=made_from_table)
     except SchematicImportRefused as exc:
         raise EditRefused([_from_import(r, topology, source, _TABLE_WORDS)
                            for r in exc.refusals]) from exc
-    edits = _Lift(source, topology, sheet, blank=True, phrases=_TABLE_PHRASES).run()
+    edits = _Lift(source, topology, sheet, blank=True, policy=_TABLE_POLICY).run()
     if edits:
         _prove_sheet(patch_system(data, edits).text, path, resolver, old_design, sheet.nets,
                      _TABLE_PHRASES)
@@ -696,13 +664,13 @@ def _prove_sheet(data: bytes, path, resolver: Resolver, old: Mapping, nets,
                  phrases: Mapping[str, str] = _SHEET_PHRASES) -> None:
     text, _ = decode(data)
     source, findings = check_text(text, path)
-    topology = plan(source) if source is not None and not findings else None
+    topology = plan(source, unplaced=True) if source is not None and not findings else None
     if topology is None or topology.refusals:
         found = findings or topology.refusals
         raise EditRefused([EditFinding("not_expressible", f.line, None,
                                        f"The file cannot hold {phrases['edit']}: {f.message}")
                            for f in found])
-    got = elaborate(build(source, topology, resolver))
+    got = _nets_design(source, topology, resolver)
     outside = lambda d: {k: v for k, v in d.items() if k != "netlist"}  # noqa: E731
     if _connectivity(got["netlist"]["nets"]) != _connectivity(nets) or outside(got) != outside(old):
         raise SystemSpecError(f"{path}: the patched file does not elaborate to "

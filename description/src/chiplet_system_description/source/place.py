@@ -94,7 +94,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple, Union
 
 from ..errors import SystemSpecError
-from .document import EDGES, ROTATIONS, Source, check_text, entry_text, is_number
+from .document import (EDGES, ROTATIONS, Source, check_text, entry_text,
+                       is_number)
 from .geometry import _grid_extent, die_box, overlaps
 from .inventory import DieFolder
 from .patch import (
@@ -111,6 +112,7 @@ from .patch import (
     patch_system,
 )
 from .plan import Plan, nearest_edge, plan
+from .plan_entries import PACKAGE_CODES, PackageDevices, unplaced_entries
 from .scalars import number, quantized
 from .unplaced import PLACE
 
@@ -647,7 +649,8 @@ def _reasons(dies: Sequence[_Die], layout: _Layout, shift, rules: Optional[_Prof
 # ----------------------------------------------------------------------
 def placement_edits(source: Union[bytes, str, Path], placement: Mapping,
                     profile: Optional[Mapping], *, again: bool = False,
-                    path: Union[str, Path, None] = None) -> Placed:
+                    path: Union[str, Path, None] = None,
+                    devices: Optional[PackageDevices] = None) -> Placed:
     """The edits that write ``placement`` into the source, and the placed bytes.
 
     ``source`` is the file's bytes, with ``path`` naming where they were read
@@ -655,16 +658,25 @@ def placement_edits(source: Union[bytes, str, Path], placement: Mapping,
     ``placement`` is the parsed ``interposer_pnr.placement`` 1.0 document;
     ``profile`` the resolved external profile's numbers (:data:`PROFILE_KEYS`),
     None for a file with no external block. ``again`` re-places the dies the
-    file already places. Raises :class:`EditRefused`.
+    file already places. ``devices`` is the package's ``carrier_devices``,
+    as :func:`~.checked.read_package_devices` returned them, which a file with
+    carrier device entries is checked against (any other mapping is then a
+    TypeError); the entries are never placed, so one with no ``at`` is refused, and their ``at`` and
+    ``rotation`` stay as written.
+    Raises :class:`EditRefused`.
     """
     data, path = _read_bytes(source, path)
     text, _ = decode(data)
     src, findings = check_text(text, path)
     if findings or src is None:
         raise not_a_source(findings)
-    topology = plan(src, unplaced=True)
-    if topology.refusals:
-        raise not_a_source(topology.refusals)
+    topology = plan(src, unplaced=True, devices=devices)
+    refusals = sorted([*topology.refusals, *unplaced_entries(src)], key=lambda f: f.line)
+    package = [f for f in refusals if f.code in PACKAGE_CODES]
+    if package:
+        raise EditRefused([EditFinding(f.code, f.line, None, f.message) for f in package])
+    if refusals:
+        raise not_a_source(refusals)
     if not src.dies:
         raise _refuse("not_a_source", "The file has no dies yet; import the sheet before "
                                       f"{PLACE}.", src.key_lines.get("carrier", 0))
@@ -700,19 +712,19 @@ def placement_edits(source: Union[bytes, str, Path], placement: Mapping,
     if entries.new:
         edits.append(SetEntries("unplaced", ()))
     patch = patch_system(data, edits, name=Path(str(path)).name)
-    _prove(patch.text, path)
+    _prove(patch.text, path, devices)
     return Placed(text=patch.text, edits=tuple(edits), patch=patch,
                   size=(float(layout.size[0]), float(layout.size[1])),
                   reasons=tuple(_reasons(dies, layout, shift, rules, stated)),
                   placer_reasons=placement.get("reasons"))
 
 
-def _prove(data: bytes, path) -> None:
+def _prove(data: bytes, path, devices: Optional[PackageDevices]) -> None:
     """The placed file passes tiers 0 and 1 as a placed file, or this module
     has a defect and nothing is returned."""
     src, findings = check_text(decode(data)[0], path)
     refusals = list(findings) if src is None else [
-        *findings, *plan(src).refusals]
+        *findings, *plan(src, devices=devices).refusals]
     if refusals:
         raise SystemSpecError(f"{path}: the placed file does not pass tier 1 "
                               f"({refusals[0].message}); this is a defect of placement_edits, "

@@ -15,6 +15,7 @@ from chiplet_system_description.source.writer import SourceWriteError
 
 SRC = Path(chiplet_system_description.__file__).parent
 CODES = {"report_malformed", "connection_changed", "carrier_net_changed", "frame_changed",
+         "carrier_entries_not_handled",
          "rename_no_field", "rename_taken", "rotation_not_manhattan"}
 
 
