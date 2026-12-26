@@ -64,6 +64,7 @@ from .admission import read_admissions
 from .die_power import unknown_domains
 from .geometry import die_box, overlaps, turned
 from .inventory import DieFolder, InventoryPort, read_folders
+from .net_names import check_net_names
 from .scalars import scalar
 from .plan_entries import (TERMINAL_ROLE, PackageDevices, anchored_entries, carriers_package,
                            package_grid, planned_entries, terminal_port)
@@ -971,8 +972,12 @@ def plan(source: Source, *, unplaced: bool = False,
     ties, edges = planner.singles()
     rail_ties, supplies = planner.rails()
     ties = ties + rail_ties
-    joined = [] if package is None else check_supply_paths(
-        source.rails, macros, package, _device_ends(macros, links, ties, supplies), planner.finding)
+    joined, wired = [], _device_ends(macros, links, ties, supplies)
+    if package is not None:
+        joined = check_supply_paths(source.rails, macros, package, wired, planner.finding)
+    if wired:
+        check_net_names(((net, made) for net, _, _, made in _net_ends(links, ties, supplies)),
+                        planner.finding)
     for item in source.open:
         for ref in item.refs:
             planner.port(ref, item.line, "open")

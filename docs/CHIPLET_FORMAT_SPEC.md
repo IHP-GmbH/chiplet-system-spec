@@ -1120,8 +1120,8 @@ version of the technology package format.
 An entry's terminals are port references `<id>.<terminal>`, written in `links`
 and `rails` as a die's ports are. A terminal has no direction, so a link with an
 entry end pairs it with one pad and checks no direction, and a terminal may sit
-on a rail of either class. Buses, `alone`, `external` and `unplaced` take die
-ports only. A terminal on no net is legal. The key `macro` is reserved for a
+on a rail of either class. Buses, `alone`, `open`, `external` and `unplaced`
+take die ports only. A terminal on no net is legal. The key `macro` is reserved for a
 later minor; a 1.6 reader refuses an entry that uses it.
 
 ```yaml
@@ -1187,8 +1187,8 @@ A classic sheet shows each entry and gives its values back. The view it is drawn
 holds a symbol per entry with every parameter, the defaults filled in, and the import
 writes each value that differs as a number, as `edit --param` does. A sheet does not
 add, remove, rename or wire an entry: each is refused by name. A file that names an
-entry's terminal on a net, or as left open, is not drawn on a classic sheet and no classic
-sheet is read into it, because the sheet could not show that connection. The sheet digest covers each
+entry's terminal on a net is not drawn on a classic sheet and no classic sheet is read
+into it, because the sheet could not show that connection. The sheet digest covers each
 entry's device and the values the file states, and not its place.
 
 ## Format 1.7: carrier devices in a design
