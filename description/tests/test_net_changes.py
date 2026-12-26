@@ -178,8 +178,15 @@ def test_a_rails_volts_and_class(tmp_path):
 def test_a_pin_that_stops_leaving_the_carrier(tmp_path):
     sheet = (REFERENCE.replace("south: [U1.CLK, VDD, VSS]", "south: [VDD, VSS]")
              .replace("    - U2.STATUS\n", "    - U2.STATUS\n    - U1.CLK\n"))
-    assert _settings(tmp_path, sheet) == [_row("U1.CLK", "removed", "leaves")]
-    assert _settings(tmp_path, REFERENCE, sheet) == [_row("U1.CLK", "added", "leaves")]
+    assert _settings(tmp_path, sheet) == [_row("U1.CLK", "removed", "leaves", "south")]
+    assert _settings(tmp_path, REFERENCE, sheet) == [
+        _row("U1.CLK", "added", "leaves", None, "south")]
+
+
+def test_a_pin_on_another_edge_gives_no_row(tmp_path):
+    # An edge is placement: MOVED has the same pins on the north edge.
+    assert "north: [VSS, VDD, U1.CLK]" in MOVED
+    assert not [row for row in _settings(tmp_path, MOVED) if row["field"] == "leaves"]
 
 
 def test_a_port_left_open_rather_than_alone(tmp_path):
@@ -196,8 +203,11 @@ def test_a_die_the_sheet_adds(tmp_path):
                       + "".join(f"    - U3.{p}\n" for p in LANES))
              .replace("ports: [U1.VDD, U2.VDD]", "ports: [U1.VDD, U2.VDD, U3.VDD]")
              .replace("ports: [U1.VSS, U2.VSS]", "ports: [U1.VSS, U2.VSS, U3.VSS]"))
-    assert _settings(tmp_path, sheet) == [_row("U3", "added", "die", None, "dies/ECHO")]
-    assert _settings(tmp_path, REFERENCE, sheet) == [_row("U3", "removed", "die", "dies/ECHO", None)]
+    settings = (("die", "dies/ECHO"), ("method", "cupillar_opt1"), ("thickness", "750"))
+    assert _settings(tmp_path, sheet) == [
+        _row("U3", "added", field, None, value) for field, value in settings]
+    assert _settings(tmp_path, REFERENCE, sheet) == [
+        _row("U3", "removed", field, value, None) for field, value in settings]
 
 
 def test_a_setting_row_is_its_fields_in_one_form():
@@ -211,7 +221,7 @@ _PAIRS = {
     "volts": (_volts(REFERENCE, 3.3), _volts(REFERENCE, 1.2)),
     "renamed_rail": (REFERENCE.replace("{name: VDD,", "{name: VCC,")
                      .replace("U1.CLK, VDD, VSS", "U1.CLK, VCC, VSS"), REFERENCE),
-    # With no pads outside, only the net rows can tell.
+    # With no pads outside, no entry leaves the carrier.
     "renamed_one_pin_rail": (_split_vdd(SOURCE).replace("{name: VCC,", "{name: VCORE,"),
                              _split_vdd(SOURCE)),
     "crossed": (REFERENCE.replace(BUS, '    - {ends: [U1, U2], ports: [d2d_f2, "d2d_r[0..1]"], '
@@ -249,8 +259,9 @@ def test_a_sheet_given_as_text_read_at_the_files_path(tmp_path):
     assert [c.as_row() for c in net_changes(sheet, source)] == [
         {"net": "VCC", "change": "added", "pins": ["U1.VDD", "U2.VDD"]},
         {"net": "VDD", "change": "removed", "pins": ["U1.VDD", "U2.VDD"]}]
-    # The renamed rail also leaves the carrier under its new name.
+    # The renamed rail has its class and leaves the carrier under its new name.
     assert [c.as_row() for c in composition_changes(sheet, source)] == [
         _row("U1", "changed", "thickness", "750", "700"),
         _row("U2", "changed", "thickness", "750", "700"),
-        _row("VCC", "added", "leaves"), _row("VDD", "removed", "leaves")]
+        _row("VCC", "added", "class", None, "power"), _row("VCC", "added", "leaves", None, "north"),
+        _row("VDD", "removed", "class", "power"), _row("VDD", "removed", "leaves", "south")]

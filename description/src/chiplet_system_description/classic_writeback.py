@@ -29,7 +29,8 @@ keeps the edge row the file puts it on (where ``place`` or a hand edit put
 it) while the sheet still draws its die, placed or not, a rail's always, and
 holds its position there; entries new to a row follow. A
 sheet does not move a pad that already has an edge: an ``Edge`` that names
-another one is a note to the caller, not an edit.
+another one is a note to the caller, not an edit. A pad that waits in
+``unplaced`` goes to the edge the sheet names, with a note.
 A device's value that differs as a number is written where the file states it,
 else after the values the file states for that device.
 Every other byte of the file is its own, and the stamp is the lowest minor the
@@ -113,8 +114,10 @@ def _folder_notes(source: Source, sheet: ClassicSheet) -> List[str]:
 def _rows(source: Source, sheet: ClassicSheet,
           renamed: Mapping[str, str]) -> Tuple[List[Edit], List[str]]:
     """The external rows the sheet's pads ask for, against the file's, and a
-    note for each pad whose ``Edge`` the file overrides. An entry the file has
-    on an edge keeps that edge, its die placed or not, whatever the sheet's
+    note for each pad whose ``Edge`` the file overrides and for each that leaves
+    ``unplaced`` for an edge under the name it has there, which no row of the
+    import's list shows (a renamed rail has its rows). An entry the file has on an
+    edge keeps that edge, its die placed or not, whatever the sheet's
     ``Edge`` says; a sheet that draws the pad draws its die. The file's entries
     are read under the names the sheet gives its rails (``renamed``), so a rail
     that only changed its name keeps its entry, which the rename rewrites."""
@@ -124,7 +127,8 @@ def _rows(source: Source, sheet: ClassicSheet,
         return [renamed.get(text, text) for text in map(entry_text, refs)]
 
     have = {edge.edge: entries(edge.entries) for edge in (external.edges if external else ())}
-    waiting = entries(source.unplaced.pins) if source.unplaced else []
+    pins = source.unplaced.pins if source.unplaced else ()
+    waiting, waiting_as_written = entries(pins), set(map(entry_text, pins))
     held_on = {entry: edge for edge, row in have.items() for entry in row}
     rows: Dict[str, List[str]] = {edge: [] for edge in EDGES}
     unplaced: List[str] = []
@@ -135,6 +139,8 @@ def _rows(source: Source, sheet: ClassicSheet,
             edge = held_on[pad.entry]
             if pad.edge is not None and pad.edge != edge:
                 notes.append(_edge_differs(pad.entry, pad.edge, edge))
+        elif edge and pad.entry in waiting_as_written:
+            notes.append(_edge_given(pad.entry, edge))
         (rows[edge] if edge else unplaced).append(pad.entry)
     edits: List[Edit] = []
     for edge in EDGES:
@@ -162,8 +168,14 @@ def _edge_differs(entry: str, sheet_edge: str, file_edge: str) -> str:
             "system.external.edges in the file.")
 
 
+def _edge_given(entry: str, edge: str) -> str:
+    return (f"{entry} goes to the {edge} edge, as the sheet says. In the file it was in "
+            "unplaced, on no edge yet.")
+
+
 def _edits(source: Source, sheet: ClassicSheet) -> Tuple[Tuple[Edit, ...], List[str]]:
-    """The edits, and the notes for what the sheet asks and the file keeps."""
+    """The edits, and the notes for what the sheet asks and the file keeps, and
+    for a waiting pad that goes to an edge."""
     if sheet.pads and source.external is None:
         raise EditRefused([EditFinding(
             "not_expressible", 0, None,
@@ -222,7 +234,8 @@ def classic_edits(data: bytes, *, path: Union[str, Path], form: Union[str, Path]
     each line the reader should see about what the file keeps against the
     sheet, once the edits are proved: a placed die drawn from another folder
     (its place is kept), a removed rail that stated a voltage drop limit, and a
-    sheet ``Edge`` that differs from the file's.
+    sheet ``Edge`` that differs from the file's. An entry that goes from
+    ``unplaced`` to an edge gives a line too, since no listed row shows it.
     ``devices`` is the carrier devices of the file's technology package, which a
     file that has a device is read with."""
     text, _ = decode(data)
