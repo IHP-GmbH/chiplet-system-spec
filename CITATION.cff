@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 IHP Open ADK Authors
+cff-version: 1.2.0
+message: If you use this software, please cite it as below.
+type: software
+title: chiplet-system-spec
+abstract: "The specification of the .chiplet format, with its JSON Schemas, reference readers and writers in Python and C++, and a conformance suite."
+authors:
+  - family-names: Montanares
+    given-names: Mauricio
+    affiliation: "IHP - Leibniz-Institut für innovative Mikroelektronik, Frankfurt (Oder), Germany"
+  - family-names: Sethu
+    given-names: Yegappan
+    affiliation: "IHP - Leibniz-Institut für innovative Mikroelektronik, Frankfurt (Oder), Germany"
+  - family-names: Yazici
+    given-names: Melik
+    affiliation: "IHP - Leibniz-Institut für innovative Mikroelektronik, Frankfurt (Oder), Germany"
+  - family-names: Vater
+    given-names: Frank
+    affiliation: "IHP - Leibniz-Institut für innovative Mikroelektronik, Frankfurt (Oder), Germany"
+  - family-names: Scholz
+    given-names: Rene
+    affiliation: "IHP - Leibniz-Institut für innovative Mikroelektronik, Frankfurt (Oder), Germany"
+  - family-names: Ibne Jamal
+    given-names: Farabi
+    affiliation: "IHP - Leibniz-Institut für innovative Mikroelektronik, Frankfurt (Oder), Germany"
+repository-code: "https://github.com/IHP-GmbH/chiplet-system-spec"
+license: Apache-2.0
+version: "1.45.0"
+date-released: "2027-01-08"
