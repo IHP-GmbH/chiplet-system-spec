@@ -524,6 +524,19 @@ def test_a_rule_file_only_a_flow_runs_is_no_check_a_build_record_must_state():
             assert all(len(values) == 1 for values in options.values())
 
 
+def test_the_first_allowed_value_is_the_one_a_flow_runs_with():
+    """Only ``run_mode`` has a choice, on the IHP main files, and ``deep`` comes first."""
+    from chiplet_format_io import ready_die_names as names
+    rows = [(pdk, part, key, values)
+            for table in (names.DRC_OPTIONS, names.DRC_FLOW_OPTIONS)
+            for pdk, parts in table.items()
+            for part, options in parts.items() for key, values in options.items()]
+    assert {values[0] for _, _, key, values in rows if key != "run_mode"} == {True}
+    assert {(pdk, part): values[0] for pdk, part, key, values in rows
+            if key == "run_mode" and len(values) > 1} == {
+        ("ihp-sg13g2", "drc"): "deep", ("ihp-sg13cmos5l", "drc"): "deep"}
+
+
 def test_a_not_checked_ports_row_names_an_official_deck_tree_and_is_no_level1_reason():
     from chiplet_format_io import ready_die_names as names
     official = {digest for rows in names.LVS_DECK_TREES.values() for digest, _ in rows}

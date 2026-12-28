@@ -252,6 +252,8 @@ DRC_RUNSETS = MappingProxyType({
 #: :data:`DRC_THREADS` at a positive int, and per check the other keys it may
 #: take, each with the values it may take. A key not listed, or a value not
 #: allowed, is a run the counts do not speak for.
+#: The first value of each key is the one a flow gives when it runs the check
+#: itself, so the order of the values is part of the table.
 DRC_THREADS = MappingProxyType({"ihp-sg13g2": "threads", "gf180mcuD": "thr",
                                 "ihp-sg13cmos5l": "threads"})
 DRC_OPTIONS = MappingProxyType({
