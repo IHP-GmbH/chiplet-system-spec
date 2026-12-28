@@ -54,6 +54,8 @@ __all__ = [
     "DRC_THREADS",
     "DRC_OPTIONS",
     "DRC_REQUIRED",
+    "DRC_FLOW_RUNSETS",
+    "DRC_FLOW_OPTIONS",
     "LEVEL1_FACT",
     "LEVEL1_DETAIL_FACT",
     "LEVEL1_MET",
@@ -250,6 +252,8 @@ DRC_RUNSETS = MappingProxyType({
 #: :data:`DRC_THREADS` at a positive int, and per check the other keys it may
 #: take, each with the values it may take. A key not listed, or a value not
 #: allowed, is a run the counts do not speak for.
+#: The first value of each key is the one a flow gives when it runs the check
+#: itself, so the order of the values is part of the table.
 DRC_THREADS = MappingProxyType({"ihp-sg13g2": "threads", "gf180mcuD": "thr",
                                 "ihp-sg13cmos5l": "threads"})
 DRC_OPTIONS = MappingProxyType({
@@ -292,6 +296,29 @@ DRC_REQUIRED = MappingProxyType({
         "antenna": ("run_mode",),
     }),
     "ihp-sg13cmos5l": MappingProxyType({"drc": ("run_mode",), "density": (), "antenna": ()}),
+})
+#: The rule files a PDK has beside those of :data:`DRC_RUNSETS`, in the same
+#: form, for a flow that runs the DRC of a die itself. ``maximal`` holds rules
+#: the main file leaves out, the enclosure of a via by its metal among them. No
+#: build record states a count for one and level 1 asks for none, so a record
+#: without them is complete. A PDK with no such file has no row.
+DRC_FLOW_RUNSETS = MappingProxyType({
+    "ihp-sg13g2": MappingProxyType({
+        "maximal": "ihp-sg13g2/libs.tech/klayout/tech/drc/rule_decks/sg13g2_maximal.drc",
+    }),
+    "ihp-sg13cmos5l": MappingProxyType({
+        "maximal": "ihp-sg13cmos5l/libs.tech/klayout/tech/drc/rule_decks/sg13cmos5l_maximal.drc",
+    }),
+})
+#: The options of those files, in the form of :data:`DRC_OPTIONS`. A run gives
+#: every one; the thread key is the PDK's in :data:`DRC_THREADS`.
+DRC_FLOW_OPTIONS = MappingProxyType({
+    "ihp-sg13g2": MappingProxyType({
+        "maximal": MappingProxyType({"no_recommended": (True,), "run_mode": ("deep",)}),
+    }),
+    "ihp-sg13cmos5l": MappingProxyType({
+        "maximal": MappingProxyType({"no_recommended": (True,), "run_mode": ("deep",)}),
+    }),
 })
 
 #: Level 1 as admission records it on the row it passes: the two facts, their
