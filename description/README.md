@@ -119,6 +119,11 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   their package (`devices`), and a device that differs is named as one. `scope="connections"` compares only
   what connects (nets, rails with their volts and routing requirement, external pad
   counts, die identity), so an unplaced classic file compares with a placed reference.
+  `scope="links"` compares only the die set and which die pads signal nets join, against a
+  reference that may leave out rails, external pads and ports on no link; two die ports
+  that only carrier devices join are refused. A supply (a rail with a die port or an external
+  pad) is not followed: `links_not_compared` names the ports that reach one through a device,
+  where there are two or more.
 - `src/chiplet_system_description/interposer_reference.py` -- the interposer LVS reference
   netlist written from a `.chiplet`: one subckt named after the carrier's top
   cell, one port per net that lands on the carrier, one line per carrier device with

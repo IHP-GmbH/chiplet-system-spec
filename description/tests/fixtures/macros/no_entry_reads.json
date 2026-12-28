@@ -929,6 +929,24 @@
   ],
   null
  ],
+ "description/tests/fixtures/links_from_rtl/links_from_rtl.chiplet": [
+  1,
+  [
+   {
+    "line": 23,
+    "message": "dies: U1: <spec>/description/tests/fixtures/links_from_rtl/dies/DRIVER/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 24,
+    "message": "dies: U2: <spec>/description/tests/fixtures/links_from_rtl/dies/ECHO/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   }
+  ],
+  null
+ ],
  "description/tests/fixtures/sheet_digest/two_die_echo_shifted_gf180.chiplet": [
   1,
   [
