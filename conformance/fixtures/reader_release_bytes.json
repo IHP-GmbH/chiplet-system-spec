@@ -28,6 +28,10 @@
     {
       "release": "1.45.0",
       "digest": "2bb01b23e4c848885d2a3210840093e3520df4d2c3a79d6b4e0da1f29b803e5c"
+    },
+    {
+      "release": "1.46.0",
+      "digest": "59ac0cefab61a33f5dd7b93c7103a25169d5d6a473287e25bdbc580272f12e80"
     }
   ]
 }

@@ -128,6 +128,23 @@ GOLDEN = {
             }),
             "ihp-sg13cmos5l": MappingProxyType({"drc": ("run_mode",), "density": (), "antenna": ()}),
         }),
+        "DRC_FLOW_RUNSETS": MappingProxyType({
+            "ihp-sg13g2": MappingProxyType({
+                "maximal": "ihp-sg13g2/libs.tech/klayout/tech/drc/rule_decks/sg13g2_maximal.drc",
+            }),
+            "ihp-sg13cmos5l": MappingProxyType({
+                "maximal": "ihp-sg13cmos5l/libs.tech/klayout/tech/drc/rule_decks/"
+                           "sg13cmos5l_maximal.drc",
+            }),
+        }),
+        "DRC_FLOW_OPTIONS": MappingProxyType({
+            "ihp-sg13g2": MappingProxyType({
+                "maximal": MappingProxyType({"no_recommended": (True,), "run_mode": ("deep",)}),
+            }),
+            "ihp-sg13cmos5l": MappingProxyType({
+                "maximal": MappingProxyType({"no_recommended": (True,), "run_mode": ("deep",)}),
+            }),
+        }),
         "LEVEL1_FACT": "level1",
         "LEVEL1_DETAIL_FACT": "level1_detail",
         "LEVEL1_MET": "met",
@@ -492,6 +509,19 @@ def test_every_runset_sits_under_its_own_pdk_and_the_pdk_has_a_technology():
     for pdk, runsets in names.DRC_RUNSETS.items():
         assert pdk in TECHNOLOGY_OF_PDK
         assert {path.split("/")[0] for path in runsets.values()} == {pdk}
+
+
+def test_a_rule_file_only_a_flow_runs_is_no_check_a_build_record_must_state():
+    from chiplet_format_io import ready_die_names as names
+    assert set(names.DRC_FLOW_RUNSETS) == set(names.DRC_FLOW_OPTIONS) <= set(names.DRC_RUNSETS)
+    for pdk, runsets in names.DRC_FLOW_RUNSETS.items():
+        assert runsets and tuple(runsets) == tuple(names.DRC_FLOW_OPTIONS[pdk])
+        assert not set(runsets) & set(names.DRC_PARTS)
+        assert not set(runsets.values()) & set(names.DRC_RUNSETS[pdk].values())
+        assert {path.split("/")[0] for path in runsets.values()} == {pdk}
+        for options in names.DRC_FLOW_OPTIONS[pdk].values():
+            assert names.DRC_THREADS[pdk] not in options
+            assert all(len(values) == 1 for values in options.values())
 
 
 def test_a_not_checked_ports_row_names_an_official_deck_tree_and_is_no_level1_reason():
