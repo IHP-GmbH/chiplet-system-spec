@@ -72,13 +72,13 @@ from .technology_package_assembly_rules import (SUPPORTED_ASSEMBLY_RULES_VERSION
                                                 read_rules_file)
 from .technology_package_devices import check_devices
 from .technology_package_external import ExternalChecks
-from .technology_package_landings import Landing, read_landing
-from .technology_package_manifest import is_inside, open_manifest
+from .technology_package_stated import Landing, read_landing
+from .technology_package_manifest import check_own_manifest, open_manifest
 from .technology_package_members import member_paths, resolve_member
 from .technology_package_routing import (RoutingChecks, _Unreadable, _Variant, _by_identity,
                                          _dig, _positive)
 from .technology_package_version import (ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS, ADK_RULES,
-                                         OBEYED_SINCE,
+                                         OBEYED_KEYS,
                                          SUPPORTED_TECHNOLOGY_PACKAGE_VERSION,
                                          PackageVersion, TechnologyPackageError, keys_to_obey)
 
@@ -172,7 +172,7 @@ OPTIONAL_MEMBERS: Dict[str, str] = {"pcells": "B", "escape_capacity": "A", "asse
 MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_MANIFEST_MISSING": ("refusal", "no manifest at libs.tech/adk/technology.json inside the root"),
     "PACKAGE_MANIFEST_UNREADABLE": ("refusal", "the manifest is not a JSON object"),
-    "PACKAGE_SCHEMA_VERSION": ("refusal", "the manifest's schema_version is malformed, of another major, or older than a key it states, or asks for a newer reader"),
+    "PACKAGE_SCHEMA_VERSION": ("refusal", "the manifest's schema_version is malformed, of another major, older than a key it states, or asks for a newer reader, or it states a key the calling tool does not use"),
     "PACKAGE_SCHEMA_INVALID": ("refusal", "the manifest does not match the schema, or lacks what its format requires"),
     "PACKAGE_LANDINGS": ("refusal", "attach.landings does not describe the landing of each attach method, or not of the one asked for"),
     "PACKAGE_SCHEMA_ABSENT": ("refusal", "this installation cannot validate (schema or jsonschema missing)"),
@@ -368,11 +368,7 @@ def _read_manifest(root, obeys: Optional[Collection[str]],
             "PACKAGE_MANIFEST_MISSING",
             f"{path} does not exist; a technology package is a directory tree "
             f"with its manifest at {MANIFEST_PATH}")
-    if not is_inside(Path(root), path):
-        raise TechnologyPackageError(
-            "PACKAGE_MANIFEST_MISSING",
-            f"{path} leads out of the package root through a link; the manifest "
-            "is part of the package it describes")
+    check_own_manifest(Path(root), path)
     try:
         raw = path.read_bytes()
     except OSError as exc:
@@ -393,7 +389,7 @@ def load_manifest(root, *, obeys: Collection[str] = (),
                   on_warn: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
     """Read and schema-check the manifest of the package at ``root``.
 
-    ``obeys`` names the keys of ``OBEYED_SINCE`` the calling tool uses, and those it has no
+    ``obeys`` names the keys of ``OBEYED_KEYS`` the calling tool uses, and those it has no
     use for. A package that states another of them is refused, so a tool that takes this
     reader and does not use ``assembly_rules`` stops, and does not work with the ADK's
     distances in silence.
@@ -829,7 +825,7 @@ def check_package(root, *, methods=None,
     ``methods`` is the path of an interconnect method registry, read for the
     pitches ``escape_capacity`` is held to."""
     root = Path(root)
-    manifest = load_manifest(root, obeys=OBEYED_SINCE, on_warn=on_warn)
+    manifest = load_manifest(root, obeys=OBEYED_KEYS, on_warn=on_warn)
     pitches = load_method_pitches(methods, on_warn=on_warn) if methods is not None else None
     checker = _Checker(root, manifest, pitches, on_warn)
     checker.run()

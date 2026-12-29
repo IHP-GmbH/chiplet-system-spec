@@ -20,7 +20,8 @@ sys.path.insert(0, str(ROOT / "reference" / "python"))
 
 from chiplet_format_io import technology_package as tp  # noqa: E402
 from chiplet_format_io import technology_package_manifest as tpm  # noqa: E402
-from chiplet_format_io.technology_package_version import OBEYED_SINCE  # noqa: E402
+from chiplet_format_io import technology_package_rules_file as tprf  # noqa: E402
+from chiplet_format_io.technology_package_version import OBEYED_KEYS  # noqa: E402
 
 DOCUMENT = json.loads((ROOT / "conformance" / "fixtures"
                        / "technology_manifest_cases.json").read_text())
@@ -35,7 +36,7 @@ def _changed(case):
 
 
 def _open(raw):
-    return tpm.open_manifest(PATH, raw, obeys=OBEYED_SINCE)
+    return tpm.open_manifest(PATH, raw, obeys=OBEYED_KEYS)
 
 
 def test_the_manifest_the_cases_change_is_taken():
@@ -53,7 +54,7 @@ def test_a_manifest_is_refused_in_the_same_words_by_every_tool(tmp_path, case, m
     path.parent.mkdir(parents=True)
     path.write_bytes(_changed(case))
     with pytest.raises(tp.TechnologyPackageError) as caught:
-        tp.load_manifest(tmp_path, obeys=OBEYED_SINCE)
+        tp.load_manifest(tmp_path, obeys=OBEYED_KEYS)
     assert caught.value.text == f"{path}{case['refused']}"
 
 
@@ -69,6 +70,14 @@ def test_a_program_that_asks_for_the_keys_gets_the_same_refusal(tmp_path):
 def test_a_name_stated_twice_in_1_x_is_read_as_before():
     raw = b'{"schema_version": "1.5", "id": "a", "id": "b"}'
     assert _open(raw)[0]["id"] == "b"
+
+
+def test_the_version_is_named_first_of_two_names_stated_twice():
+    """In 1.x only the version stated twice is refused, so the text has to name that one."""
+    raw = b'{"id": "a", "id": "b", "schema_version": "1.5", "schema_version": "1.5"}'
+    with pytest.raises(tp.TechnologyPackageError) as caught:
+        _open(raw)
+    assert "states schema_version twice" in caught.value.text
 
 
 @pytest.mark.parametrize("raw", [b"\xff\xfe", b"{not json", b"[1, 2]", b"[" * 100000])
@@ -87,6 +96,15 @@ def test_a_long_value_does_not_hide_the_sentence():
     shown = json.dumps(["Outline"] * 50)[:60]
     assert caught.value.text == (f"{PATH}: outline_layer is {shown}.... Write the name of a layer "
                                  "of the package's layer file.")
+
+
+def test_a_rule_the_schema_does_not_require_may_be_left_out(tmp_path):
+    """So a rule added later does not refuse the files written before it."""
+    schema = json.loads((ROOT / "schemas" / "rule_params.schema.json").read_text())
+    schema["properties"]["rules"]["properties"]["ASM_x"] = {"type": "number"}
+    rules = tmp_path / "rules.json"
+    rules.write_text('{"version": "0.3", "rules": {"ASM_b": 120, "ASM_e": 1, "ASM_g": 2}}')
+    assert "ASM_x" not in tprf.read_rules(rules, schema, pads=True).values
 
 
 def test_the_reader_of_the_rules_file_loads_alone(tmp_path):

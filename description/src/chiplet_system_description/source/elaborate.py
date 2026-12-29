@@ -296,7 +296,7 @@ def elaborate_source(path: Union[str, Path], resolver: Resolver, *,
     refusals = with_entry_refusals(source, topology, refusals, devices)
     if refusals:
         raise SourceError(source.path, refusals)
-    return _built(source, topology, resolver), _extras(source, topology)
+    return _built(source, topology, resolver), _extras(source, topology, devices)
 
 
 def with_entry_refusals(source: Source, topology: Plan, refusals: Sequence[Finding],
@@ -339,16 +339,18 @@ def _device_links(topology: Plan) -> Tuple[str, ...]:
     return (DEVICE_LINKS_UNSEEN.format(links=", ".join(links)),) if links else ()
 
 
-def _extras(source: Source, topology: Plan, provisional: Tuple[str, ...] = ()) -> Extras:
+def _extras(source: Source, topology: Plan, devices: Optional[PackageDevices],
+            provisional: Tuple[str, ...] = ()) -> Extras:
     data = source.data
     flow = data.get("flow")
+    of_package = () if devices is None else devices.notes
     return Extras(
         interposer_adapter=(data.get("interposer") or {}).get("adapter"),
         io_profile=source.external.profile if source.external else None,
         dies=tuple((d.id, source.folder / d.die) for d in source.dies),
         flow=flow.get("packaging_flow") if isinstance(flow, dict) else None,
         fill_keepout=dict(source.fill_keepout.halo_um) if source.fill_keepout else None,
-        notes=tuple(f.render(source.path) for f in (*source.notes, *topology.notes)),
+        notes=tuple(f.render(source.path) for f in (*source.notes, *of_package, *topology.notes)),
         provisional=provisional,
         admissions=tuple((d.id, source.folder / d.admission) for d in source.dies
                          if d.admission is not None),
@@ -551,5 +553,5 @@ def elaborate_provisional(path: Union[str, Path], resolver: Resolver,
     document = elaborate(_built(placed, provisional, resolver))
     document = {"format_version": document.pop("format_version"),
                 "_metadata": dict(PROVISIONAL_METADATA), **document}
-    return document, replace(_extras(source, topology, moved),
+    return document, replace(_extras(source, topology, devices, moved),
                              unseen_by_place=_device_links(topology))

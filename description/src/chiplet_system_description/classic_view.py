@@ -111,7 +111,8 @@ def classic_view(source_path: Union[str, Path],
     ``devices`` is the carrier devices of the file's technology package
     (:func:`~.source.checked.read_package_devices`), without which a file that
     has a device is refused; a value the package's own check would refuse is
-    drawn as it is, since the sheet is where a person corrects it."""
+    drawn as it is, since the sheet is where a person corrects it. The view has no
+    place for ``devices.notes``; the caller, who read the package, says them."""
     path = Path(source_path)
     source, findings = check_text(path.read_text(encoding="utf-8"), path)
     wired = wired_terminals(source, path.name) if source is not None else []

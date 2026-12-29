@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import (Callable, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Sequence,
                     Tuple)
 
-from .._vendor.chiplet_format_io.technology_package_manifest import open_manifest
+from .._vendor.chiplet_format_io.technology_package_manifest import (
+    check_own_manifest, open_manifest)
 from .._vendor.chiplet_format_io.technology_package_version import TechnologyPackageError
 from .document import Finding, Source, check_text
 from .plan import Plan, Suggestion, plan
@@ -111,7 +112,10 @@ def read_package_devices(root: Path
     if root.is_file():
         return refused("", PACKAGE_IS_FILE)
     try:
+        check_own_manifest(root, root / MANIFEST_PATH)
         raw = (root / MANIFEST_PATH).read_bytes()
+    except TechnologyPackageError as exc:
+        return None, Finding(0, exc.text)
     except OSError as exc:
         return refused(f"cannot be read ({exc})")
     newer: List[str] = []

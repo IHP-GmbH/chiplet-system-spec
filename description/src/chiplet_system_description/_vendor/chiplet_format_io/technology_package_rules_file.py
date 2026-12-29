@@ -82,6 +82,7 @@ def read_rules(path: Path, schema: Dict[str, Any], *, pads: Optional[bool],
     version = _form(path, data.get("version"), on_warn)
     keys = schema["properties"]
     known = keys["rules"]["properties"]
+    needed = {*keys["rules"]["required"], *((_PAD_RULE,) if pads else ())}
     for key in sorted(set(data) - set(keys)):
         _refuse(f"{path} has the key {key}, which this tool does not know. Nothing was run. "
                 f"The file may have {_listed(keys)}.")
@@ -98,10 +99,10 @@ def read_rules(path: Path, schema: Dict[str, Any], *, pads: Optional[bool],
         # NaN compares false with every number, and true is an int to Python.
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not (
                 0 < value <= sys.float_info.max):
-            _refuse(f"{path} states {name} as {json.dumps(value)}. It must be a number larger "
-                    "than 0.")
+            _refuse(f"{path} states {name} as {json.dumps(value)}. It must be a finite "
+                    "number larger than 0.")
     for name in known:
-        if name not in rules and (pads or name != _PAD_RULE):
+        if name in needed and name not in rules:
             _refuse(f"{path} does not state {name}. An interposer's own file is used whole, and "
                     f"no value is taken from the ADK in its place. Add {name}.")
     texts = {"description": data.get("description", ""),

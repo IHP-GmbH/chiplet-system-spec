@@ -30,8 +30,7 @@ STATED = {"description": "Assembly rules of the synthetic carrier, which describ
           "version": "0.3",
           "rules": {"ASM_b": 120.0, "ASM_e": 10000.0, "ASM_g": 200.0},
           "rule_descriptions": {"ASM_b": "Smallest distance between two dies, invented."}}
-#: Every key a tool must obey; the reader itself obeys requires_reader.
-OBEYS = tuple(key for key in tpv.OBEYED_SINCE if key != "requires_reader")
+OBEYS = tpv.OBEYED_KEYS
 DEVICES = {"tap": {"pcell": {"library": "Synthetic", "cell": "tap"},
                    "terminals": {"A": {"layer": "R1"}, "T": {"layer": "R2"}},
                    "params": {"w": {"unit": "um", "default": 3.0}}}}
@@ -219,7 +218,8 @@ def test_a_newer_minor_that_needs_no_newer_reader_is_read(kit):
 
 def test_a_later_key_to_obey_needs_the_floor(kit, monkeypatch):
     """No such key exists yet, so the rule is held on an invented one."""
-    monkeypatch.setitem(tpv.OBEYED_SINCE, "invented", "2.1")
+    monkeypatch.setitem(tpv.LATER_KEYS, "invented", tpv.LaterKey("2.1"))
+    monkeypatch.setattr(tpv, "OBEYED_KEYS", (*OBEYS, "invented"))
     monkeypatch.setattr(tpv, "ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS", ("1.5", "2.1"))
     _edit(kit, schema_version="2.1", invented={})
     message_id, said = _refused(_load, kit)
@@ -232,6 +232,31 @@ def test_a_later_key_to_obey_needs_the_floor(kit, monkeypatch):
     assert message_id == "PACKAGE_SCHEMA_VERSION" and "this tool does not use it yet" in said
     assert _refused(tp.load_manifest, kit, obeys=(*OBEYS, "invented"))[0] == (
         "PACKAGE_SCHEMA_INVALID")  # past the guards
+
+
+@pytest.fixture
+def major_3(monkeypatch):
+    """A reader of an invented 3.0 with a key of its own, beside 2.0."""
+    monkeypatch.setitem(tpv.LATER_KEYS, "invented", tpv.LaterKey("3.0"))
+    monkeypatch.setattr(tpv, "OBEYED_KEYS", (*OBEYS, "invented"))
+    monkeypatch.setattr(tpv, "ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS", ("1.5", "2.0", "3.0"))
+
+
+def test_the_first_of_a_major_needs_no_floor_for_its_own_keys(major_3):
+    tpv.check_package_version(Path("kit"), {"schema_version": "3.0", "invented": 1})
+
+
+def test_the_floor_is_held_to_what_the_reader_knows_of_that_major(major_3):
+    with pytest.raises(tp.TechnologyPackageError) as caught:
+        tpv.check_package_version(Path("kit"), {"schema_version": "2.7", "requires_reader": "2.7"})
+    assert caught.value.text == (
+        "kit: requires_reader: this package needs a reader of schema 2.7 or later, and this tool "
+        "reads up to 2.0. Use a newer version of the tool.")
+
+
+def test_a_name_that_is_not_a_key_to_obey_is_a_fault_of_the_caller(kit):
+    with pytest.raises(ValueError, match="obeys names requires_reader"):
+        tp.load_manifest(kit, obeys=("requires_reader",))
 
 
 def test_a_major_neither_knows_is_refused_with_both_named(kit):

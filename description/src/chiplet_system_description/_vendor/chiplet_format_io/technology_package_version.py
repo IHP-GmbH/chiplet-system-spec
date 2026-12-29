@@ -24,22 +24,37 @@ SUPPORTED_TECHNOLOGY_PACKAGE_VERSION = "2.0"
 #: The newest minor this reader implements of each major it takes. 1.5 is the last 1.x.
 ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS = ("1.5", SUPPORTED_TECHNOLOGY_PACKAGE_VERSION)
 
-#: The keys a reader must obey, by their dotted path in the manifest, with the package
-#: format that added each. One added after 2.0 comes with ``requires_reader``.
-OBEYED_SINCE: Dict[str, str] = {"assembly_rules": "2.0", "requires_reader": "2.0",
-                                "outline_layer": "2.0", "attach.landings": "2.0"}
-
-#: The keys below the top level that only a report uses, with the format that added each.
-_REPORTED_SINCE: Dict[str, str] = {"external.not_described": "2.0"}
-
-#: What an older reader would do besides skipping the key, for the refusal's text.
-_IF_SKIPPED = {"assembly_rules": " and use other distances"}
-
 #: The word of ``assembly_rules`` for the rules the ADK ships.
 ADK_RULES = "adk"
 
-#: A value that asks nothing of a tool: with it, a tool that skips the key does the same.
-_ASKS_NOTHING = {"assembly_rules": ADK_RULES}
+
+class LaterKey(NamedTuple):
+    """What the reader knows of a key that 1.0 did not have and an older reader skips."""
+
+    #: The package format that added the key. One to obey that comes after the first of its
+    #: major comes with ``requires_reader``.
+    since: str
+    #: Whether a tool must obey it. The others are for a report, or obeyed by this reader.
+    obeyed: bool = True
+    #: What an older tool would do, for the refusal of a package that states an older format.
+    if_skipped: str = " An older tool would skip it."
+    #: A value that asks nothing of a tool: with it, a tool that skips the key does the same.
+    asks_nothing: Optional[str] = None
+
+
+#: These keys by their dotted path in the manifest, those of 2.0 on.
+LATER_KEYS: Dict[str, LaterKey] = {
+    "assembly_rules": LaterKey(
+        "2.0", if_skipped=" An older tool would skip it and use other distances.",
+        asks_nothing=ADK_RULES),
+    "outline_layer": LaterKey("2.0"),
+    "attach.landings": LaterKey("2.0"),
+    "requires_reader": LaterKey("2.0", obeyed=False),
+    "external.not_described": LaterKey("2.0", obeyed=False, if_skipped=""),
+}
+
+#: The keys a tool must obey, which a caller names in ``obeys``.
+OBEYED_KEYS: Tuple[str, ...] = tuple(key for key, known in LATER_KEYS.items() if known.obeyed)
 
 _FLOOR = re.compile(r"[0-9]+\.[0-9]+")
 
@@ -82,42 +97,39 @@ def check_package_version(path: Path, manifest: Dict[str, Any],
             name=str(path), on_warn=on_warn))
     except ContractVersionError as exc:
         raise TechnologyPackageError("PACKAGE_SCHEMA_VERSION", str(exc)) from exc
-    for key, since in {**OBEYED_SINCE, **_REPORTED_SINCE}.items():
-        if _states(manifest, key) and stated < _parsed(since):
-            why = (f" An older tool would skip it{_IF_SKIPPED.get(key, '')}."
-                   if key in OBEYED_SINCE else "")
+    for key, later in LATER_KEYS.items():
+        if _states(manifest, key) and stated < _parsed(later.since):
             raise TechnologyPackageError(
                 "PACKAGE_SCHEMA_VERSION",
-                f"{path}: {key} needs schema_version {since} or later, and this package states "
-                f"{manifest['schema_version']}.{why} Raise schema_version to {since}.")
-    floor = _reader_floor(path, manifest, stated) if "requires_reader" in manifest else (0, 0)
-    for key, since in OBEYED_SINCE.items():
-        if _states(manifest, key) and _parsed(since) > (2, 0) and floor < _parsed(since):
+                f"{path}: {key} needs schema_version {later.since} or later, and this package "
+                f"states {manifest['schema_version']}.{later.if_skipped} Raise schema_version to "
+                f"{later.since}.")
+    known, first = accepted[stated[0]], (stated[0], 0)
+    floor = _reader_floor(path, manifest, stated, known) if "requires_reader" in manifest else first
+    for key in OBEYED_KEYS:
+        since = LATER_KEYS[key].since
+        if _states(manifest, key) and floor < _parsed(since):
             raise TechnologyPackageError(
                 "PACKAGE_SCHEMA_VERSION",
                 f"{path}: a tool that does not know {key} must not read this package, so the "
                 f'package needs requires_reader "{since}" or later. Add it beside schema_version.')
-    known = accepted[stated[0]]
     return PackageVersion(known, stated > _parsed(known), stated[0])
 
 
 def keys_to_obey(manifest: Dict[str, Any]) -> Tuple[str, ...]:
-    """The keys of ``OBEYED_SINCE`` that ``manifest`` states and the tools have to obey.
-    ``requires_reader`` is obeyed by this reader, and ``assembly_rules`` that names the
-    ADK's rules asks for nothing."""
-    return tuple(key for key in OBEYED_SINCE
-                 if key != "requires_reader" and _states(manifest, key)
-                 and (key not in _ASKS_NOTHING or manifest[key] != _ASKS_NOTHING[key]))
+    """The keys that ``manifest`` states and the tools have to obey, without one whose value
+    asks for nothing, such as ``assembly_rules`` that names the ADK's rules."""
+    return tuple(key for key in OBEYED_KEYS if _states(manifest, key) and (
+        LATER_KEYS[key].asks_nothing is None or manifest[key] != LATER_KEYS[key].asks_nothing))
 
 
 def check_obeyed(path: Path, manifest: Dict[str, Any], obeys: Collection[str]) -> None:
     """Refuse the manifest read from ``path`` when it states a key a tool must obey that is
-    not in ``obeys``: the keys the calling tool uses, and those it has no use for.
-    ``requires_reader`` is obeyed here."""
-    unknown = sorted(set(obeys) - set(OBEYED_SINCE))
+    not in ``obeys``: the keys the calling tool uses, and those it has no use for."""
+    unknown = sorted(set(obeys) - set(OBEYED_KEYS))
     if unknown:
         raise ValueError(f"obeys names {', '.join(unknown)}; the keys a tool must obey are "
-                         f"{', '.join(sorted(OBEYED_SINCE))}")
+                         f"{', '.join(sorted(OBEYED_KEYS))}")
     for key in keys_to_obey(manifest):
         if key not in obeys:
             raise TechnologyPackageError(
@@ -128,9 +140,11 @@ def check_obeyed(path: Path, manifest: Dict[str, Any], obeys: Collection[str]) -
                 f'load_manifest(..., obeys=("{key}",)).')
 
 
-def _reader_floor(path: Path, manifest: Dict[str, Any], stated: Tuple[int, int]) -> Tuple[int, int]:
+def _reader_floor(path: Path, manifest: Dict[str, Any], stated: Tuple[int, int],
+                  known: str) -> Tuple[int, int]:
     """``requires_reader`` parsed, when it is a version above the first of the package's
-    major, not above the package's own, and one this reader meets."""
+    major, not above the package's own, and not above ``known``, the newest of that major
+    this reader implements."""
     floor = manifest["requires_reader"]
     if not isinstance(floor, str) or not _FLOOR.fullmatch(floor):
         raise TechnologyPackageError(
@@ -148,12 +162,11 @@ def _reader_floor(path: Path, manifest: Dict[str, Any], stated: Tuple[int, int])
             f"{path}: requires_reader {floor} is above this package's schema_version "
             f"{manifest['schema_version']}. A package never needs a newer reader than its own "
             "version. Lower requires_reader or raise schema_version.")
-    newest = ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS[-1]
-    if _parsed(floor) > _parsed(newest):
+    if _parsed(floor) > _parsed(known):
         raise TechnologyPackageError(
             "PACKAGE_SCHEMA_VERSION",
             f"{path}: requires_reader: this package needs a reader of schema {floor} or later, "
-            f"and this tool reads up to {newest}. Use a newer version of the tool.")
+            f"and this tool reads up to {known}. Use a newer version of the tool.")
     return _parsed(floor)
 
 

@@ -11,7 +11,8 @@ that passes.
 import json
 
 import pytest
-from chiplet_format_io.technology_package_landings import SHAPES
+from chiplet_format_io.technology_package_stated import (
+    _ADAPTER_NAME, _METHOD_NAME, SHAPES)
 from test_technology_package_assembly_rules import _copy, _edit, _load, _refused, tp
 
 METHOD = "vendorx_microbump"
@@ -104,6 +105,19 @@ def test_the_shapes_are_those_of_the_schema():
     landing = tp._schema()["properties"]["attach"]["properties"]["landings"]["additionalProperties"]
     assert tuple(landing["required"]) == tuple(landing["properties"]) == tp.Landing._fields
     assert {tuple(key["enum"]) for key in landing["properties"].values()} == {SHAPES}
+
+
+def test_the_forms_of_a_name_are_those_of_the_schema():
+    """The tools that open a package without the schema refuse what the schema refuses."""
+    schema = tp._schema()
+    end, kinds = r"(?![\s\S])", schema["$defs"]
+    assert kinds["name"]["pattern"] == f"^{_METHOD_NAME.pattern}{end}"
+    assert kinds["registry_id"]["pattern"] == f"^{_ADAPTER_NAME.pattern}{end}"
+    attach, adapters = schema["properties"]["attach"], schema["properties"]["adapters"]
+    assert attach["properties"]["methods"] == {
+        "type": "array", "minItems": 1, "uniqueItems": True, "items": {"$ref": "#/$defs/name"}}
+    assert adapters["required"] == list(adapters["properties"]) and (
+        adapters["additionalProperties"] is False)
 
 
 # --- the outline -------------------------------------------------------------

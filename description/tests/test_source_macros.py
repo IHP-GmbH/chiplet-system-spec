@@ -296,12 +296,22 @@ def test_a_package_of_a_newer_minor_is_read_with_a_note(tmp_path, version, recwa
     assert not recwarn.list
 
 
+def test_a_manifest_outside_the_package_is_not_the_packages(tmp_path):
+    root, manifest = _package(tmp_path), _manifest(tmp_path)
+    manifest.rename(tmp_path / "elsewhere.json")
+    manifest.symlink_to(tmp_path / "elsewhere.json")
+    devices, refused = checked.read_package_devices(root)
+    assert devices is None and refused.message == (
+        f"{manifest} leads out of the package root through a link; the manifest is part of the "
+        "package it describes")
+
+
 def test_a_package_that_states_every_key_to_obey_is_read(tmp_path):
     """Red when the format gains a key a tool must obey: look at what it means for this
     reader, then name it there."""
     from chiplet_system_description._vendor.chiplet_format_io import (
         technology_package_version as library)
-    assert set(checked.OBEYED_KEYS) == set(library.OBEYED_SINCE) - {"requires_reader"}
+    assert set(checked.OBEYED_KEYS) == set(library.OBEYED_KEYS)
     manifest = _manifest(tmp_path)
     _package(tmp_path)
     manifest.write_text(json.dumps({

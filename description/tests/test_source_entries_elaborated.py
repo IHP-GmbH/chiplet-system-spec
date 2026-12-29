@@ -243,6 +243,15 @@ def test_a_file_with_no_entry_does_not_ask_whose_package_it_is(tmp_path):
     assert elaborate(plain[0])["format_version"] == cfio.SUPPORTED_FORMAT_VERSION
 
 
+def test_a_package_newer_than_the_reader_is_named_in_the_notes(tmp_path):
+    path, devices = write_source(tmp_path, PLACED), _devices(tmp_path, schema_version="1.6")
+    (newer,) = devices.notes
+    _, extras = elaborate_source(path, Resolver(), devices=devices)
+    _, provisional = elaborate_provisional(path, Resolver(), devices=devices)
+    for notes in (extras.notes, provisional.notes):
+        assert [newer.message in said for said in notes].count(True) == 1
+
+
 def test_a_terminal_with_no_layer_refuses_the_package(tmp_path):
     bare = {**DEVICES, "tst_shunt": {**DEVICES["tst_shunt"],
                                      "terminals": {"A": {"layer": "R1"}, "B": {}}}}

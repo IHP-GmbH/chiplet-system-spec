@@ -124,6 +124,24 @@
    "refused": ": adapters is {\"interposer\": \"\", \"interconnect\": \"b\"}. Write an object with interposer and interconnect, each the name of a registered adapter."
   },
   {
+   "name": "an adapter of another form",
+   "replace": [
+    "\"adapters\": {\n  \"interposer\": \"synthetic_carrier\",\n  \"interconnect\": \"vendorx_microbump\"\n }",
+    "\"adapters\": {\"interposer\": \"Not An Id\", \"interconnect\": \"b\"}"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": adapters.interposer is \"Not An Id\". Write the name of a registered adapter: letters, digits, _, . and -, and no . or - at the start."
+  },
+  {
+   "name": "adapters with a further key",
+   "replace": [
+    "\"adapters\": {\n  \"interposer\": \"synthetic_carrier\",\n  \"interconnect\": \"vendorx_microbump\"\n }",
+    "\"adapters\": {\"interposer\": \"a\", \"interconnect\": \"b\", \"pads\": \"c\"}"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": adapters has the key pads, which this tool does not know. It states interposer and interconnect and nothing else."
+  },
+  {
    "name": "no outline layer",
    "replace": [
     " \"outline_layer\": \"Outline\",\n",
@@ -184,7 +202,34 @@
     "\"methods\": 3"
    ],
    "id": "PACKAGE_LANDINGS",
-   "refused": ": attach.methods is 3. Write a list with the names of the attachment methods."
+   "refused": ": attach.methods is 3. Write a list with the names of the attachment methods, at least one."
+  },
+  {
+   "name": "no method",
+   "replace": [
+    "\"methods\": [\n   \"vendorx_microbump\"\n  ]",
+    "\"methods\": []"
+   ],
+   "id": "PACKAGE_LANDINGS",
+   "refused": ": attach.methods is []. Write a list with the names of the attachment methods, at least one."
+  },
+  {
+   "name": "a method twice",
+   "replace": [
+    "\"methods\": [\n   \"vendorx_microbump\"\n  ]",
+    "\"methods\": [\"vendorx_microbump\", \"vendorx_microbump\"]"
+   ],
+   "id": "PACKAGE_LANDINGS",
+   "refused": ": attach.methods lists vendorx_microbump more than once. Keep one."
+  },
+  {
+   "name": "a method of another form",
+   "replace": [
+    "\"methods\": [\n   \"vendorx_microbump\"\n  ],\n  \"default_method\": \"vendorx_microbump\",\n  \"landings\": {\n   \"vendorx_microbump\": {\n    \"pad_metal_shape\": \"circle\",\n    \"passivation_opening_shape\": \"circle\"\n   }\n  }",
+    "\"methods\": [\n   \"A B\"\n  ],\n  \"default_method\": \"A B\",\n  \"landings\": {\n   \"A B\": {\n    \"pad_metal_shape\": \"circle\",\n    \"passivation_opening_shape\": \"circle\"\n   }\n  }"
+   ],
+   "id": "PACKAGE_LANDINGS",
+   "refused": ": attach.methods has \"A B\", which is not a name. A name starts with a lowercase letter; lowercase letters, digits and _ may follow."
   },
   {
    "name": "landings a list",

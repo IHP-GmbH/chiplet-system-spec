@@ -11,6 +11,7 @@ the package check.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict, Iterator, NamedTuple, Optional, Tuple
 
@@ -18,6 +19,14 @@ from .technology_package_version import ADK_RULES, TechnologyPackageError, major
 
 #: The shapes a landing can have.
 SHAPES = ("square", "octagon", "circle")
+
+#: The two adapters a package names.
+_ADAPTERS = ("interposer", "interconnect")
+
+#: The forms of an attachment method's name and of an adapter's, those of the schema's
+#: ``name`` and ``registry_id``, which the tools that open a package without it cannot ask.
+_METHOD_NAME = re.compile(r"[a-z][a-z0-9_]*")
+_ADAPTER_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
 
 class Landing(NamedTuple):
@@ -56,12 +65,22 @@ def _rules_problems(manifest: Dict[str, Any]) -> Iterator[Tuple[str, str]]:
                "assembly_rules needs adapters beside it. A tool compares the interposer "
                "adapter in use with the one named there before it uses these rules.")
     else:
-        adapters = manifest["adapters"]
-        if not (isinstance(adapters, dict)
-                and all(_is_text(adapters.get(one)) for one in ("interposer", "interconnect"))):
-            yield ("PACKAGE_SCHEMA_INVALID",
-                   f"adapters is {_shown(adapters)}. Write an object with interposer and "
-                   "interconnect, each the name of a registered adapter.")
+        for text in _adapter_problems(manifest["adapters"]):
+            yield "PACKAGE_SCHEMA_INVALID", text
+
+
+def _adapter_problems(adapters: Any) -> Iterator[str]:
+    if not (isinstance(adapters, dict) and all(_is_text(adapters.get(one)) for one in _ADAPTERS)):
+        yield (f"adapters is {_shown(adapters)}. Write an object with interposer and "
+               "interconnect, each the name of a registered adapter.")
+        return
+    for one in _ADAPTERS:
+        if not _ADAPTER_NAME.fullmatch(adapters[one]):
+            yield (f"adapters.{one} is {_shown(adapters[one])}. Write the name of a registered "
+                   "adapter: letters, digits, _, . and -, and no . or - at the start.")
+    for key in sorted(set(adapters) - set(_ADAPTERS)):
+        yield (f"adapters has the key {key}, which this tool does not know. It states "
+               f"{' and '.join(_ADAPTERS)} and nothing else.")
 
 
 def _outline_problems(manifest: Dict[str, Any]) -> Iterator[Tuple[str, str]]:
@@ -84,15 +103,22 @@ def _attach_problems(manifest: Dict[str, Any]) -> Iterator[Tuple[str, str]]:
                f"attach is {_shown(attach)}. Write an object with methods and landings.")
         return
     methods, landings = attach["methods"], attach.get("landings", {})
-    if not (isinstance(methods, list) and all(map(_is_text, methods))):
+    if not (isinstance(methods, list) and methods and all(map(_is_text, methods))):
         yield ("PACKAGE_LANDINGS", f"attach.methods is {_shown(methods)}. Write a list with the "
-                                   "names of the attachment methods.")
+                                   "names of the attachment methods, at least one.")
         return
+    for method in dict.fromkeys(methods):
+        if methods.count(method) > 1:
+            yield "PACKAGE_LANDINGS", f"attach.methods lists {method} more than once. Keep one."
+        if not _METHOD_NAME.fullmatch(method):
+            yield ("PACKAGE_LANDINGS",
+                   f"attach.methods has {_shown(method)}, which is not a name. A name starts with "
+                   "a lowercase letter; lowercase letters, digits and _ may follow.")
     if not isinstance(landings, dict):
         yield ("PACKAGE_LANDINGS", f"attach.landings is {_shown(landings)}. Write an object with "
                                    "one entry for each attachment method.")
         return
-    for method in methods:
+    for method in dict.fromkeys(methods):
         if method not in landings:
             yield ("PACKAGE_LANDINGS",
                    f"The package lists the attachment method {method} and does not say which "
