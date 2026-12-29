@@ -25,7 +25,7 @@ interposer:
 technologies:
   intm4tm2:
     description: "IHP 130nm IntM4TM2 aluminium BEOL interposer"
-    layer_properties: ./tech/intm4tm2.lyp
+    layer_properties: ${INTERPOSER_PDK_ROOT}/libs.tech/klayout/tech/intm4tm2.lyp
     dbu: 0.001
   sg13g2:
     description: "IHP SG13G2 130nm BiCMOS die"

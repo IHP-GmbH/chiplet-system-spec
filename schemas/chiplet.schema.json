@@ -398,7 +398,7 @@
       "type": "object",
       "required": ["adapter"],
       "additionalProperties": false,
-      "description": "The interposer axis for the assembly: which interposer PDK rule set the assembly is verified against. Emitted by the KiCad exporter (from the INTERPOSER_ADAPTER project variable), consumed by the ADK assembly-DRC runner and by the Mosaic cockpit.",
+      "description": "The interposer axis for the assembly: which interposer PDK rule set the assembly is verified against. Emitted by the KiCad exporter (from the interposer package in use; from the board's INTERPOSER_ADAPTER text variable only without a package or with a 1.x package of IntM4TM2), consumed by the ADK assembly-DRC runner and by the Mosaic cockpit.",
       "properties": {
         "adapter": {
           "type": "string",

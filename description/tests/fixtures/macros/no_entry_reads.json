@@ -1066,7 +1066,7 @@
    },
    {
     "line": 28,
-    "message": "technologies.intm4tm2.layer_properties: bare './tech/intm4tm2.lyp' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layer_properties: \"./tech/intm4tm2.lyp\"",
+    "message": "technologies.intm4tm2.layer_properties: bare '${INTERPOSER_PDK_ROOT}/libs.tech/klayout/tech/intm4tm2.lyp' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: layer_properties: \"${INTERPOSER_PDK_ROOT}/libs.tech/klayout/tech/intm4tm2.lyp\"",
     "note": false,
     "tier": 0
    },

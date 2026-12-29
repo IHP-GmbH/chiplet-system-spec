@@ -716,9 +716,11 @@ filename, ties a portable assembly document to one machine's directory layout;
 a document that travels names *what* it needs, not *where* that thing sits on
 the author's disk.
 
-The block is written by the KiCad exporter (from the `INTERPOSER_ADAPTER`
-project text variable, defaulting to `intm4tm2`), and read by the ADK assembly
-DRC runner and by the assembly cockpit.
+The block is written by the KiCad exporter, which takes the adapter from the
+interposer package in use; only without a package, or with one of the 1.x form of
+IntM4TM2, does it take the board's `INTERPOSER_ADAPTER` text variable, or
+`intm4tm2` when the board has none. It is read by the ADK assembly DRC runner and
+by the assembly cockpit.
 
 **A consumer that needs an adapter and does not find this key refuses**; it does
 not fall back to a built-in default. A silently defaulted rule set means an
