@@ -1,7 +1,7 @@
 {
  "_comment": [
   "What every reader of an interposer's own assembly rules file does with it: the form is schemas/rule_params.schema.json.",
-  "'text' is the file as written. 'values': it is read, with these rules. 'refused': it is refused; the message begins with the file's path, followed by these words, or null where each tool has its own words. 'warned': the warning after the path.",
+  "'text' is the file as written. 'values': it is read, with these rules. 'refused': it is refused; the message is the file's path followed by these words, or, where this is null, the tool's own words, which name the path. 'warned': the warning after the path.",
   "'wire_bond_pads' says whether the interposer has such pads, where the case depends on it.",
   "Each tool that reads the file runs these cases on a copy of this file, byte for byte. Add or change cases here."
  ],
@@ -170,6 +170,11 @@
   },
   {
    "name": "a description that is no text",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}, \"description\": 1}",
+   "refused": null
+  },
+  {
+   "name": "a rule's description that is no text",
    "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": 1}}",
    "refused": null
   },
