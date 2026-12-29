@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 IHP GmbH
-"""What every carrier package states from 2.0 on: the layer of its outline and the shape
-of the landing under each attachment method.
+"""What every carrier package states from 2.0 on: which assembly rules hold for it, the
+layer of its outline and the shape of the landing under each attachment method.
 
 One schema serves both majors, so it cannot ask for these keys. They are held here when
 the manifest is loaded, because the tools that draw and route load it and do not run
@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, Iterator, NamedTuple, Optional, Tuple
 
-from .technology_package_version import TechnologyPackageError, major_of
+from .technology_package_version import ADK_RULES, TechnologyPackageError, major_of
 
 #: The shapes a landing can have.
 SHAPES = ("square", "octagon", "circle")
@@ -28,8 +28,8 @@ class Landing(NamedTuple):
 
 
 def check_stated(path: Path, manifest: Dict[str, Any]) -> None:
-    """Refuse the 2.x manifest read from ``path`` when it leaves out the outline's layer or
-    does not describe exactly its attach methods. Runs before the schema, whose words
+    """Refuse the 2.x manifest read from ``path`` when it leaves out its assembly rules or the
+    outline's layer, or does not describe exactly its attach methods. Runs before the schema, whose words
     for the same faults do not say what to add; another form is left to the schema."""
     problems = list(_problems(manifest))
     if problems:
@@ -38,6 +38,14 @@ def check_stated(path: Path, manifest: Dict[str, Any]) -> None:
 
 
 def _problems(manifest: Dict[str, Any]) -> Iterator[Tuple[str, str]]:
+    rules = manifest.get("assembly_rules")
+    how = (f'"{ADK_RULES}" for the rules the ADK ships, or {{"path": ...}} with the file of the '
+           "interposer's own rules")
+    if "assembly_rules" not in manifest:
+        yield ("PACKAGE_SCHEMA_INVALID",
+               f"The package does not say which assembly rules hold. Add assembly_rules: {how}.")
+    elif isinstance(rules, str) and rules != ADK_RULES:
+        yield ("PACKAGE_SCHEMA_INVALID", f'assembly_rules is "{rules}". Write {how}.')
     if "outline_layer" not in manifest:
         yield ("PACKAGE_SCHEMA_INVALID",
                "The package does not say on which layer its outline is. Add outline_layer with "

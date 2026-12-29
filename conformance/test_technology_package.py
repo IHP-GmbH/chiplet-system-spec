@@ -244,7 +244,8 @@ def test_unknown_member_at_this_minor_is_refused(package):
 def at_a_higher_minor(manifest, **more):
     """``manifest`` one minor above this reader, with what every package of 2.x states."""
     major, minor = tp.SUPPORTED_TECHNOLOGY_PACKAGE_VERSION.split(".")
-    manifest.update(schema_version=f"{major}.{int(minor) + 1}", outline_layer="Outline", **more)
+    manifest.update(schema_version=f"{major}.{int(minor) + 1}", assembly_rules="adk",
+                    outline_layer="Outline", **more)
     manifest["attach"]["landings"] = {
         method: {"pad_metal_shape": "circle", "passivation_opening_shape": "circle"}
         for method in manifest["attach"]["methods"]}

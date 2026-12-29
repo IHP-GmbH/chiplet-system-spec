@@ -35,6 +35,12 @@ _REPORTED_SINCE: Dict[str, str] = {"external.not_described": "2.0"}
 #: What an older reader would do besides skipping the key, for the refusal's text.
 _IF_SKIPPED = {"assembly_rules": " and use other distances"}
 
+#: The word of ``assembly_rules`` for the rules the ADK ships.
+ADK_RULES = "adk"
+
+#: A value that asks nothing of a tool: with it, a tool that skips the key does the same.
+_ASKS_NOTHING = {"assembly_rules": ADK_RULES}
+
 _FLOOR = re.compile(r"[0-9]+\.[0-9]+")
 
 
@@ -92,10 +98,12 @@ def check_package_version(path: Path, manifest: Dict[str, Any],
 
 
 def keys_to_obey(manifest: Dict[str, Any]) -> Tuple[str, ...]:
-    """The keys of ``OBEYED_SINCE`` that ``manifest`` states and the tools have to obey;
-    ``requires_reader`` is obeyed by this reader."""
+    """The keys of ``OBEYED_SINCE`` that ``manifest`` states and the tools have to obey.
+    ``requires_reader`` is obeyed by this reader, and ``assembly_rules`` that names the
+    ADK's rules asks for nothing."""
     return tuple(key for key in OBEYED_SINCE
-                 if key != "requires_reader" and _states(manifest, key))
+                 if key != "requires_reader" and _states(manifest, key)
+                 and (key not in _ASKS_NOTHING or manifest[key] != _ASKS_NOTHING[key]))
 
 
 def check_obeyed(path: Path, manifest: Dict[str, Any], obeys: Collection[str]) -> None:

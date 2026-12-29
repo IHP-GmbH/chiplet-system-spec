@@ -46,12 +46,13 @@ OUTLINES = {"synthetic_carrier": "Outline", "intm4tm2": "prBoundary"}
 
 
 def _copy(tmp_path, name="synthetic_carrier", folder="kit", **change):
-    """A copy of a fixture; from 2.0 on with the two keys every package of 2.x states."""
+    """A copy of a fixture; from 2.0 on with the three keys every package of 2.x states."""
     root = tmp_path / folder
     shutil.copytree(FIXTURES / name, root)
     manifest = json.loads(tp.manifest_path(root).read_text())
     manifest.update(change)
     if manifest["schema_version"].startswith("2."):
+        manifest.setdefault("assembly_rules", "adk")
         manifest["outline_layer"] = OUTLINES[name]
         manifest["attach"]["landings"] = {
             method: {"pad_metal_shape": "circle", "passivation_opening_shape": "circle"}
@@ -103,7 +104,7 @@ def test_the_rules_are_read_as_the_kit_states_them(kit):
     assert tp.check_package(kit).passes("A")
 
 
-def test_a_package_that_states_no_rules_has_none(tmp_path):
+def test_a_package_with_the_rules_of_the_adk_has_none_of_its_own(tmp_path):
     for version in ("1.5", "2.0"):
         root = _copy(tmp_path, folder=version, schema_version=version)
         assert _rules(root) is None
@@ -245,6 +246,56 @@ def test_a_major_neither_knows_is_refused_with_both_named(kit):
     assert "1.5" in said and "2.0" in said
 
 
+# --- the word for the ADK's rules --------------------------------------------
+
+HOW = ('"adk" for the rules the ADK ships, or {"path": ...} with the file of the interposer\'s '
+       "own rules.")
+
+
+def test_a_package_of_2_says_which_rules_hold(kit):
+    """One that says nothing would work with the ADK's distances and nobody would see it."""
+    _edit(kit, assembly_rules=None)
+    said = _refused(_load, kit)
+    assert said == ("PACKAGE_SCHEMA_INVALID", f"{tp.manifest_path(kit)}: The package does not say "
+                    f"which assembly rules hold. Add assembly_rules: {HOW}")
+    assert _refused(tp.check_package, kit) == said
+
+
+@pytest.mark.parametrize("word", ["ADK", "", "none"])
+def test_another_word_is_refused(kit, word):
+    _edit(kit, assembly_rules=word)
+    assert _refused(_load, kit) == (
+        "PACKAGE_SCHEMA_INVALID",
+        f'{tp.manifest_path(kit)}: assembly_rules is "{word}". Write {HOW}')
+
+
+@pytest.mark.parametrize("form", [{}, [], 3, True, {"path": RULES, "note": "x"}])
+def test_another_form_is_refused(kit, form):
+    _edit(kit, assembly_rules=form)
+    assert _refused(_load, kit)[0] == "PACKAGE_SCHEMA_INVALID"
+
+
+def test_the_word_needs_no_adapter(kit):
+    """The ADK's rules hold with whatever adapter is in use; only a file is tied to one."""
+    _edit(kit, assembly_rules="adk", adapters=None)
+    assert _rules(kit) is None
+    assert tp.check_package(kit).passes("A")
+
+
+def test_the_word_asks_nothing_of_a_tool(kit):
+    """A tool that skips the key uses the ADK's rules, which is what the word says."""
+    _edit(kit, assembly_rules="adk")
+    others = tuple(key for key in OBEYS if key != "assembly_rules")
+    assert tp.load_manifest(kit, obeys=others)["assembly_rules"] == "adk"
+
+
+def test_the_word_needs_major_2_too(tmp_path):
+    root = _copy(tmp_path, schema_version="1.5", assembly_rules="adk")
+    message_id, said = _refused(_load, root)
+    assert message_id == "PACKAGE_SCHEMA_VERSION"
+    assert "assembly_rules needs schema_version 2.0 or later" in said
+
+
 # --- a tool that knows the reader and not the key ----------------------------
 
 def test_a_tool_that_does_not_use_the_rules_is_stopped(kit):
@@ -273,8 +324,8 @@ def test_a_program_learns_which_keys_its_tools_must_obey(kit, tmp_path):
     assert tp.stated_keys(kit) == OBEYS
     assert tp.load_manifest(kit, obeys=tp.stated_keys(kit)) == _load(kit)
     assert tp.stated_keys(_copy(tmp_path, folder="old", schema_version="1.5")) == ()
-    _edit(kit, assembly_rules=None)
-    assert "assembly_rules" not in tp.stated_keys(kit)
+    _edit(kit, assembly_rules="adk")
+    assert tp.stated_keys(kit) == tuple(key for key in OBEYS if key != "assembly_rules")
     _edit(kit, schema_version="3.0")
     assert _refused(tp.stated_keys, kit)[0] == "PACKAGE_SCHEMA_VERSION"
 
@@ -301,8 +352,9 @@ def test_a_package_at_the_last_minor_of_1_means_the_same_as_2_0(tmp_path, name, 
         root = _copy(tmp_path, name, version, schema_version=version, **extra)
         manifest = _load(root)
         assert manifest.pop("schema_version") == version
-        assert ("outline_layer" in manifest) == (version == "2.0")
-        manifest.pop("outline_layer", None)
+        for key in ("assembly_rules", "outline_layer"):
+            assert (key in manifest) == (version == "2.0")
+            manifest.pop(key, None)
         manifest["attach"].pop("landings", None)
         read.append(manifest)
         report = tp.check_package(root)

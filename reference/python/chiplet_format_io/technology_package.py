@@ -76,7 +76,8 @@ from .technology_package_devices import check_devices
 from .technology_package_landings import Landing, check_stated, read_landing
 from .technology_package_routing import (RoutingChecks, _Unreadable, _Variant, _by_identity,
                                          _dig, _positive)
-from .technology_package_version import (ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS, OBEYED_SINCE,
+from .technology_package_version import (ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS, ADK_RULES,
+                                         OBEYED_SINCE,
                                          SUPPORTED_TECHNOLOGY_PACKAGE_VERSION,
                                          PackageVersion, TechnologyPackageError, check_obeyed,
                                          check_package_version, keys_to_obey)
@@ -154,7 +155,7 @@ SET_MEMBERS: Dict[str, Tuple[str, ...]] = {
 #: Members a set reads when present and does not need, with that set. Without
 #: ``pcells`` the export draws vias and pads as rectangles from the descriptor;
 #: without ``escape_capacity`` the bump planner says the escape is not measured;
-#: without ``assembly_rules`` the ADK's own distances between dies are used;
+#: without ``assembly_rules``, in a package of 1.x, the ADK's own rules are used;
 #: without ``kicad_template`` the package has no KiCad view, which the report
 #: notes, because the flow still writes a KiCad board.
 OPTIONAL_MEMBERS: Dict[str, str] = {"pcells": "B", "escape_capacity": "A", "assembly_rules": "A",
@@ -431,7 +432,7 @@ def load_manifest(root, *, obeys: Collection[str] = (),
     check_obeyed(path, manifest, obeys)
     if version.major >= 2:
         check_stated(path, manifest)
-    if "assembly_rules" in manifest and "adapters" not in manifest:
+    if isinstance(manifest.get("assembly_rules"), dict) and "adapters" not in manifest:
         raise TechnologyPackageError(
             "PACKAGE_SCHEMA_INVALID",
             f"{path}: assembly_rules needs adapters beside it. A tool compares the interposer "
@@ -587,13 +588,14 @@ def package_value(manifest: Dict[str, Any], key: str, *, root) -> str:
 def read_assembly_rules(root, manifest: Dict[str, Any], *,
                         on_warn: Optional[Callable[[str], None]] = None
                         ) -> Optional[AssemblyRules]:
-    """The assembly rules the package at ``root`` states for itself, or None when it states
-    none and the ADK's own are used; ``manifest`` is the one read from it.
+    """The assembly rules the package at ``root`` states for itself, or None when the ADK's
+    own are used: the package says so (``ADK_RULES``), or is of 1.x, which cannot state
+    any. ``manifest`` is the one read from it.
 
     A file that is named and cannot be used is refused with the message id
     :func:`check_package` reports for it, and never reads as no file.
     """
-    if "assembly_rules" not in manifest:
+    if manifest.get("assembly_rules", ADK_RULES) == ADK_RULES:
         return None
     member = manifest["assembly_rules"]["path"]
     path, (message_id, reason) = _resolve(Path(root), member, "file")
@@ -916,7 +918,7 @@ class _Checker(RoutingChecks):
 
     def check_assembly_rules(self) -> None:
         if "assembly_rules.path" not in self.files:
-            return  # none stated, or its path already has a finding
+            return  # the ADK's rules, or its path already has a finding
         try:
             read_assembly_rules(self.root, self.manifest, on_warn=self.on_warn)
         except TechnologyPackageError as exc:
