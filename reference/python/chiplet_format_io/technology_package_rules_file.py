@@ -67,7 +67,8 @@ def read_rules(path: Path, schema: Dict[str, Any], *, pads: Optional[bool],
 
     ``pads`` says whether the interposer has wire-bond pads; None when the caller does not
     know yet, who then has to ask for the pads' rule itself once it knows. ``on_warn`` is
-    given the words for a file of a later minor form."""
+    given the words for a file of a later minor form, and for a rule the file may leave out
+    and does."""
     try:
         raw = Path(path).read_bytes()
         data, repeated = loads_once(raw.decode("utf-8"))
@@ -105,6 +106,8 @@ def read_rules(path: Path, schema: Dict[str, Any], *, pads: Optional[bool],
         if name in needed and name not in rules:
             _refuse(f"{path} does not state {name}. An interposer's own file is used whole, and "
                     f"no value is taken from the ADK in its place. Add {name}.")
+        if name not in rules and name != _PAD_RULE and on_warn is not None:
+            on_warn(f"{path} does not state {name}, so {name} is not checked.")
     texts = {"description": data.get("description", ""),
              **{f"rule_descriptions/{name}": text for name, text in described.items()}}
     for where, text in texts.items():

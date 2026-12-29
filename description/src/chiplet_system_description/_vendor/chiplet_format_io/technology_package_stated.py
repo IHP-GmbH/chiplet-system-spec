@@ -39,10 +39,10 @@ class Landing(NamedTuple):
 
 def check_stated(path: Path, manifest: Dict[str, Any]) -> None:
     """Refuse the 2.x manifest read from ``path`` when it leaves out or misstates its assembly
-    rules or the outline's layer, or does not describe exactly its attach methods. Whole by
+    rules or the outline's layer, misstates its adapters, or does not describe exactly its attach methods. Whole by
     itself: a tool without the schema package has no other check of these keys."""
-    problems = [*_rules_problems(manifest), *_outline_problems(manifest),
-                *_attach_problems(manifest)]
+    problems = [*_rules_problems(manifest), *_adapter_problems(manifest),
+                *_outline_problems(manifest), *_attach_problems(manifest)]
     if problems:
         raise TechnologyPackageError(
             problems[0][0], f"{path}: {' '.join(text for _, text in problems)}")
@@ -64,12 +64,17 @@ def _rules_problems(manifest: Dict[str, Any]) -> Iterator[Tuple[str, str]]:
         yield ("PACKAGE_SCHEMA_INVALID",
                "assembly_rules needs adapters beside it. A tool compares the interposer "
                "adapter in use with the one named there before it uses these rules.")
-    else:
-        for text in _adapter_problems(manifest["adapters"]):
+
+
+def _adapter_problems(manifest: Dict[str, Any]) -> Iterator[Tuple[str, str]]:
+    """Of the adapters wherever they are stated, since a tool takes the name of one from
+    every package."""
+    if "adapters" in manifest:
+        for text in _adapters_misstated(manifest["adapters"]):
             yield "PACKAGE_SCHEMA_INVALID", text
 
 
-def _adapter_problems(adapters: Any) -> Iterator[str]:
+def _adapters_misstated(adapters: Any) -> Iterator[str]:
     if not (isinstance(adapters, dict) and all(_is_text(adapters.get(one)) for one in _ADAPTERS)):
         yield (f"adapters is {_shown(adapters)}. Write an object with interposer and "
                "interconnect, each the name of a registered adapter.")

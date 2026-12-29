@@ -99,12 +99,15 @@ def test_a_long_value_does_not_hide_the_sentence():
 
 
 def test_a_rule_the_schema_does_not_require_may_be_left_out(tmp_path):
-    """So a rule added later does not refuse the files written before it."""
+    """So a rule added later does not refuse the files written before it, and the reader says
+    that nobody checks it. It says nothing of the pads' rule, which its caller asks for."""
     schema = json.loads((ROOT / "schemas" / "rule_params.schema.json").read_text())
     schema["properties"]["rules"]["properties"]["ASM_x"] = {"type": "number"}
     rules = tmp_path / "rules.json"
-    rules.write_text('{"version": "0.3", "rules": {"ASM_b": 120, "ASM_e": 1, "ASM_g": 2}}')
-    assert "ASM_x" not in tprf.read_rules(rules, schema, pads=True).values
+    rules.write_text('{"version": "0.3", "rules": {"ASM_b": 120, "ASM_e": 1}}')
+    said = []
+    assert "ASM_x" not in tprf.read_rules(rules, schema, pads=None, on_warn=said.append).values
+    assert said == [f"{rules} does not state ASM_x, so ASM_x is not checked."]
 
 
 def test_the_reader_of_the_rules_file_loads_alone(tmp_path):

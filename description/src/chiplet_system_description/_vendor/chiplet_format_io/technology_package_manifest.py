@@ -7,6 +7,8 @@ the tools that draw and route have none.
 
 from __future__ import annotations
 
+import errno
+import os
 from pathlib import Path
 from typing import Any, Callable, Collection, Dict, Optional, Tuple
 
@@ -19,11 +21,14 @@ from .technology_package_version import (PackageVersion, TechnologyPackageError,
 
 def is_inside(root: Path, path: Path) -> bool:
     """Whether ``path`` is in the package at ``root`` once every link in it is followed. A
-    file outside is not the package's own, and does not travel with it."""
+    file outside is not the package's own, and does not travel with it. OSError for a link
+    that leads to itself."""
     try:
         path.resolve().relative_to(root.resolve())
     except ValueError:
         return False
+    except RuntimeError as exc:  # what Python before 3.13 raises for such a link
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path)) from exc
     return True
 
 

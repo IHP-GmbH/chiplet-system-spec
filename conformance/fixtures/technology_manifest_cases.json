@@ -142,6 +142,24 @@
    "refused": ": adapters has the key pads, which this tool does not know. It states interposer and interconnect and nothing else."
   },
   {
+   "name": "the ADK's rules beside an adapter that is no text",
+   "replace": [
+    "\"assembly_rules\": {\n  \"path\": \"libs.tech/adk/assembly_rules.json\"\n },\n \"outline_layer\": \"Outline\",\n \"attach\": {\n  \"side\": \"top\",\n  \"methods\": [\n   \"vendorx_microbump\"\n  ],\n  \"default_method\": \"vendorx_microbump\",\n  \"landings\": {\n   \"vendorx_microbump\": {\n    \"pad_metal_shape\": \"circle\",\n    \"passivation_opening_shape\": \"circle\"\n   }\n  }\n },\n \"adapters\": {\n  \"interposer\": \"synthetic_carrier\",\n  \"interconnect\": \"vendorx_microbump\"\n }",
+    "\"assembly_rules\": \"adk\",\n \"outline_layer\": \"Outline\",\n \"attach\": {\n  \"side\": \"top\",\n  \"methods\": [\n   \"vendorx_microbump\"\n  ],\n  \"default_method\": \"vendorx_microbump\",\n  \"landings\": {\n   \"vendorx_microbump\": {\n    \"pad_metal_shape\": \"circle\",\n    \"passivation_opening_shape\": \"circle\"\n   }\n  }\n },\n \"adapters\": {\"interposer\": 3, \"interconnect\": \"b\"}"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": adapters is {\"interposer\": 3, \"interconnect\": \"b\"}. Write an object with interposer and interconnect, each the name of a registered adapter."
+  },
+  {
+   "name": "the ADK's rules beside adapters with a further key",
+   "replace": [
+    "\"assembly_rules\": {\n  \"path\": \"libs.tech/adk/assembly_rules.json\"\n },\n \"outline_layer\": \"Outline\",\n \"attach\": {\n  \"side\": \"top\",\n  \"methods\": [\n   \"vendorx_microbump\"\n  ],\n  \"default_method\": \"vendorx_microbump\",\n  \"landings\": {\n   \"vendorx_microbump\": {\n    \"pad_metal_shape\": \"circle\",\n    \"passivation_opening_shape\": \"circle\"\n   }\n  }\n },\n \"adapters\": {\n  \"interposer\": \"synthetic_carrier\",\n  \"interconnect\": \"vendorx_microbump\"\n }",
+    "\"assembly_rules\": \"adk\",\n \"outline_layer\": \"Outline\",\n \"attach\": {\n  \"side\": \"top\",\n  \"methods\": [\n   \"vendorx_microbump\"\n  ],\n  \"default_method\": \"vendorx_microbump\",\n  \"landings\": {\n   \"vendorx_microbump\": {\n    \"pad_metal_shape\": \"circle\",\n    \"passivation_opening_shape\": \"circle\"\n   }\n  }\n },\n \"adapters\": {\"interposer\": \"a\", \"interconnect\": \"b\", \"pads\": \"c\"}"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": adapters has the key pads, which this tool does not know. It states interposer and interconnect and nothing else."
+  },
+  {
    "name": "no outline layer",
    "replace": [
     " \"outline_layer\": \"Outline\",\n",

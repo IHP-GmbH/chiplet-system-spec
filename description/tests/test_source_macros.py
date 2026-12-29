@@ -306,6 +306,15 @@ def test_a_manifest_outside_the_package_is_not_the_packages(tmp_path):
         "package it describes")
 
 
+def test_a_manifest_that_is_a_link_to_itself_is_refused(tmp_path):
+    root, manifest = _package(tmp_path), _manifest(tmp_path)
+    manifest.unlink()
+    manifest.symlink_to(manifest)
+    devices, refused = checked.read_package_devices(root)
+    assert devices is None and "cannot be read" in refused.message
+    assert str(root) in refused.message
+
+
 def test_a_package_that_states_every_key_to_obey_is_read(tmp_path):
     """Red when the format gains a key a tool must obey: look at what it means for this
     reader, then name it there."""

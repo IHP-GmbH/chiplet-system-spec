@@ -326,6 +326,13 @@ def test_a_manifest_linked_from_outside_the_root_is_refused(package, tmp_path):
     assert _refusal(package) == "PACKAGE_MANIFEST_MISSING"
 
 
+def test_a_member_that_is_a_link_to_itself_is_refused(package):
+    runner = package / "drc" / "run_drc.py"
+    runner.unlink()
+    os.symlink(runner, runner)
+    assert _only(tp.check_package(package), "B") == [("PACKAGE_MEMBER_MISSING", "drc.runner")]
+
+
 def test_member_file_missing(package):
     (package / "drc" / "run_drc.py").unlink()
     assert _only(tp.check_package(package), "B") == [("PACKAGE_MEMBER_MISSING", "drc.runner")]

@@ -74,7 +74,7 @@ def resolve_member(root: Path, raw: str, kind: str) -> Tuple[Optional[Path], Tup
     try:
         if not is_inside(root, path):
             return None, ("PACKAGE_MEMBER_PATH", "leads out of the package root through a link")
-    except (OSError, RuntimeError) as exc:
+    except OSError as exc:
         return None, ("PACKAGE_MEMBER_MISSING", f"cannot be resolved: {exc}")
     try:
         present = path.exists()
