@@ -11,6 +11,7 @@ that passes.
 import json
 
 import pytest
+from chiplet_format_io.technology_package_landings import SHAPES
 from test_technology_package_assembly_rules import _copy, _edit, _load, _refused, tp
 
 METHOD = "vendorx_microbump"
@@ -117,6 +118,21 @@ def test_a_method_the_package_does_not_list(kit):
     message_id, said = _refused(tp.read_landing, _load(kit), "b_pillar")
     assert message_id == "PACKAGE_LANDINGS"
     assert "does not list the attachment method b_pillar" in said and f"It lists {METHOD}." in said
+
+
+def test_a_package_of_2_without_attach_is_not_read_as_1_x(kit):
+    _edit(kit, attach=None)
+    manifest = _load(kit)
+    assert _refused(tp.read_landing, manifest, "b_pillar") == (
+        "PACKAGE_LANDINGS",
+        f"The interposer package {manifest['id']} lists no attachment method, so it does not say "
+        "which shape the landing of b_pillar has. Add the method to the package, under attach.")
+
+
+def test_the_shapes_are_those_of_the_schema():
+    landing = tp._schema()["properties"]["attach"]["properties"]["landings"]["additionalProperties"]
+    assert tuple(landing["required"]) == tuple(landing["properties"]) == tp.Landing._fields
+    assert {tuple(key["enum"]) for key in landing["properties"].values()} == {SHAPES}
 
 
 # --- the outline -------------------------------------------------------------

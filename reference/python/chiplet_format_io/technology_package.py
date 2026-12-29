@@ -403,7 +403,8 @@ def _read_manifest(root, on_warn: Optional[Callable[[str], None]]
 def stated_keys(root, *, on_warn: Optional[Callable[[str], None]] = None) -> Tuple[str, ...]:
     """The keys the package at ``root`` states and a tool must obey, for a program that
     starts other tools: it asks each of them for the keys it obeys before it loads the
-    package. Empty for a package of 1.x."""
+    package. Empty for a package of 1.x. A program that loads the package as well gives
+    ``on_warn`` to one of the two calls, since both report a newer minor."""
     return keys_to_obey(_read_manifest(root, on_warn)[1])
 
 

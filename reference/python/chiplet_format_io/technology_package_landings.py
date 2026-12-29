@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, Iterator, NamedTuple, Optional, Tuple
 
-from .technology_package_version import TechnologyPackageError
+from .technology_package_version import TechnologyPackageError, major_of
 
 #: The shapes a landing can have.
 SHAPES = ("square", "octagon", "circle")
@@ -73,10 +73,17 @@ def _known(word: str) -> str:
 
 def read_landing(manifest: Dict[str, Any], method: str) -> Optional[Landing]:
     """The landing a loaded ``manifest`` states for the attach method ``method``, or None
-    for a package of 1.x, which cannot state one: there each tool goes on as before."""
-    landings = manifest.get("attach", {}).get("landings")
-    if landings is None:
+    for a package of 1.x, which cannot state one: there each tool goes on as before. A
+    package of 2.x that says nothing of ``method`` is refused, also one without ``attach``."""
+    if major_of(manifest) < 2:
         return None
+    landings = manifest.get("attach", {}).get("landings", {})
+    if not landings:
+        raise TechnologyPackageError(
+            "PACKAGE_LANDINGS",
+            f"The interposer package {manifest['id']} lists no attachment method, so it does "
+            f"not say which shape the landing of {method} has. Add the method to the package, "
+            "under attach.")
     if method not in landings:
         raise TechnologyPackageError(
             "PACKAGE_LANDINGS",

@@ -146,6 +146,11 @@ def _reader_floor(path: Path, manifest: Dict[str, Any], stated: Tuple[int, int])
     return _parsed(floor)
 
 
+def major_of(manifest: Dict[str, Any]) -> int:
+    """The major of the package format a loaded ``manifest`` states."""
+    return _parsed(manifest["schema_version"])[0]
+
+
 def _states(manifest: Dict[str, Any], key: str) -> bool:
     """Whether ``manifest`` states something at the dotted ``key``."""
     node: Any = manifest

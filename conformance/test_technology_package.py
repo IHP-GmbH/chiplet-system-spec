@@ -256,7 +256,7 @@ def test_unknown_member_at_a_lower_minor_is_refused(package):
     assert _refusal(package) == "PACKAGE_SCHEMA_INVALID"
 
 
-def test_unknown_memberat_a_higher_minor_is_ignored_and_reported(package):
+def test_unknown_member_at_a_higher_minor_is_ignored_and_reported(package):
     _edit_manifest(package, lambda m: at_a_higher_minor(m, future_member={"path": "x"}))
     seen = []
     with pytest.warns(ContractVersionWarning):
