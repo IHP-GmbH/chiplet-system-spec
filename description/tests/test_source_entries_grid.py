@@ -43,8 +43,9 @@ OFF_CARRIER = ("macros: X1 at {x}, {y} is outside the carrier (0, 0 to {cw}, {ch
 
 def _package(tmp_path, grid="0.005", devices=True):
     """A package root; ``grid`` is written as the manifest's JSON text, None for no key."""
-    members = ['"id": "intm4tm2"'] + ([f'"carrier_devices": {json.dumps(DEVICES)}'] if devices else []) + (
-        [f'"manufacturing_grid_um": {grid}'] if grid is not None else [])
+    members = ['"schema_version": "1.5"', '"id": "intm4tm2"']
+    members += [f'"carrier_devices": {json.dumps(DEVICES)}'] if devices else []
+    members += [f'"manufacturing_grid_um": {grid}'] if grid is not None else []
     _manifest(tmp_path).write_text("{" + ", ".join(members) + "}", encoding="utf-8")
     return tmp_path / "package"
 

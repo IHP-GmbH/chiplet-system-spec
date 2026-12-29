@@ -42,6 +42,8 @@ REFERENCE_PKG = "reference/python/chiplet_format_io"  # inside the spec
 #: the footprints a KiCad sheet is given, and this package draws none. ``technology.py`` is vendored: the
 #: system joins a die's PDK to its technology through it. ``sheet_names.py`` is
 #: vendored: both sheet imports read a net name with the generator's rule.
+#: ``technology_package_version.py`` is vendored: the reader of a package's devices
+#: holds the package to the versions and the guards every other tool holds it to.
 #: ``test_elaborate_does_not_import_the_contract`` keeps the eDSL path off the
 #: contract reader. Any non-Python file the reference may add is excluded by
 #: default for the snapshot reason.
@@ -54,10 +56,9 @@ NOT_VENDORED = frozenset({
     "routed_geometry.py",  # routed geometry is not consumed by the system description
     "saved_state.py",  # a saved run's index; the system description saves no run
     "ready_die_names.py",  # the file names and build-record words of a ready die
-    "technology_package.py",  # a carrier package's validator; nothing here reads a package
+    "technology_package.py",  # a carrier package's validator; this package reads devices only
     "technology_package_routing.py",  # the same validator's routing checks
     "technology_package_devices.py",  # the same validator's carrier device checks
-    "technology_package_version.py",  # the same validator's versions and guards
     "technology_package_assembly_rules.py",  # the same validator's reader of a carrier's own rules
     "technology_package_landings.py",  # the same validator's outline and landing shapes
     "technology_package_refusal.py",  # runs a package's device check; nothing here judges values

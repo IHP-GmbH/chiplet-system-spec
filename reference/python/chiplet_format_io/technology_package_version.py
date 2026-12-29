@@ -72,6 +72,9 @@ def check_package_version(path: Path, manifest: Dict[str, Any],
     key a reader must obey to its guards. Before the schema is asked, since a package for
     a newer reader may hold what this schema refuses for another reason."""
     accepted = {_parsed(entry)[0]: entry for entry in ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS}
+    if "schema_version" not in manifest:
+        raise TechnologyPackageError("PACKAGE_SCHEMA_VERSION",
+                                     f"{path}: missing required key: schema_version")
     try:
         stated = _parsed(check_contract_version(
             manifest.get("schema_version"), ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS,

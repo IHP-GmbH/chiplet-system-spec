@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import (Callable, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Sequence,
                     Tuple)
 
+from .._vendor.chiplet_format_io.technology_package_version import (
+    TechnologyPackageError, check_obeyed, check_package_version)
 from .document import Finding, Source, check_text
 from .plan import Plan, Suggestion, plan
 from .plan_entries import (MANIFEST_PATH, PACKAGE_IS_FILE, PACKAGE_NO_GRID, PACKAGE_NO_REVISION,
@@ -87,12 +89,18 @@ def _checked(path: Path, data: bytes, *, tier: int,
                    source)
 
 
+#: The keys of a package a tool must obey that :func:`read_package_devices` has no use for:
+#: it takes the devices and the grid, and nothing here goes by the package's outline, its
+#: landings or its distances between dies. A package that states another such key is refused.
+OBEYED_KEYS = ("assembly_rules", "attach.landings", "outline_layer")
+
+
 def read_package_devices(root: Path
                          ) -> Tuple[Optional[PackageDevices], Optional[Finding]]:
     """The ``carrier_devices`` of the manifest of the technology package at
     ``root`` (no member: no devices) with its technology id, its revision and its
-    manufacturing grid, or the one finding that refuses it, without validating
-    the package beyond what this reader needs. One of those three that the package
+    manufacturing grid, or the one finding that refuses it. The package is held to its
+    version by the format's own rule, and not validated beyond what this reader needs. One of those three that the package
     does not state comes back as None: only a source with an entry is refused for
     it (:class:`~.plan_entries.PackageDevices`)."""
     def refused(reason: str, text: str = PACKAGE_UNREADABLE):
@@ -111,6 +119,11 @@ def read_package_devices(root: Path
         return refused(f"is not JSON ({exc})")
     if not isinstance(document, dict):
         return refused("is not a JSON object")
+    try:
+        check_package_version(root / MANIFEST_PATH, document)
+        check_obeyed(root / MANIFEST_PATH, document, OBEYED_KEYS)
+    except TechnologyPackageError as exc:
+        return None, Finding(0, exc.text)
     devices = document.get("carrier_devices", {})
     if not isinstance(devices, dict) or not all(isinstance(row, dict) for row in devices.values()):
         return refused("has carrier_devices that is not an object of devices")

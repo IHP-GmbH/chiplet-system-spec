@@ -76,7 +76,8 @@ DEVICES = {
 
 #: What the package states beside its devices: the carrier it describes, its
 #: revision and its manufacturing grid.
-PACKAGE = {"id": "intm4tm2", "revision": "2.1", "manufacturing_grid_um": 0.005}
+PACKAGE = {"schema_version": "1.5", "id": "intm4tm2", "revision": "2.1",
+           "manufacturing_grid_um": 0.005}
 
 ENTRIES = ('  macros:\n'
            '    - {id: C1, device: cap_cmim, params: {w: 10.0}, at: [500, 1600]}\n'
@@ -226,10 +227,10 @@ def test_entries_and_no_package_are_refused_naming_the_option(tmp_path):
     (b"\xff\xfe", "cannot be read"),
     (b"{not json", "is not JSON"),
     (b"[1, 2]", "is not a JSON object"),
-    (b'{"carrier_devices": [1]}', "has carrier_devices that is not an object of devices"),
-    (b'{"carrier_devices": {"cap_cmim": {"terminals": ["PLUS"], "params": {}}}}',
+    (b'{"schema_version": "1.5", "carrier_devices": [1]}', "has carrier_devices that is not an object of devices"),
+    (b'{"schema_version": "1.5", "carrier_devices": {"cap_cmim": {"terminals": ["PLUS"], "params": {}}}}',
      "has carrier_devices.cap_cmim.terminals that is not an object of terminal names"),
-    (b'{"carrier_devices": {"cap_cmim": {"terminals": {"PLUS": {}}, "params": {"w": 1}}}}',
+    (b'{"schema_version": "1.5", "carrier_devices": {"cap_cmim": {"terminals": {"PLUS": {}}, "params": {"w": 1}}}}',
      "has carrier_devices.cap_cmim.params that is not an object of parameters with defaults"),
 ], ids=["not-utf8", "not-json", "not-an-object", "member-not-an-object", "terminals", "params"])
 def test_a_package_the_checker_cannot_read_is_one_refusal(tmp_path, content, reason):
@@ -241,6 +242,38 @@ def test_a_package_the_checker_cannot_read_is_one_refusal(tmp_path, content, rea
     head, _, tail = UNREADABLE_PACKAGE.partition("{reason}")
     assert (head.format(root=root, manifest=MANIFEST) + reason in out
             and tail.format(root=root) in out)
+
+
+@pytest.mark.parametrize("stated, said", [
+    ({"schema_version": None}, "missing required key: schema_version"),
+    ({"schema_version": "3.0"}, "3.0"),
+    ({"schema_version": "2.1", "requires_reader": "2.1"},
+     "this package needs a reader of schema 2.1 or later, and this tool reads up to 2.0")],
+    ids=["no version", "a later major", "for a newer reader"])
+def test_a_package_of_a_version_not_read_here_is_refused(tmp_path, stated, said):
+    root = _package(tmp_path)
+    manifest = _manifest(tmp_path)
+    document = {**json.loads(manifest.read_text(encoding="utf-8")), **stated}
+    manifest.write_text(json.dumps({key: value for key, value in document.items()
+                                    if value is not None}), encoding="utf-8")
+    code, out = _check(write_source(tmp_path, MACROS), "--package", str(root))
+    assert code == 1 and str(manifest) in out and said in out
+
+
+def test_a_package_that_states_every_key_to_obey_is_read(tmp_path):
+    """Red when the format gains a key a tool must obey: look at what it means for this
+    reader, then name it there."""
+    from chiplet_system_description._vendor.chiplet_format_io import (
+        technology_package_version as library)
+    from chiplet_system_description.source import checked
+    assert set(checked.OBEYED_KEYS) == set(library.OBEYED_SINCE) - {"requires_reader"}
+    manifest = _manifest(tmp_path)
+    _package(tmp_path)
+    manifest.write_text(json.dumps({
+        **json.loads(manifest.read_text(encoding="utf-8")), "schema_version": "2.0",
+        "assembly_rules": {"path": "rules.json"}, "outline_layer": "Outline",
+        "attach": {"landings": {}}}), encoding="utf-8")
+    assert _check(write_source(tmp_path, MACROS), "--package", str(tmp_path / "package"))[0] == 0
 
 
 def test_the_package_root_is_read_through_its_manifest(tmp_path):
@@ -497,7 +530,8 @@ def test_an_entry_turned_and_not_placed_is_refused_as_a_die_is(tmp_path):
 def test_a_package_row_with_no_params_is_the_one_refusal(tmp_path):
     path = write_source(tmp_path, MACROS)
     _manifest(tmp_path).write_text(
-        json.dumps({"carrier_devices": {"cap_cmim": {"terminals": {"PLUS": {}}}}}))
+        json.dumps({"schema_version": "1.5",
+                    "carrier_devices": {"cap_cmim": {"terminals": {"PLUS": {}}}}}))
     root = tmp_path / "package"
     code, out = _check(path, "--package", str(root))
     assert code == 1
