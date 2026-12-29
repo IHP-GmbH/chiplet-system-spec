@@ -6,6 +6,7 @@ when nothing refuses; and a finding as their JSON documents carry it."""
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 from typing import (Callable, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Sequence,
                     Tuple)
@@ -84,7 +85,7 @@ def _checked(path: Path, data: bytes, *, tier: int,
         if refused is not None:
             return Checked(data, [*findings, refused], (), None, source)
     topology: Plan = plan(source, unplaced=True, devices=devices)
-    found = [*findings, *topology.findings]
+    found = [*findings, *(() if devices is None else devices.notes), *topology.findings]
     return Checked(data, found, topology.suggestions, None if refuses(found) else topology,
                    source)
 
@@ -100,9 +101,10 @@ def read_package_devices(root: Path
     """The ``carrier_devices`` of the manifest of the technology package at
     ``root`` (no member: no devices) with its technology id, its revision and its
     manufacturing grid, or the one finding that refuses it. The package is held to its
-    version by the format's own rule, and not validated beyond what this reader needs. One of those three that the package
-    does not state comes back as None: only a source with an entry is refused for
-    it (:class:`~.plan_entries.PackageDevices`)."""
+    version by the format's own rule, whose word on a package newer than this reader is a
+    note (``PackageDevices.notes``), and not validated beyond what this reader needs. One
+    of those three that the package does not state comes back as None: only a source with
+    an entry is refused for it (:class:`~.plan_entries.PackageDevices`)."""
     def refused(reason: str, text: str = PACKAGE_UNREADABLE):
         return None, Finding(0, text.format(root=root, manifest=MANIFEST_PATH, reason=reason))
 
@@ -119,8 +121,11 @@ def read_package_devices(root: Path
         return refused(f"is not JSON ({exc})")
     if not isinstance(document, dict):
         return refused("is not a JSON object")
+    newer: List[str] = []
     try:
-        check_package_version(root / MANIFEST_PATH, document)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # the same words come through on_warn
+            check_package_version(root / MANIFEST_PATH, document, newer.append)
         check_obeyed(root / MANIFEST_PATH, document, OBEYED_KEYS)
     except TechnologyPackageError as exc:
         return None, Finding(0, exc.text)
@@ -160,7 +165,9 @@ def read_package_devices(root: Path
     return PackageDevices(
         read, root=str(root), technology=technology if _named(technology) else None,
         revision=revision if _named(revision) else None,
-        grid=grid if is_number(grid) and grid > 0 else None), None
+        grid=grid if is_number(grid) and grid > 0 else None,
+        notes=[Finding(0, words, note=True, code="package_newer_than_reader")
+               for words in newer]), None
 
 
 def _groups_of(groups: object, terminals: Mapping[str, object]) -> bool:

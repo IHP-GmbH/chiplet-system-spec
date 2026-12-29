@@ -324,6 +324,8 @@ def main(argv=None) -> int:
             package, refused = read_package_devices(Path(args.package))
             if refused is not None:
                 raise InterposerReferenceRefused([refusal("package_unreadable", refused.message)])
+            for note in package.notes:
+                print(f"note: {note.message}", file=sys.stderr)
         out = write_reference(args.design, args.top, args.out, package)
     except InterposerReferenceRefused as exc:
         for r in exc.refusals:

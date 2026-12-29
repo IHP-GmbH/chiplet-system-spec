@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from chiplet_system_description._cfio import cfio
-from chiplet_system_description.source import SourceError, read_source
+from chiplet_system_description.source import SourceError, checked, read_source
 from chiplet_system_description.source.check import main
 from chiplet_system_description.source.patch import EditRefused
 from chiplet_system_description.source.plan_entries import CarrierDevice
@@ -260,12 +260,25 @@ def test_a_package_of_a_version_not_read_here_is_refused(tmp_path, stated, said)
     assert code == 1 and str(manifest) in out and said in out
 
 
+@pytest.mark.parametrize("version", ["1.6", "2.1"])
+def test_a_package_of_a_newer_minor_is_read_with_a_note(tmp_path, version, recwarn):
+    root = _package(tmp_path)
+    manifest = _manifest(tmp_path)
+    manifest.write_text(json.dumps({**json.loads(manifest.read_text(encoding="utf-8")),
+                                    "schema_version": version}), encoding="utf-8")
+    devices, refused = checked.read_package_devices(root)
+    assert refused is None and [n.code for n in devices.notes] == ["package_newer_than_reader"]
+    assert devices.notes[0].note and str(manifest) in devices.notes[0].message
+    code, out = _check(write_source(tmp_path, MACROS), "--package", str(root))
+    assert code == 0 and "note: " + devices.notes[0].message in out
+    assert not recwarn.list
+
+
 def test_a_package_that_states_every_key_to_obey_is_read(tmp_path):
     """Red when the format gains a key a tool must obey: look at what it means for this
     reader, then name it there."""
     from chiplet_system_description._vendor.chiplet_format_io import (
         technology_package_version as library)
-    from chiplet_system_description.source import checked
     assert set(checked.OBEYED_KEYS) == set(library.OBEYED_SINCE) - {"requires_reader"}
     manifest = _manifest(tmp_path)
     _package(tmp_path)

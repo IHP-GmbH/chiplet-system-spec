@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from typing import Callable, Dict, FrozenSet, List, Mapping, Optional, Tuple
+from typing import Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 from ..model import PortRef
 from .document import MacroItem, Source, ref_text
@@ -61,12 +61,14 @@ class PackageDevices(Dict[str, CarrierDevice]):
     ``revision``, which a design file records once, on the carrier's technology,
     and the manufacturing ``grid`` an entry's position is checked against. Each is
     None for a package that does not state it. ``root`` is the package as it was
-    given, for a refusal to name."""
+    given, for a refusal to name. ``notes`` are the findings of that read which
+    refuse nothing: the package is of a newer minor than this reader."""
 
     def __init__(self, devices: Mapping[str, CarrierDevice], *, root: str,
                  technology: Optional[str], revision: Optional[str],
-                 grid: Optional[float]) -> None:
+                 grid: Optional[float], notes: Sequence[Finding] = ()) -> None:
         super().__init__(devices)
+        self.notes = tuple(notes)
         self.root = root
         self.technology = technology
         self.revision = revision
