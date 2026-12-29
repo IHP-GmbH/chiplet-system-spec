@@ -101,6 +101,7 @@ __all__ = [
     "stated_keys",
     "load_manifest",
     "package_value",
+    "package_member",
     "read_assembly_rules",
     "read_landing",
     "load_method_pitches",
@@ -585,6 +586,28 @@ def package_value(manifest: Dict[str, Any], key: str, *, root) -> str:
     return found
 
 
+def package_member(root, manifest: Dict[str, Any], key: str) -> Path:
+    """The path of the file or folder ``manifest`` names at the dotted ``key``, such as
+    ``drc.runner``; ``manifest`` is the one read from the package at ``root``.
+
+    Refused as :func:`package_value` does when the manifest names none, and with the
+    message id :func:`check_package` reports for it when the path would not travel with
+    the package, leads out of it or is not there. So a tool never opens a file that is
+    not the package's own. Whether a file or a folder is meant is the schema's to say; a
+    key that is no path there is a mistake in the calling tool (ValueError).
+    """
+    raw = package_value(manifest, key, root=root)
+    top, schema = key.split(".")[0], _schema()
+    kinds = {where: kind for where, _, kind in _member_paths(
+        manifest[top], schema["properties"].get(top, {}), schema["$defs"], top)}
+    if key not in kinds:
+        raise ValueError(f"{key} is not the path of a member of a technology package")
+    path, (message_id, reason) = _resolve(Path(root), raw, kinds[key])
+    if path is None:
+        raise TechnologyPackageError(message_id, f"{manifest_path(root)}: {key}: {raw!r} {reason}")
+    return path
+
+
 def read_assembly_rules(root, manifest: Dict[str, Any], *,
                         on_warn: Optional[Callable[[str], None]] = None
                         ) -> Optional[AssemblyRules]:
@@ -597,12 +620,9 @@ def read_assembly_rules(root, manifest: Dict[str, Any], *,
     """
     if manifest.get("assembly_rules", ADK_RULES) == ADK_RULES:
         return None
-    member = manifest["assembly_rules"]["path"]
-    path, (message_id, reason) = _resolve(Path(root), member, "file")
-    if path is None:
-        raise TechnologyPackageError(
-            message_id, f"{manifest_path(root)}: assembly_rules.path: {member!r} {reason}")
-    return read_rules_file(path, member, json.loads(_schema_text(_RULES_SCHEMA_RESOURCE)),
+    path = package_member(root, manifest, "assembly_rules.path")
+    return read_rules_file(path, manifest["assembly_rules"]["path"],
+                           json.loads(_schema_text(_RULES_SCHEMA_RESOURCE)),
                            pads="wire_bond" in manifest.get("external", {}),
                            on_warn=on_warn)
 
