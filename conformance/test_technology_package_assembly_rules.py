@@ -30,6 +30,8 @@ STATED = {"description": "Assembly rules of the synthetic carrier, which describ
           "version": "0.3",
           "rules": {"ASM_b": 120.0, "ASM_e": 10000.0, "ASM_g": 200.0},
           "rule_descriptions": {"ASM_b": "Smallest distance between two dies, invented."}}
+#: Every key a tool must obey; the reader itself obeys requires_reader.
+OBEYS = tuple(key for key in tpv.OBEYED_SINCE if key != "requires_reader")
 DEVICES = {"tap": {"pcell": {"library": "Synthetic", "cell": "tap"},
                    "terminals": {"A": {"layer": "R1"}, "T": {"layer": "R2"}},
                    "params": {"w": {"unit": "um", "default": 3.0}}}}
@@ -39,11 +41,21 @@ def _write(root, manifest):
     tp.manifest_path(root).write_text(json.dumps(manifest, indent=2) + "\n")
 
 
+#: The outline layer each fixture's own layer sheet has.
+OUTLINES = {"synthetic_carrier": "Outline", "intm4tm2": "prBoundary"}
+
+
 def _copy(tmp_path, name="synthetic_carrier", folder="kit", **change):
+    """A copy of a fixture; from 2.0 on with the two keys every package of 2.x states."""
     root = tmp_path / folder
     shutil.copytree(FIXTURES / name, root)
     manifest = json.loads(tp.manifest_path(root).read_text())
     manifest.update(change)
+    if manifest["schema_version"].startswith("2."):
+        manifest["outline_layer"] = OUTLINES[name]
+        manifest["attach"]["landings"] = {
+            method: {"pad_metal_shape": "circle", "passivation_opening_shape": "circle"}
+            for method in manifest["attach"]["methods"]}
     _write(root, manifest)
     return root
 
@@ -76,8 +88,8 @@ def _rules(root, **kwargs):
 
 
 def _load(root, **kwargs):
-    """The manifest, for a tool that uses the package's own rules."""
-    return tp.load_manifest(root, obeys=("assembly_rules",), **kwargs)
+    """The manifest, for a tool that uses every key a tool must obey."""
+    return tp.load_manifest(root, obeys=OBEYS, **kwargs)
 
 
 # --- the file ----------------------------------------------------------------
@@ -222,7 +234,7 @@ def test_a_later_key_to_obey_needs_the_floor(kit, monkeypatch):
     _edit(kit, requires_reader="2.1")
     message_id, said = _refused(_load, kit)
     assert message_id == "PACKAGE_SCHEMA_VERSION" and "this tool does not use it yet" in said
-    assert _refused(tp.load_manifest, kit, obeys=("assembly_rules", "invented"))[0] == (
+    assert _refused(tp.load_manifest, kit, obeys=(*OBEYS, "invented"))[0] == (
         "PACKAGE_SCHEMA_INVALID")  # past the guards
 
 
@@ -238,7 +250,8 @@ def test_a_major_neither_knows_is_refused_with_both_named(kit):
 def test_a_tool_that_does_not_use_the_rules_is_stopped(kit):
     """Taking this reader is not using the key: without the guard such a tool works
     with the ADK's distances."""
-    message_id, said = _refused(tp.load_manifest, kit)
+    others = tuple(key for key in OBEYS if key != "assembly_rules")
+    message_id, said = _refused(tp.load_manifest, kit, obeys=others)
     assert message_id == "PACKAGE_SCHEMA_VERSION"
     assert said == (f"{tp.manifest_path(kit)} states assembly_rules, and this tool does not use "
                     "it yet. It would go on without it and could use values that this interposer "
@@ -247,8 +260,27 @@ def test_a_tool_that_does_not_use_the_rules_is_stopped(kit):
                     'load_manifest(..., obeys=("assembly_rules",)).')
 
 
+@pytest.mark.parametrize("key", OBEYS)
+def test_every_key_to_obey_stops_a_tool_that_does_not_name_it(kit, key):
+    """The cases are the list itself, so a new key is held without a new test."""
+    others = tuple(other for other in OBEYS if other != key)
+    message_id, said = _refused(tp.load_manifest, kit, obeys=others)
+    assert message_id == "PACKAGE_SCHEMA_VERSION" and f"states {key}, and this tool" in said
+
+
+def test_a_program_learns_which_keys_its_tools_must_obey(kit, tmp_path):
+    """It cannot load the package before it has asked the tools it starts."""
+    assert tp.stated_keys(kit) == OBEYS
+    assert tp.load_manifest(kit, obeys=tp.stated_keys(kit)) == _load(kit)
+    assert tp.stated_keys(_copy(tmp_path, folder="old", schema_version="1.5")) == ()
+    _edit(kit, assembly_rules=None)
+    assert "assembly_rules" not in tp.stated_keys(kit)
+    _edit(kit, schema_version="3.0")
+    assert _refused(tp.stated_keys, kit)[0] == "PACKAGE_SCHEMA_VERSION"
+
+
 def test_a_package_without_such_a_key_asks_nothing_of_a_tool(tmp_path):
-    root = _copy(tmp_path, schema_version="2.0", requires_reader="2.0")
+    root = _copy(tmp_path, schema_version="1.5")
     assert tp.load_manifest(root) == _load(root)
 
 
@@ -267,8 +299,11 @@ def test_a_package_at_the_last_minor_of_1_means_the_same_as_2_0(tmp_path, name, 
     read, found = [], []
     for version in ("1.5", "2.0"):
         root = _copy(tmp_path, name, version, schema_version=version, **extra)
-        manifest = tp.load_manifest(root)
+        manifest = _load(root)
         assert manifest.pop("schema_version") == version
+        assert ("outline_layer" in manifest) == (version == "2.0")
+        manifest.pop("outline_layer", None)
+        manifest["attach"].pop("landings", None)
         read.append(manifest)
         report = tp.check_package(root)
         found.append(json.dumps(report._replace(root="")).replace(str(root), "ROOT"))
@@ -281,7 +316,7 @@ def test_newer_is_judged_by_the_packages_own_major(tmp_path, version, last):
     root = _copy(tmp_path, schema_version=version, later={"a": 1})
     seen = []
     with pytest.warns(tp.ContractVersionWarning):
-        assert "later" not in tp.load_manifest(root, on_warn=seen.append)
+        assert "later" not in _load(root, on_warn=seen.append)
     assert any(f"'later' is not known to technology package {last} and is ignored" in text
                for text in seen)
 
@@ -289,4 +324,4 @@ def test_newer_is_judged_by_the_packages_own_major(tmp_path, version, last):
 @pytest.mark.parametrize("version", ["1.5", "2.0"])
 def test_an_unknown_key_at_a_known_version_is_refused(tmp_path, version):
     root = _copy(tmp_path, schema_version=version, later={"a": 1})
-    assert _refused(tp.load_manifest, root)[0] == "PACKAGE_SCHEMA_INVALID"
+    assert _refused(_load, root)[0] == "PACKAGE_SCHEMA_INVALID"

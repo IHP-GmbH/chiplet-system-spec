@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "reference" / "python"))
 
 from chiplet_format_io import technology_package as tp  # noqa: E402
+from test_technology_package import at_a_higher_minor  # noqa: E402
 
 FIXTURE = ROOT / "conformance" / "fixtures" / "technology_package" / "synthetic_carrier"
 #: The synthetic carrier's validation output at the 1.1 reader (the base of this change), so a 1.1
@@ -166,7 +167,7 @@ def _fixed(root, fixed, version="1.3"):
 
 def _refused(root):
     with pytest.raises(tp.TechnologyPackageError) as refused:
-        tp.load_manifest(root)
+        tp.load_manifest(root, obeys=tp.stated_keys(root))
     return refused.value.message_id, str(refused.value)
 
 
@@ -454,7 +455,7 @@ def _mark(root, **keys):
 
 
 def _capacitance(root, seen):
-    manifest = tp.load_manifest(root, on_warn=seen.append)
+    manifest = tp.load_manifest(root, obeys=tp.stated_keys(root), on_warn=seen.append)
     return manifest["carrier_devices"]["cap_cmim"]["derived"]["capacitance"]
 
 
@@ -486,11 +487,6 @@ def test_a_mark_needs_its_format(package_1_4, key, word):
         'format 1.5, and this package states 1.4. Set its schema_version to "1.5".')
 
 
-def _higher_minor():
-    major, minor = tp.SUPPORTED_TECHNOLOGY_PACKAGE_VERSION.split(".")
-    return f"{major}.{int(minor) + 1}"
-
-
 BAD_MARKS = {"another-word": {"backside": "floating"}, "null": {"backside": None},
              "text": {"assumed": "yes"}, "number": {"assumed": 1}, "another-key": {"asumed": True}}
 
@@ -509,7 +505,7 @@ def test_the_marks_are_closed_at_the_reader_s_own_format(package_1_5, keys):
     ({"backside": "thinned", "corner": "typ"}, ["backside 'thinned'", "corner"]),
 ], ids=["key", "word", "both"])
 def test_a_newer_package_s_mark_is_passed_on_and_named(package_1_5, keys, named):
-    _edit(package_1_5, lambda m: m.update(schema_version=_higher_minor()))
+    _edit(package_1_5, at_a_higher_minor)
     _mark(package_1_5, **keys)
     seen = []
     stated = _capacitance(package_1_5, seen)
@@ -534,7 +530,7 @@ def test_a_newer_package_s_mark_is_passed_on_and_named(package_1_5, keys, named)
 ], ids=["word-null", "not-a-boolean", "unit", "no-function", "not-an-object", "derived-is-a-list",
         "in-xschem", "in-refusal", "in-a-parameter", "in-the-row"])
 def test_a_newer_package_is_open_only_for_what_a_derived_value_adds(package_1_5, change):
-    _edit(package_1_5, lambda m: m.update(schema_version=_higher_minor()))
+    _edit(package_1_5, at_a_higher_minor)
     assert tp.check_package(package_1_5).passes("B")
     _device(package_1_5, "cap_cmim", change)
     assert _refused(package_1_5)[0] == "PACKAGE_SCHEMA_INVALID"

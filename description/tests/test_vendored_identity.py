@@ -59,6 +59,7 @@ NOT_VENDORED = frozenset({
     "technology_package_devices.py",  # the same validator's carrier device checks
     "technology_package_version.py",  # the same validator's versions and guards
     "technology_package_assembly_rules.py",  # the same validator's reader of a carrier's own rules
+    "technology_package_landings.py",  # the same validator's outline and landing shapes
     "technology_package_refusal.py",  # runs a package's device check; nothing here judges values
     "xschem_symbol.py",  # an Xschem symbol's pins, for the same validator
     "transistor_view.py",  # imports eda_views, so a vendored copy could not load

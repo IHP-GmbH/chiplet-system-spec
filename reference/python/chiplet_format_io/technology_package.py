@@ -73,12 +73,13 @@ from .die_contract import _read_packaged_schema
 from .technology_package_assembly_rules import (SUPPORTED_ASSEMBLY_RULES_VERSION, AssemblyRules,
                                                 read_rules_file)
 from .technology_package_devices import check_devices
+from .technology_package_landings import Landing, check_stated, read_landing
 from .technology_package_routing import (RoutingChecks, _Unreadable, _Variant, _by_identity,
                                          _dig, _positive)
 from .technology_package_version import (ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS, OBEYED_SINCE,
                                          SUPPORTED_TECHNOLOGY_PACKAGE_VERSION,
-                                         TechnologyPackageError, check_obeyed,
-                                         check_package_version)
+                                         PackageVersion, TechnologyPackageError, check_obeyed,
+                                         check_package_version, keys_to_obey)
 
 __all__ = [
     "MANIFEST_PATH",
@@ -92,12 +93,15 @@ __all__ = [
     "SUPPORTED_METHODS_VERSION",
     "TechnologyPackageError",
     "AssemblyRules",
+    "Landing",
     "Finding",
     "PackageReport",
     "manifest_path",
+    "stated_keys",
     "load_manifest",
     "package_value",
     "read_assembly_rules",
+    "read_landing",
     "load_method_pitches",
     "FAB_PARAMS_RENAMED",
     "method_fab_params",
@@ -154,6 +158,7 @@ SET_MEMBERS: Dict[str, Tuple[str, ...]] = {
 #: without ``kicad_template`` the package has no KiCad view, which the report
 #: notes, because the flow still writes a KiCad board.
 OPTIONAL_MEMBERS: Dict[str, str] = {"pcells": "B", "escape_capacity": "A", "assembly_rules": "A",
+                                    "outline_layer": "A",
                                     "kicad_template": "B", "adapters": "B",
                                     "default_top_cell": "B", "carrier_devices": "B"}
 
@@ -167,6 +172,7 @@ MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_MANIFEST_UNREADABLE": ("refusal", "the manifest is not a JSON object"),
     "PACKAGE_SCHEMA_VERSION": ("refusal", "the manifest's schema_version is malformed, of another major, or older than a key it states, or asks for a newer reader"),
     "PACKAGE_SCHEMA_INVALID": ("refusal", "the manifest does not match the schema, or lacks what its format requires"),
+    "PACKAGE_LANDINGS": ("refusal", "attach.landings does not describe the landing of each attach method, or not of the one asked for"),
     "PACKAGE_SCHEMA_ABSENT": ("refusal", "this installation cannot validate (schema or jsonschema missing)"),
     "PACKAGE_ROLE_NOT_MODELLED": ("refusal", "the manifest names a role this version does not model"),
     "PACKAGE_METHODS_UNREADABLE": ("refusal", "the interconnect method registry given cannot be read"),
@@ -182,6 +188,7 @@ MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_DIGEST_MISMATCH": ("finding", "a descriptor's bytes differ from the recorded sha256"),
     "PACKAGE_DEFAULT_VARIANT": ("finding", "default_variant is not one of the variants"),
     "PACKAGE_DEFAULT_METHOD": ("finding", "attach.default_method is not one of attach.methods"),
+    "PACKAGE_OUTLINE_LAYER": ("finding", "the manifest and a profile name two layers for the outline"),
     "PACKAGE_DEFAULT_PROFILE": ("finding", "external.default_profile is not one of the methods' profiles"),
     "PACKAGE_DESCRIPTOR_VERSION": ("finding", "a descriptor's schema_version is absent or outside the accepted range"),
     "PACKAGE_DESCRIPTOR_READER": ("finding", "a descriptor's requires_reader names another major"),
@@ -210,12 +217,14 @@ MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_DEVICE_XSCHEM_RESERVED": ("finding", "a carrier device's Xschem params use an attribute name that the tools write themselves"),
     "PACKAGE_DEVICE_XSCHEM_PIN": ("finding", "a carrier device's Xschem pins are not the pins of its symbol file"),
     "PACKAGE_PITCH_NOT_CHECKED": ("note", "no registry was given, so an entry's pitch was not checked"),
+    "PACKAGE_EXTERNAL_NOT_DESCRIBED": ("note", "the carrier has a way out that this format does not describe yet"),
     "PACKAGE_NO_KICAD_VIEW": ("note", "the package has no KiCad view; the flow cannot run on it yet"),
 }
 
 #: The notes that stand for a fact the check could not decide. Another note
 #: reports a fact it did decide, so it never makes a pass read as partial.
-NOT_CHECKED_NOTES = frozenset({"PACKAGE_PITCH_NOT_CHECKED"})
+NOT_CHECKED_NOTES = frozenset({"PACKAGE_PITCH_NOT_CHECKED",
+                               "PACKAGE_EXTERNAL_NOT_DESCRIBED"})
 
 _SCHEMA_RESOURCE = "technology_package.schema.json"
 _RULES_SCHEMA_RESOURCE = "rule_params.schema.json"
@@ -238,9 +247,10 @@ _EXTERNAL_LAYER_ROLES = ("opening_layer", "pad_layer")
 
 
 def _external_methods(external: Dict[str, Any]) -> Dict[str, Any]:
-    """The connection methods of ``external``, without its default profile.
-    Every reader of ``external`` goes through here."""
-    return {key: value for key, value in external.items() if key != "default_profile"}
+    """The connection methods of ``external``, without its default profile and without
+    the sentence on what is not described. Every reader of ``external`` goes through here."""
+    return {key: value for key, value in external.items()
+            if key not in ("default_profile", "not_described")}
 
 #: Keys of the stack file that consumers read for the body and the mount plane.
 _STACK_KEYS = (("substrate", "thickness_um"), ("beol", "attachment_surface_z_um"))
@@ -362,23 +372,10 @@ def _warn(text: str, on_warn: Optional[Callable[[str], None]]) -> None:
     warnings.warn(text, ContractVersionWarning, stacklevel=4)
 
 
-def load_manifest(root, *, obeys: Collection[str] = (),
-                  on_warn: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
-    """Read and schema-check the manifest of the package at ``root``.
-
-    ``obeys`` names the keys of ``OBEYED_SINCE`` the calling tool uses. A package that
-    states another of them is refused, so a tool that takes this reader and does not use
-    ``assembly_rules`` stops, and does not work with the ADK's distances in silence.
-
-    Raises :class:`TechnologyPackageError` for every refusal listed in the
-    module docstring. A manifest at a higher minor of the supported major is
-    read with its unknown top-level members ignored and reported, as the
-    version policy reports them for every governed document. Only the top level
-    is opened: the members are closed objects, so a key added inside one needs
-    this reader's next minor. A die contract's per-node rules would be
-    machinery a manifest of a dozen members does not need. The one exception is
-    a derived value of a carrier device (:func:`_open_derived`).
-    """
+def _read_manifest(root, on_warn: Optional[Callable[[str], None]]
+                   ) -> Tuple[Path, Dict[str, Any], PackageVersion]:
+    """The manifest file of the package at ``root``, its object and its version, which
+    this reader takes; nothing else of it is checked."""
     path = manifest_path(root)
     if not path.is_file():
         raise TechnologyPackageError(
@@ -400,9 +397,39 @@ def load_manifest(root, *, obeys: Collection[str] = (),
     if not isinstance(manifest, dict):
         raise TechnologyPackageError(
             "PACKAGE_MANIFEST_UNREADABLE", f"{path}: the manifest is not a JSON object")
+    return path, manifest, check_package_version(path, manifest, on_warn)
 
-    known_version, newer = check_package_version(path, manifest, on_warn)
+
+def stated_keys(root, *, on_warn: Optional[Callable[[str], None]] = None) -> Tuple[str, ...]:
+    """The keys the package at ``root`` states and a tool must obey, for a program that
+    starts other tools: it asks each of them for the keys it obeys before it loads the
+    package. Empty for a package of 1.x."""
+    return keys_to_obey(_read_manifest(root, on_warn)[1])
+
+
+def load_manifest(root, *, obeys: Collection[str] = (),
+                  on_warn: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
+    """Read and schema-check the manifest of the package at ``root``.
+
+    ``obeys`` names the keys of ``OBEYED_SINCE`` the calling tool uses, and those it has no
+    use for. A package that states another of them is refused, so a tool that takes this
+    reader and does not use ``assembly_rules`` stops, and does not work with the ADK's
+    distances in silence.
+
+    Raises :class:`TechnologyPackageError` for every refusal listed in the
+    module docstring. A manifest at a higher minor of the supported major is
+    read with its unknown top-level members ignored and reported, as the
+    version policy reports them for every governed document. Only the top level
+    is opened: the members are closed objects, so a key added inside one needs
+    this reader's next minor. A die contract's per-node rules would be
+    machinery a manifest of a dozen members does not need. The one exception is
+    a derived value of a carrier device (:func:`_open_derived`).
+    """
+    path, manifest, version = _read_manifest(root, on_warn)
+    known_version, newer = version.known, version.newer
     check_obeyed(path, manifest, obeys)
+    if version.major >= 2:
+        check_stated(path, manifest)
     if "assembly_rules" in manifest and "adapters" not in manifest:
         raise TechnologyPackageError(
             "PACKAGE_SCHEMA_INVALID",
@@ -748,6 +775,8 @@ class _Checker(RoutingChecks):
         self.check_pairs()
         self.check_assembly_rules()
         self.check_default_method()
+        self.check_outline()
+        self.check_not_described()
         self.check_default_profile()
         self.check_routing(variants, names)
         self.check_resistances(variants)
@@ -802,6 +831,29 @@ class _Checker(RoutingChecks):
                      f"{default!r} is not one of the attach methods "
                      f"({', '.join(attach['methods'])})")
 
+    def check_outline(self) -> None:
+        """The profiles name the outline's layer too, for the readers of the terminals."""
+        layer = self.manifest.get("outline_layer")
+        if layer is None:
+            return
+        external = self.manifest.get("external") or {}
+        for method, spec in sorted(_external_methods(external).items()):
+            for name in sorted(spec.get("profiles", {})):
+                profile = self.json_file("external", f"external.{method}.profiles.{name}")
+                stated = _dig(profile or {}, ("gds_layers", "boundary"))
+                if isinstance(stated, str) and stated.split(".", 1)[0] != layer:
+                    self.add("PACKAGE_OUTLINE_LAYER", "A", "outline_layer",
+                             f"The package names two layers for its outline: {layer} in "
+                             f"technology.json and {stated.split('.', 1)[0]} in the wire-bond "
+                             f"profile {name}. Name the same layer in both.")
+
+    def check_not_described(self) -> None:
+        sentence = (self.manifest.get("external") or {}).get("not_described")
+        if sentence is not None:
+            self.note("PACKAGE_EXTERNAL_NOT_DESCRIBED", "A", "external.not_described",
+                      "This interposer has a way out that the package format cannot describe "
+                      f"yet, so it was not checked: {sentence}")
+
     def check_default_profile(self) -> None:
         """One default across the methods. While only wire_bond is modelled,
         a profile id is unique across methods by construction."""
@@ -818,7 +870,12 @@ class _Checker(RoutingChecks):
 
     def check_layer_sheet(self) -> None:
         lyp = self.files.get("layer_properties.lyp")
-        if lyp is None or "external" not in self.manifest:
+        named = {f"external.{method}.{role}": spec[role] for method, spec
+                 in sorted(_external_methods(self.manifest.get("external") or {}).items())
+                 for role in _EXTERNAL_LAYER_ROLES}
+        if "outline_layer" in self.manifest:
+            named["outline_layer"] = self.manifest["outline_layer"]
+        if lyp is None or not named:
             return
         try:
             tree = ET.parse(lyp)
@@ -829,12 +886,13 @@ class _Checker(RoutingChecks):
         layers = {name.strip().split(".", 1)[0]
                   for name in (p.findtext("name") for p in tree.getroot().iter("properties"))
                   if name}
-        for method, spec in sorted(_external_methods(self.manifest["external"]).items()):
-            for role in _EXTERNAL_LAYER_ROLES:
-                name = spec[role]
-                if name not in layers:
-                    self.add("PACKAGE_LAYER_UNKNOWN", "A", f"external.{method}.{role}",
-                             f"{name!r} is not a layer of the package's layer sheet")
+        for where, name in named.items():
+            if name not in layers:
+                self.add("PACKAGE_LAYER_UNKNOWN", "A", where,
+                         f"The package names {name} as the layer of its outline, but its layer "
+                         f"file {self.manifest['layer_properties']['lyp']} has no such layer."
+                         if where == "outline_layer" else
+                         f"{name!r} is not a layer of the package's layer sheet")
 
     def check_stack(self) -> None:
         stack = self.json_file("stack", "stack.path")

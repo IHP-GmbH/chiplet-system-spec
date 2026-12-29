@@ -84,6 +84,12 @@
       "description": "Set A. The physical stack: substrate, metal z ranges and the attachment plane. The body thickness lives only here. Never an aesthetic (display) stack.",
       "properties": {"path": {"$ref": "#/$defs/member_path"}}
     },
+    "outline_layer": {
+      "$ref": "#/$defs/layer_name",
+      "x-capability-set": ["A"],
+      "x-capability-optional": true,
+      "description": "Set A. Since 2.0, and every package of 2.x states it; the reader checks that, since this schema serves 1.x too. The layer of the carrier's outline, by its name in the layer sheet; its drawing purpose is meant."
+    },
     "attach": {
       "type": "object",
       "additionalProperties": false,
@@ -101,15 +107,30 @@
         "default_method": {
           "$ref": "#/$defs/name",
           "description": "Since 1.1. The method a new system file gives a die when neither the die nor its sheet names one. One of methods."
+        },
+        "landings": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"$ref": "#/$defs/name"},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["pad_metal_shape", "passivation_opening_shape"],
+            "properties": {
+              "pad_metal_shape": {"enum": ["square", "octagon", "circle"], "description": "The pad metal."},
+              "passivation_opening_shape": {"enum": ["square", "octagon", "circle"], "description": "The opening, and the other layers of the anchor, such as the under-bump metal."}
+            }
+          },
+          "description": "Since 2.0, and every package of 2.x states it; the reader checks that. The shape of the landing under each method, one entry for each id in methods, no more and no fewer. The sizes stay in the interconnect method registry and are widths across, for the octagon across its flats."
         }
       }
     },
     "external": {
       "type": "object",
       "additionalProperties": false,
-      "anyOf": [{"required": ["wire_bond"]}],
+      "anyOf": [{"required": ["wire_bond"]}, {"required": ["not_described"]}],
       "x-capability-set": ["A"],
-      "description": "Set A. How the carrier connects outside the assembly: at least one method, and since 1.1 the default profile across them. Only wire_bond is modelled; a package naming another method is refused by the schema.",
+      "description": "Set A. How the carrier connects outside the assembly: at least one method or, since 2.0, a sentence on a way out this format does not describe, and since 1.1 the default profile across the methods. Only wire_bond is modelled; a package naming another method is refused by the schema.",
       "properties": {
         "wire_bond": {
           "type": "object",
@@ -130,6 +151,11 @@
         "default_profile": {
           "$ref": "#/$defs/name",
           "description": "Since 1.1. The profile a new system file takes for its external pads: one of the methods' profiles."
+        },
+        "not_described": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Since 2.0. One sentence about a way out that this format does not describe yet, alone or beside a method. The report repeats it as not checked."
         }
       }
     },

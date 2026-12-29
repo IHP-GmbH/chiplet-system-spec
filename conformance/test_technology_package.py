@@ -116,7 +116,7 @@ def _emitted_ids():
                  and getattr(node.target, "id", None) == "MESSAGE_IDS")
     listed = {id(node) for node in ast.walk(table)}
     nodes = list(ast.walk(tree)) + [
-        node for part in ("routing", "devices", "version", "assembly_rules")
+        node for part in ("routing", "devices", "version", "assembly_rules", "landings")
         for node in ast.walk(ast.parse(MODULE.with_name(f"technology_package_{part}.py").read_text()))]
     return {node.value for node in nodes
             if id(node) not in listed and isinstance(node, ast.Constant)
@@ -241,9 +241,13 @@ def test_unknown_member_at_this_minor_is_refused(package):
     assert _refusal(package) == "PACKAGE_SCHEMA_INVALID"
 
 
-def _higher_minor():
+def at_a_higher_minor(manifest, **more):
+    """``manifest`` one minor above this reader, with what every package of 2.x states."""
     major, minor = tp.SUPPORTED_TECHNOLOGY_PACKAGE_VERSION.split(".")
-    return f"{major}.{int(minor) + 1}"
+    manifest.update(schema_version=f"{major}.{int(minor) + 1}", outline_layer="Outline", **more)
+    manifest["attach"]["landings"] = {
+        method: {"pad_metal_shape": "circle", "passivation_opening_shape": "circle"}
+        for method in manifest["attach"]["methods"]}
 
 
 def test_unknown_member_at_a_lower_minor_is_refused(package):
@@ -252,9 +256,8 @@ def test_unknown_member_at_a_lower_minor_is_refused(package):
     assert _refusal(package) == "PACKAGE_SCHEMA_INVALID"
 
 
-def test_unknown_member_at_a_higher_minor_is_ignored_and_reported(package):
-    _edit_manifest(package, lambda m: m.update(schema_version=_higher_minor(),
-                                               future_member={"path": "x"}))
+def test_unknown_memberat_a_higher_minor_is_ignored_and_reported(package):
+    _edit_manifest(package, lambda m: at_a_higher_minor(m, future_member={"path": "x"}))
     seen = []
     with pytest.warns(ContractVersionWarning):
         report = tp.check_package(package, on_warn=seen.append)
@@ -802,7 +805,7 @@ def test_command_refuses_a_requirement_it_cannot_judge(package, require):
 
 
 def test_command_prints_a_higher_minor_warning_once(package, capsys):
-    _edit_manifest(package, lambda m: m.update(schema_version=_higher_minor()))
+    _edit_manifest(package, at_a_higher_minor)
     assert tp.main([str(package)]) == 0
     assert capsys.readouterr().err.count("newer than the supported") == 1
 
