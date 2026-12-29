@@ -5,14 +5,13 @@ both take it: the bytes read, the findings, the suggested lines, and the plan
 when nothing refuses; and a finding as their JSON documents carry it."""
 from __future__ import annotations
 
-import json
 import warnings
 from pathlib import Path
 from typing import (Callable, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Sequence,
                     Tuple)
 
-from .._vendor.chiplet_format_io.technology_package_version import (
-    TechnologyPackageError, check_obeyed, check_package_version)
+from .._vendor.chiplet_format_io.technology_package_manifest import open_manifest
+from .._vendor.chiplet_format_io.technology_package_version import TechnologyPackageError
 from .document import Finding, Source, check_text
 from .plan import Plan, Suggestion, plan
 from .plan_entries import (MANIFEST_PATH, PACKAGE_IS_FILE, PACKAGE_NO_GRID, PACKAGE_NO_REVISION,
@@ -100,9 +99,9 @@ def read_package_devices(root: Path
                          ) -> Tuple[Optional[PackageDevices], Optional[Finding]]:
     """The ``carrier_devices`` of the manifest of the technology package at
     ``root`` (no member: no devices) with its technology id, its revision and its
-    manufacturing grid, or the one finding that refuses it. The package is held to its
-    version by the format's own rule, whose word on a package newer than this reader is a
-    note (``PackageDevices.notes``), and not validated beyond what this reader needs. One
+    manufacturing grid, or the one finding that refuses it. The package is opened as every
+    tool opens it, in the format's own words, whose word on a package newer than this reader
+    is a note (``PackageDevices.notes``), and not validated beyond what this reader needs. One
     of those three that the package does not state comes back as None: only a source with
     an entry is refused for it (:class:`~.plan_entries.PackageDevices`)."""
     def refused(reason: str, text: str = PACKAGE_UNREADABLE):
@@ -112,21 +111,15 @@ def read_package_devices(root: Path
     if root.is_file():
         return refused("", PACKAGE_IS_FILE)
     try:
-        text = (root / MANIFEST_PATH).read_bytes().decode("utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
+        raw = (root / MANIFEST_PATH).read_bytes()
+    except OSError as exc:
         return refused(f"cannot be read ({exc})")
-    try:
-        document = json.loads(text)
-    except ValueError as exc:
-        return refused(f"is not JSON ({exc})")
-    if not isinstance(document, dict):
-        return refused("is not a JSON object")
     newer: List[str] = []
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # the same words come through on_warn
-            check_package_version(root / MANIFEST_PATH, document, newer.append)
-        check_obeyed(root / MANIFEST_PATH, document, OBEYED_KEYS)
+            document, _ = open_manifest(root / MANIFEST_PATH, raw, obeys=OBEYED_KEYS,
+                                        on_warn=newer.append)
     except TechnologyPackageError as exc:
         return None, Finding(0, exc.text)
     devices = document.get("carrier_devices", {})

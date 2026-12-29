@@ -10,6 +10,7 @@ the package check.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Dict, Iterator, NamedTuple, Optional, Tuple
 
@@ -28,33 +29,68 @@ class Landing(NamedTuple):
 
 
 def check_stated(path: Path, manifest: Dict[str, Any]) -> None:
-    """Refuse the 2.x manifest read from ``path`` when it leaves out its assembly rules or the
-    outline's layer, or does not describe exactly its attach methods. Runs before the schema, whose words
-    for the same faults do not say what to add; another form is left to the schema."""
-    problems = list(_problems(manifest))
+    """Refuse the 2.x manifest read from ``path`` when it leaves out or misstates its assembly
+    rules or the outline's layer, or does not describe exactly its attach methods. Whole by
+    itself: a tool without the schema package has no other check of these keys."""
+    problems = [*_rules_problems(manifest), *_outline_problems(manifest),
+                *_attach_problems(manifest)]
     if problems:
         raise TechnologyPackageError(
             problems[0][0], f"{path}: {' '.join(text for _, text in problems)}")
 
 
-def _problems(manifest: Dict[str, Any]) -> Iterator[Tuple[str, str]]:
-    rules = manifest.get("assembly_rules")
+def _rules_problems(manifest: Dict[str, Any]) -> Iterator[Tuple[str, str]]:
     how = (f'"{ADK_RULES}" for the rules the ADK ships, or {{"path": ...}} with the file of the '
            "interposer's own rules")
     if "assembly_rules" not in manifest:
         yield ("PACKAGE_SCHEMA_INVALID",
                f"The package does not say which assembly rules hold. Add assembly_rules: {how}.")
-    elif isinstance(rules, str) and rules != ADK_RULES:
-        yield ("PACKAGE_SCHEMA_INVALID", f'assembly_rules is "{rules}". Write {how}.')
+        return
+    rules = manifest["assembly_rules"]
+    if rules == ADK_RULES:
+        return
+    if not (isinstance(rules, dict) and set(rules) == {"path"} and _is_text(rules["path"])):
+        yield ("PACKAGE_SCHEMA_INVALID", f"assembly_rules is {_shown(rules)}. Write {how}.")
+    elif "adapters" not in manifest:
+        yield ("PACKAGE_SCHEMA_INVALID",
+               "assembly_rules needs adapters beside it. A tool compares the interposer "
+               "adapter in use with the one named there before it uses these rules.")
+    else:
+        adapters = manifest["adapters"]
+        if not (isinstance(adapters, dict)
+                and all(_is_text(adapters.get(one)) for one in ("interposer", "interconnect"))):
+            yield ("PACKAGE_SCHEMA_INVALID",
+                   f"adapters is {_shown(adapters)}. Write an object with interposer and "
+                   "interconnect, each the name of a registered adapter.")
+
+
+def _outline_problems(manifest: Dict[str, Any]) -> Iterator[Tuple[str, str]]:
     if "outline_layer" not in manifest:
         yield ("PACKAGE_SCHEMA_INVALID",
                "The package does not say on which layer its outline is. Add outline_layer with "
                "the name of a layer of its layer file.")
-    attach = manifest.get("attach")
-    methods = attach.get("methods") if isinstance(attach, dict) else None
-    landings = attach.get("landings", {}) if isinstance(attach, dict) else None
-    if not (isinstance(methods, list) and all(isinstance(m, str) for m in methods)
-            and isinstance(landings, dict)):
+    elif not _is_text(manifest["outline_layer"]):
+        yield ("PACKAGE_SCHEMA_INVALID",
+               f"outline_layer is {_shown(manifest['outline_layer'])}. Write the name of a layer "
+               "of the package's layer file.")
+
+
+def _attach_problems(manifest: Dict[str, Any]) -> Iterator[Tuple[str, str]]:
+    if "attach" not in manifest:
+        return
+    attach = manifest["attach"]
+    if not isinstance(attach, dict) or "methods" not in attach:
+        yield ("PACKAGE_LANDINGS",
+               f"attach is {_shown(attach)}. Write an object with methods and landings.")
+        return
+    methods, landings = attach["methods"], attach.get("landings", {})
+    if not (isinstance(methods, list) and all(map(_is_text, methods))):
+        yield ("PACKAGE_LANDINGS", f"attach.methods is {_shown(methods)}. Write a list with the "
+                                   "names of the attachment methods.")
+        return
+    if not isinstance(landings, dict):
+        yield ("PACKAGE_LANDINGS", f"attach.landings is {_shown(landings)}. Write an object with "
+                                   "one entry for each attachment method.")
         return
     for method in methods:
         if method not in landings:
@@ -67,11 +103,33 @@ def _problems(manifest: Dict[str, Any]) -> Iterator[Tuple[str, str]]:
             yield ("PACKAGE_LANDINGS",
                    f"attach.landings describes {method}, which is not one of the attachment "
                    f"methods ({', '.join(methods)}). Correct the name, or remove the entry.")
-        for key in Landing._fields:
-            shape = landing.get(key) if isinstance(landing, dict) else None
-            if isinstance(shape, str) and shape not in SHAPES:
-                yield ("PACKAGE_LANDINGS",
-                       f'attach.landings.{method}.{key} is "{shape}". Known are {_known("and")}.')
+        for text in _landing_problems(f"attach.landings.{method}", landing):
+            yield "PACKAGE_LANDINGS", text
+
+
+def _landing_problems(where: str, landing: Any) -> Iterator[str]:
+    fields = " and ".join(Landing._fields)
+    if not isinstance(landing, dict):
+        yield f"{where} is {_shown(landing)}. Write an object with {fields}."
+        return
+    for key in Landing._fields:
+        if key not in landing:
+            yield f"{where} does not state {key}. Add it with {_known('or')}."
+        elif landing[key] not in SHAPES:
+            yield f"{where}.{key} is {_shown(landing[key])}. Known are {_known('and')}."
+    for key in sorted(set(landing) - set(Landing._fields)):
+        yield (f"{where} has the key {key}, which this tool does not know. A landing states "
+               f"{fields} and nothing else.")
+
+
+def _is_text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value)
+
+
+def _shown(value: Any) -> str:
+    """``value`` as the file has it, cut where it would hide the sentence around it."""
+    text = json.dumps(value, ensure_ascii=False)
+    return text if len(text) <= 60 else f"{text[:60]}..."
 
 
 def _known(word: str) -> str:

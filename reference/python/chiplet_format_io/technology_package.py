@@ -73,14 +73,14 @@ from .die_contract import _read_packaged_schema
 from .technology_package_assembly_rules import (SUPPORTED_ASSEMBLY_RULES_VERSION, AssemblyRules,
                                                 read_rules_file)
 from .technology_package_devices import check_devices
-from .technology_package_landings import Landing, check_stated, read_landing
+from .technology_package_landings import Landing, read_landing
+from .technology_package_manifest import open_manifest
 from .technology_package_routing import (RoutingChecks, _Unreadable, _Variant, _by_identity,
                                          _dig, _positive)
 from .technology_package_version import (ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS, ADK_RULES,
                                          OBEYED_SINCE,
                                          SUPPORTED_TECHNOLOGY_PACKAGE_VERSION,
-                                         PackageVersion, TechnologyPackageError, check_obeyed,
-                                         check_package_version, keys_to_obey)
+                                         PackageVersion, TechnologyPackageError, keys_to_obey)
 
 __all__ = [
     "MANIFEST_PATH",
@@ -374,10 +374,11 @@ def _warn(text: str, on_warn: Optional[Callable[[str], None]]) -> None:
     warnings.warn(text, ContractVersionWarning, stacklevel=4)
 
 
-def _read_manifest(root, on_warn: Optional[Callable[[str], None]]
+def _read_manifest(root, obeys: Optional[Collection[str]],
+                   on_warn: Optional[Callable[[str], None]]
                    ) -> Tuple[Path, Dict[str, Any], PackageVersion]:
-    """The manifest file of the package at ``root``, its object and its version, which
-    this reader takes; nothing else of it is checked."""
+    """The manifest file of the package at ``root``, its object and its version, held to
+    what every tool asks of it (:func:`~.technology_package_manifest.open_manifest`)."""
     path = manifest_path(root)
     if not path.is_file():
         raise TechnologyPackageError(
@@ -392,14 +393,11 @@ def _read_manifest(root, on_warn: Optional[Callable[[str], None]]
             f"{path} leads out of the package root through a link; the manifest "
             "is part of the package it describes") from None
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raw = path.read_bytes()
+    except OSError as exc:
         raise TechnologyPackageError(
             "PACKAGE_MANIFEST_UNREADABLE", f"{path}: {exc}") from exc
-    if not isinstance(manifest, dict):
-        raise TechnologyPackageError(
-            "PACKAGE_MANIFEST_UNREADABLE", f"{path}: the manifest is not a JSON object")
-    return path, manifest, check_package_version(path, manifest, on_warn)
+    return (path, *open_manifest(path, raw, obeys=obeys, on_warn=on_warn))
 
 
 def stated_keys(root, *, on_warn: Optional[Callable[[str], None]] = None) -> Tuple[str, ...]:
@@ -407,7 +405,7 @@ def stated_keys(root, *, on_warn: Optional[Callable[[str], None]] = None) -> Tup
     starts other tools: it asks each of them for the keys it obeys before it loads the
     package. Empty for a package of 1.x. A program that loads the package as well gives
     ``on_warn`` to one of the two calls, since both report a newer minor."""
-    return keys_to_obey(_read_manifest(root, on_warn)[1])
+    return keys_to_obey(_read_manifest(root, None, on_warn)[1])
 
 
 def load_manifest(root, *, obeys: Collection[str] = (),
@@ -428,16 +426,8 @@ def load_manifest(root, *, obeys: Collection[str] = (),
     machinery a manifest of a dozen members does not need. The one exception is
     a derived value of a carrier device (:func:`_open_derived`).
     """
-    path, manifest, version = _read_manifest(root, on_warn)
+    path, manifest, version = _read_manifest(root, obeys, on_warn)
     known_version, newer = version.known, version.newer
-    check_obeyed(path, manifest, obeys)
-    if version.major >= 2:
-        check_stated(path, manifest)
-    if isinstance(manifest.get("assembly_rules"), dict) and "adapters" not in manifest:
-        raise TechnologyPackageError(
-            "PACKAGE_SCHEMA_INVALID",
-            f"{path}: assembly_rules needs adapters beside it. A tool compares the interposer "
-            "adapter in use with the one named there before it uses these rules.")
 
     schema = _schema()
     # Only a higher minor may carry members this reader does not know; an

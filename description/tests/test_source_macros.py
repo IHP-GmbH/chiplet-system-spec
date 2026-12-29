@@ -224,15 +224,12 @@ def test_entries_and_no_package_are_refused_naming_the_option(tmp_path):
 
 
 @pytest.mark.parametrize("content, reason", [
-    (b"\xff\xfe", "cannot be read"),
-    (b"{not json", "is not JSON"),
-    (b"[1, 2]", "is not a JSON object"),
     (b'{"schema_version": "1.5", "carrier_devices": [1]}', "has carrier_devices that is not an object of devices"),
     (b'{"schema_version": "1.5", "carrier_devices": {"cap_cmim": {"terminals": ["PLUS"], "params": {}}}}',
      "has carrier_devices.cap_cmim.terminals that is not an object of terminal names"),
     (b'{"schema_version": "1.5", "carrier_devices": {"cap_cmim": {"terminals": {"PLUS": {}}, "params": {"w": 1}}}}',
      "has carrier_devices.cap_cmim.params that is not an object of parameters with defaults"),
-], ids=["not-utf8", "not-json", "not-an-object", "member-not-an-object", "terminals", "params"])
+], ids=["member-not-an-object", "terminals", "params"])
 def test_a_package_the_checker_cannot_read_is_one_refusal(tmp_path, content, reason):
     path = write_source(tmp_path, MACROS)
     _manifest(tmp_path).write_bytes(content)
@@ -260,12 +257,37 @@ def test_a_package_of_a_version_not_read_here_is_refused(tmp_path, stated, said)
     assert code == 1 and str(manifest) in out and said in out
 
 
+REFUSED = json.loads((Path(__file__).resolve().parents[2] / "conformance" / "fixtures"
+                      / "technology_manifest_cases.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", REFUSED["cases"], ids=[c["name"] for c in REFUSED["cases"]])
+def test_a_package_is_refused_in_the_words_of_every_tool(tmp_path, case):
+    """The cases every tool that opens a package runs."""
+    manifest = _manifest(tmp_path)
+    old, new = case["replace"]
+    manifest.write_text(REFUSED["base"], encoding="utf-8")
+    assert checked.read_package_devices(tmp_path / "package")[1] is None
+    manifest.write_text(REFUSED["base"].replace(old, new), encoding="utf-8")
+    devices, refused = checked.read_package_devices(tmp_path / "package")
+    assert devices is None and refused.message == f"{manifest}{case['refused']}"
+
+
+@pytest.mark.parametrize("content", [b"\xff\xfe", b"{not json", b"[1, 2]"])
+def test_a_manifest_that_is_no_json_object_is_one_refusal(tmp_path, content):
+    manifest = _manifest(tmp_path)
+    manifest.write_bytes(content)
+    code, out = _check(write_source(tmp_path, MACROS), "--package", str(tmp_path / "package"))
+    assert code == 1 and f"{manifest}: " in out
+
+
 @pytest.mark.parametrize("version", ["1.6", "2.1"])
 def test_a_package_of_a_newer_minor_is_read_with_a_note(tmp_path, version, recwarn):
     root = _package(tmp_path)
     manifest = _manifest(tmp_path)
+    stated = ({"assembly_rules": "adk", "outline_layer": "Outline"} if version[0] == "2" else {})
     manifest.write_text(json.dumps({**json.loads(manifest.read_text(encoding="utf-8")),
-                                    "schema_version": version}), encoding="utf-8")
+                                    "schema_version": version, **stated}), encoding="utf-8")
     devices, refused = checked.read_package_devices(root)
     assert refused is None and [n.code for n in devices.notes] == ["package_newer_than_reader"]
     assert devices.notes[0].note and str(manifest) in devices.notes[0].message
@@ -285,7 +307,10 @@ def test_a_package_that_states_every_key_to_obey_is_read(tmp_path):
     manifest.write_text(json.dumps({
         **json.loads(manifest.read_text(encoding="utf-8")), "schema_version": "2.0",
         "assembly_rules": {"path": "rules.json"}, "outline_layer": "Outline",
-        "attach": {"landings": {}}}), encoding="utf-8")
+        "adapters": {"interposer": "a", "interconnect": "b"},
+        "attach": {"methods": ["bump"], "landings": {"bump": {
+            "pad_metal_shape": "circle", "passivation_opening_shape": "square"}}}}),
+        encoding="utf-8")
     assert _check(write_source(tmp_path, MACROS), "--package", str(tmp_path / "package"))[0] == 0
 
 

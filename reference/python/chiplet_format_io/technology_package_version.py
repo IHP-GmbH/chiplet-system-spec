@@ -74,7 +74,8 @@ def check_package_version(path: Path, manifest: Dict[str, Any],
     accepted = {_parsed(entry)[0]: entry for entry in ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS}
     if "schema_version" not in manifest:
         raise TechnologyPackageError("PACKAGE_SCHEMA_VERSION",
-                                     f"{path}: missing required key: schema_version")
+                                     f"{path}: missing required key: schema_version. Add the "
+                                     'version the package was written for, for example "1.5".')
     try:
         stated = _parsed(check_contract_version(
             manifest.get("schema_version"), ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS,
@@ -128,20 +129,19 @@ def check_obeyed(path: Path, manifest: Dict[str, Any], obeys: Collection[str]) -
 
 
 def _reader_floor(path: Path, manifest: Dict[str, Any], stated: Tuple[int, int]) -> Tuple[int, int]:
-    """``requires_reader`` parsed, when it is a version, not above the package's own, and
-    one this reader meets."""
+    """``requires_reader`` parsed, when it is a version above the first of the package's
+    major, not above the package's own, and one this reader meets."""
     floor = manifest["requires_reader"]
     if not isinstance(floor, str) or not _FLOOR.fullmatch(floor):
         raise TechnologyPackageError(
             "PACKAGE_SCHEMA_INVALID",
             f"{path}: requires_reader {json.dumps(floor)} is not a version. Write it as "
             '"MAJOR.MINOR", for example "2.1".')
-    if _parsed(floor)[0] < stated[0]:
+    if _parsed(floor) <= (stated[0], 0):
         raise TechnologyPackageError(
             "PACKAGE_SCHEMA_INVALID",
-            f"{path}: requires_reader {floor} says nothing for a package of schema_version "
-            f"{manifest['schema_version']}, since a reader of {_parsed(floor)[0]}.x refuses it "
-            f"anyway. Leave requires_reader out, or state {stated[0]}.0 or later.")
+            f"{path}: requires_reader {floor} says nothing here, since every tool that reads a "
+            f"package of {stated[0]}.x knows {stated[0]}.0. Leave requires_reader out.")
     if _parsed(floor) > stated:
         raise TechnologyPackageError(
             "PACKAGE_SCHEMA_INVALID",

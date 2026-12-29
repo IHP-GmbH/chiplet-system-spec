@@ -52,15 +52,6 @@ def test_the_two_shapes_are_read_apart(kit):
         pad_metal_shape="octagon", passivation_opening_shape="square")
 
 
-def test_a_landing_that_is_missing(kit):
-    _attach(kit, None)
-    assert _refusal(kit) == (
-        "PACKAGE_LANDINGS",
-        f"The package lists the attachment method {METHOD} and does not say which shape its "
-        f"landing has. Add attach.landings.{METHOD} with pad_metal_shape and "
-        'passivation_opening_shape: "square", "octagon" or "circle".')
-
-
 def test_a_landing_too_many(kit):
     _attach(kit, {METHOD: CIRCLES, "b_pillar": CIRCLES})
     assert _refusal(kit) == (
@@ -69,32 +60,12 @@ def test_a_landing_too_many(kit):
         f"({METHOD}). Correct the name, or remove the entry.")
 
 
-def test_a_shape_nobody_knows(kit):
-    _attach(kit, {METHOD: {**CIRCLES, "passivation_opening_shape": "round"}})
-    assert _refusal(kit) == (
-        "PACKAGE_LANDINGS",
-        f'attach.landings.{METHOD}.passivation_opening_shape is "round". '
-        'Known are "square", "octagon" and "circle".')
-
-
 def test_a_package_of_2_names_both_missing_keys(kit):
     _edit(kit, outline_layer=None)
     _attach(kit, None)
     message_id, said = _refusal(kit)
     assert message_id == "PACKAGE_SCHEMA_INVALID"
     assert "Add outline_layer with" in said and f"Add attach.landings.{METHOD} with" in said
-
-
-@pytest.mark.parametrize("attach", [
-    [], {}, {"methods": 3}, {"methods": [METHOD, 3]}, {"methods": [METHOD], "landings": []},
-    {"side": "top", "methods": [METHOD], "landings": {METHOD: "circle"}},
-    {"side": "top", "methods": [METHOD], "landings": {METHOD: {"pad_metal_shape": "circle"}}},
-    {"side": "top", "methods": [METHOD], "landings": {METHOD: {**CIRCLES, "size_um": 3}}},
-    {"side": "top", "methods": [METHOD],
-     "landings": {METHOD: {**CIRCLES, "pad_metal_shape": ["circle"]}}}])
-def test_another_form_is_left_to_the_schema(kit, attach):
-    _edit(kit, attach=attach)
-    assert _refused(_load, kit)[0] == "PACKAGE_SCHEMA_INVALID"
 
 
 @pytest.mark.parametrize("key, value", [

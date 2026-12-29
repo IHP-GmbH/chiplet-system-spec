@@ -1,0 +1,307 @@
+{
+ "_comment": [
+  "What every tool that opens a technology package answers to a technology.json that does not state what every package of 2.x states.",
+  "'base' is the text of a manifest every tool takes. Each case replaces the first text of 'replace', which occurs once in it, by the second. The tool then refuses the package: the message is the path of technology.json followed by 'refused'. 'id' is the refusal's id, for a tool that has one.",
+  "Each tool runs these cases without the schema package, on a copy of this file, byte for byte. Add or change cases here."
+ ],
+ "base": "{\n \"schema\": \"technology-package\",\n \"schema_version\": \"2.0\",\n \"id\": \"synthetic_carrier\",\n \"assembly_rules\": {\n  \"path\": \"libs.tech/adk/assembly_rules.json\"\n },\n \"outline_layer\": \"Outline\",\n \"attach\": {\n  \"side\": \"top\",\n  \"methods\": [\n   \"vendorx_microbump\"\n  ],\n  \"default_method\": \"vendorx_microbump\",\n  \"landings\": {\n   \"vendorx_microbump\": {\n    \"pad_metal_shape\": \"circle\",\n    \"passivation_opening_shape\": \"circle\"\n   }\n  }\n },\n \"adapters\": {\n  \"interposer\": \"synthetic_carrier\",\n  \"interconnect\": \"vendorx_microbump\"\n },\n \"roles\": [\n  \"carrier\"\n ],\n \"revision\": \"0.1.0\",\n \"description\": \"Synthetic carrier package, a conformance fixture that describes no process.\",\n \"dbu_um\": 0.001,\n \"manufacturing_grid_um\": 0.005,\n \"layer_properties\": {\n  \"lyp\": \"libs.tech/klayout/tech/synthetic_carrier.lyp\",\n  \"lyt\": \"libs.tech/klayout/tech/synthetic_carrier.lyt\"\n },\n \"routing\": {\n  \"accepted\": {\n   \"major\": 1,\n   \"min_minor\": 3\n  },\n  \"default_variant\": \"base\",\n  \"variants\": {\n   \"base\": {\n    \"path\": \"libs.tech/adk/routing/synthetic_carrier.routing_tech.json\",\n    \"sha256\": \"675c72db7fc099428d87e27baf623ea38d33d830f2e6555e877478ff7d2abe64\"\n   }\n  }\n },\n \"stack\": {\n  \"path\": \"libs.tech/synthetic_carrier_stack.json\"\n },\n \"external\": {\n  \"wire_bond\": {\n   \"pad_layer\": \"R2\",\n   \"opening_layer\": \"Opening\",\n   \"profiles\": {\n    \"synthetic_wire_bond_v0\": \"libs.tech/adk/profiles/synthetic_wire_bond_v0.json\"\n   }\n  },\n  \"default_profile\": \"synthetic_wire_bond_v0\"\n },\n \"occupied_pairs\": {\n  \"state\": \"measured\",\n  \"pairs\": [\n   [\n    230,\n    0\n   ],\n   [\n    230,\n    2\n   ],\n   [\n    231,\n    0\n   ],\n   [\n    232,\n    0\n   ],\n   [\n    232,\n    2\n   ],\n   [\n    233,\n    0\n   ],\n   [\n    234,\n    0\n   ]\n  ],\n  \"measured_by\": \"conformance/test_technology_package.py::test_synthetic_occupied_pairs_are_the_measured_ones\"\n },\n \"drc\": {\n  \"main_deck\": \"drc/synthetic_carrier.drc\",\n  \"deck_folder\": \"drc/rule_decks\",\n  \"runner\": \"drc/run_drc.py\"\n },\n \"fill\": \"none\",\n \"seal_ring\": \"none\",\n \"kicad_template\": {\n  \"board\": \"libs.tech/kicad/carrier_template.kicad_pcb\",\n  \"project\": \"libs.tech/kicad/carrier_template.kicad_pro\",\n  \"rules\": \"libs.tech/kicad/carrier_template.kicad_dru\"\n },\n \"em_limits\": {\n  \"path\": \"libs.tech/adk/em_limits.json\"\n }\n}",
+ "cases": [
+  {
+   "name": "no assembly rules",
+   "replace": [
+    " \"assembly_rules\": {\n  \"path\": \"libs.tech/adk/assembly_rules.json\"\n },\n",
+    ""
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": The package does not say which assembly rules hold. Add assembly_rules: \"adk\" for the rules the ADK ships, or {\"path\": ...} with the file of the interposer's own rules."
+  },
+  {
+   "name": "rules a number",
+   "replace": [
+    "\"assembly_rules\": {\n  \"path\": \"libs.tech/adk/assembly_rules.json\"\n }",
+    "\"assembly_rules\": 3"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": assembly_rules is 3. Write \"adk\" for the rules the ADK ships, or {\"path\": ...} with the file of the interposer's own rules."
+  },
+  {
+   "name": "rules null",
+   "replace": [
+    "\"assembly_rules\": {\n  \"path\": \"libs.tech/adk/assembly_rules.json\"\n }",
+    "\"assembly_rules\": null"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": assembly_rules is null. Write \"adk\" for the rules the ADK ships, or {\"path\": ...} with the file of the interposer's own rules."
+  },
+  {
+   "name": "rules a list",
+   "replace": [
+    "\"assembly_rules\": {\n  \"path\": \"libs.tech/adk/assembly_rules.json\"\n }",
+    "\"assembly_rules\": []"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": assembly_rules is []. Write \"adk\" for the rules the ADK ships, or {\"path\": ...} with the file of the interposer's own rules."
+  },
+  {
+   "name": "rules another word",
+   "replace": [
+    "\"assembly_rules\": {\n  \"path\": \"libs.tech/adk/assembly_rules.json\"\n }",
+    "\"assembly_rules\": \"ADK\""
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": assembly_rules is \"ADK\". Write \"adk\" for the rules the ADK ships, or {\"path\": ...} with the file of the interposer's own rules."
+  },
+  {
+   "name": "rules without a path",
+   "replace": [
+    "\"assembly_rules\": {\n  \"path\": \"libs.tech/adk/assembly_rules.json\"\n }",
+    "\"assembly_rules\": {}"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": assembly_rules is {}. Write \"adk\" for the rules the ADK ships, or {\"path\": ...} with the file of the interposer's own rules."
+  },
+  {
+   "name": "rules with an empty path",
+   "replace": [
+    "\"assembly_rules\": {\n  \"path\": \"libs.tech/adk/assembly_rules.json\"\n }",
+    "\"assembly_rules\": {\"path\": \"\"}"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": assembly_rules is {\"path\": \"\"}. Write \"adk\" for the rules the ADK ships, or {\"path\": ...} with the file of the interposer's own rules."
+  },
+  {
+   "name": "rules with a path that is no text",
+   "replace": [
+    "\"assembly_rules\": {\n  \"path\": \"libs.tech/adk/assembly_rules.json\"\n }",
+    "\"assembly_rules\": {\"path\": 3}"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": assembly_rules is {\"path\": 3}. Write \"adk\" for the rules the ADK ships, or {\"path\": ...} with the file of the interposer's own rules."
+  },
+  {
+   "name": "rules with a further key",
+   "replace": [
+    "\"assembly_rules\": {\n  \"path\": \"libs.tech/adk/assembly_rules.json\"\n }",
+    "\"assembly_rules\": {\"path\": \"a.json\", \"by_method\": {}}"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": assembly_rules is {\"path\": \"a.json\", \"by_method\": {}}. Write \"adk\" for the rules the ADK ships, or {\"path\": ...} with the file of the interposer's own rules."
+  },
+  {
+   "name": "rules without adapters",
+   "replace": [
+    "\"adapters\": {\n  \"interposer\": \"synthetic_carrier\",\n  \"interconnect\": \"vendorx_microbump\"\n }",
+    "\"_adapters\": {}"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": assembly_rules needs adapters beside it. A tool compares the interposer adapter in use with the one named there before it uses these rules."
+  },
+  {
+   "name": "adapters a list",
+   "replace": [
+    "\"adapters\": {\n  \"interposer\": \"synthetic_carrier\",\n  \"interconnect\": \"vendorx_microbump\"\n }",
+    "\"adapters\": []"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": adapters is []. Write an object with interposer and interconnect, each the name of a registered adapter."
+  },
+  {
+   "name": "adapters without the interconnect",
+   "replace": [
+    "\"adapters\": {\n  \"interposer\": \"synthetic_carrier\",\n  \"interconnect\": \"vendorx_microbump\"\n }",
+    "\"adapters\": {\"interposer\": \"a\"}"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": adapters is {\"interposer\": \"a\"}. Write an object with interposer and interconnect, each the name of a registered adapter."
+  },
+  {
+   "name": "adapters with an empty name",
+   "replace": [
+    "\"adapters\": {\n  \"interposer\": \"synthetic_carrier\",\n  \"interconnect\": \"vendorx_microbump\"\n }",
+    "\"adapters\": {\"interposer\": \"\", \"interconnect\": \"b\"}"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": adapters is {\"interposer\": \"\", \"interconnect\": \"b\"}. Write an object with interposer and interconnect, each the name of a registered adapter."
+  },
+  {
+   "name": "no outline layer",
+   "replace": [
+    " \"outline_layer\": \"Outline\",\n",
+    ""
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": The package does not say on which layer its outline is. Add outline_layer with the name of a layer of its layer file."
+  },
+  {
+   "name": "outline layer a number",
+   "replace": [
+    "\"outline_layer\": \"Outline\"",
+    "\"outline_layer\": 3"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": outline_layer is 3. Write the name of a layer of the package's layer file."
+  },
+  {
+   "name": "outline layer empty",
+   "replace": [
+    "\"outline_layer\": \"Outline\"",
+    "\"outline_layer\": \"\""
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": outline_layer is \"\". Write the name of a layer of the package's layer file."
+  },
+  {
+   "name": "outline layer an object",
+   "replace": [
+    "\"outline_layer\": \"Outline\"",
+    "\"outline_layer\": {\"layer\": \"Outline\"}"
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": outline_layer is {\"layer\": \"Outline\"}. Write the name of a layer of the package's layer file."
+  },
+  {
+   "name": "attach a list",
+   "replace": [
+    "\"attach\": {\n  \"side\": \"top\",\n  \"methods\": [\n   \"vendorx_microbump\"\n  ],\n  \"default_method\": \"vendorx_microbump\",\n  \"landings\": {\n   \"vendorx_microbump\": {\n    \"pad_metal_shape\": \"circle\",\n    \"passivation_opening_shape\": \"circle\"\n   }\n  }\n }",
+    "\"attach\": []"
+   ],
+   "id": "PACKAGE_LANDINGS",
+   "refused": ": attach is []. Write an object with methods and landings."
+  },
+  {
+   "name": "attach without methods",
+   "replace": [
+    "\"attach\": {\n  \"side\": \"top\",\n  \"methods\": [\n   \"vendorx_microbump\"\n  ],\n  \"default_method\": \"vendorx_microbump\",\n  \"landings\": {\n   \"vendorx_microbump\": {\n    \"pad_metal_shape\": \"circle\",\n    \"passivation_opening_shape\": \"circle\"\n   }\n  }\n }",
+    "\"attach\": {\"side\": \"top\"}"
+   ],
+   "id": "PACKAGE_LANDINGS",
+   "refused": ": attach is {\"side\": \"top\"}. Write an object with methods and landings."
+  },
+  {
+   "name": "methods a number",
+   "replace": [
+    "\"methods\": [\n   \"vendorx_microbump\"\n  ]",
+    "\"methods\": 3"
+   ],
+   "id": "PACKAGE_LANDINGS",
+   "refused": ": attach.methods is 3. Write a list with the names of the attachment methods."
+  },
+  {
+   "name": "landings a list",
+   "replace": [
+    "\"landings\": {\n   \"vendorx_microbump\": {\n    \"pad_metal_shape\": \"circle\",\n    \"passivation_opening_shape\": \"circle\"\n   }\n  }",
+    "\"landings\": []"
+   ],
+   "id": "PACKAGE_LANDINGS",
+   "refused": ": attach.landings is []. Write an object with one entry for each attachment method."
+  },
+  {
+   "name": "no landings",
+   "replace": [
+    ",\n  \"landings\": {\n   \"vendorx_microbump\": {\n    \"pad_metal_shape\": \"circle\",\n    \"passivation_opening_shape\": \"circle\"\n   }\n  }",
+    ""
+   ],
+   "id": "PACKAGE_LANDINGS",
+   "refused": ": The package lists the attachment method vendorx_microbump and does not say which shape its landing has. Add attach.landings.vendorx_microbump with pad_metal_shape and passivation_opening_shape: \"square\", \"octagon\" or \"circle\"."
+  },
+  {
+   "name": "a landing that is a word",
+   "replace": [
+    "\"vendorx_microbump\": {\n    \"pad_metal_shape\": \"circle\",\n    \"passivation_opening_shape\": \"circle\"\n   }",
+    "\"vendorx_microbump\": \"circle\""
+   ],
+   "id": "PACKAGE_LANDINGS",
+   "refused": ": attach.landings.vendorx_microbump is \"circle\". Write an object with pad_metal_shape and passivation_opening_shape."
+  },
+  {
+   "name": "a landing without the opening",
+   "replace": [
+    ",\n    \"passivation_opening_shape\": \"circle\"",
+    ""
+   ],
+   "id": "PACKAGE_LANDINGS",
+   "refused": ": attach.landings.vendorx_microbump does not state passivation_opening_shape. Add it with \"square\", \"octagon\" or \"circle\"."
+  },
+  {
+   "name": "a landing with a key too many",
+   "replace": [
+    "\"pad_metal_shape\": \"circle\"",
+    "\"pad_metal_shape\": \"circle\",\n    \"size_um\": 3"
+   ],
+   "id": "PACKAGE_LANDINGS",
+   "refused": ": attach.landings.vendorx_microbump has the key size_um, which this tool does not know. A landing states pad_metal_shape and passivation_opening_shape and nothing else."
+  },
+  {
+   "name": "a shape nobody knows",
+   "replace": [
+    "\"pad_metal_shape\": \"circle\"",
+    "\"pad_metal_shape\": \"round\""
+   ],
+   "id": "PACKAGE_LANDINGS",
+   "refused": ": attach.landings.vendorx_microbump.pad_metal_shape is \"round\". Known are \"square\", \"octagon\" and \"circle\"."
+  },
+  {
+   "name": "a shape that is no text",
+   "replace": [
+    "\"pad_metal_shape\": \"circle\"",
+    "\"pad_metal_shape\": [\"circle\"]"
+   ],
+   "id": "PACKAGE_LANDINGS",
+   "refused": ": attach.landings.vendorx_microbump.pad_metal_shape is [\"circle\"]. Known are \"square\", \"octagon\" and \"circle\"."
+  },
+  {
+   "name": "a key stated twice",
+   "replace": [
+    "\"outline_layer\": \"Outline\"",
+    "\"outline_layer\": \"R1\",\n \"outline_layer\": \"Outline\""
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": " states outline_layer twice. Nothing was run. Keep the one that holds."
+  },
+  {
+   "name": "a shape stated twice",
+   "replace": [
+    "\"pad_metal_shape\": \"circle\"",
+    "\"pad_metal_shape\": \"square\",\n    \"pad_metal_shape\": \"circle\""
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": " states pad_metal_shape twice. Nothing was run. Keep the one that holds."
+  },
+  {
+   "name": "two versions, the older last",
+   "replace": [
+    "\"schema_version\": \"2.0\"",
+    "\"schema_version\": \"2.0\",\n \"schema_version\": \"1.5\""
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": " states schema_version twice. Nothing was run. Keep the one that holds."
+  },
+  {
+   "name": "no version",
+   "replace": [
+    " \"schema_version\": \"2.0\",\n",
+    ""
+   ],
+   "id": "PACKAGE_SCHEMA_VERSION",
+   "refused": ": missing required key: schema_version. Add the version the package was written for, for example \"1.5\"."
+  },
+  {
+   "name": "a floor that says nothing",
+   "replace": [
+    "\"schema_version\": \"2.0\"",
+    "\"schema_version\": \"2.0\",\n \"requires_reader\": \"2.0\""
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": requires_reader 2.0 says nothing here, since every tool that reads a package of 2.x knows 2.0. Leave requires_reader out."
+  },
+  {
+   "name": "a floor of an older major",
+   "replace": [
+    "\"schema_version\": \"2.0\"",
+    "\"schema_version\": \"2.0\",\n \"requires_reader\": \"1.6\""
+   ],
+   "id": "PACKAGE_SCHEMA_INVALID",
+   "refused": ": requires_reader 1.6 says nothing here, since every tool that reads a package of 2.x knows 2.0. Leave requires_reader out."
+  }
+ ]
+}

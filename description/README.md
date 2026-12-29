@@ -143,9 +143,9 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   `technology_package`, the technology package validator, is not vendored
   either. `technology` is vendored: the system joins a die's PDK to its technology
   through it. `sheet_names` is vendored: both sheet imports read a net name
-  with the rule the generator writes it with. `technology_package_version` is
-  vendored: the reader of a package's devices refuses the versions every other
-  tool refuses. The identity test pins those
+  with the rule the generator writes it with. `technology_package_manifest`
+  and the three modules it imports are vendored: the reader of a package's devices
+  opens a package as every other tool does. The identity test pins those
   exclusions, so a module the reference adds is a decision here, never a
   silent gap.
 - `examples/two_die_ihp.py` -- the canonical system. Its dies mount on the

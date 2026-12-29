@@ -120,7 +120,7 @@ def test_the_cases_are_of_the_form_this_reader_reads():
 
 @pytest.mark.parametrize("case", CASES["cases"], ids=[case["name"] for case in CASES["cases"]])
 def test_a_file_is_read_or_refused_as_every_reader_does(kit, case):
-    """The cases other tools run on their own readers. A refusal also fails set A."""
+    """The cases other tools run too. A refusal also fails set A."""
     path = kit / RULES
     path.write_text(case["text"])
     if not case.get("wire_bond_pads", True):
@@ -134,12 +134,12 @@ def test_a_file_is_read_or_refused_as_every_reader_does(kit, case):
                 f.message_id for f in tp.check_package(kit).findings["A"]]
         else:
             message_id, said = _refused(_rules, kit, on_warn=seen.append)
-            assert message_id == "PACKAGE_ASSEMBLY_RULES" and said.startswith(str(path))
+            assert message_id == "PACKAGE_ASSEMBLY_RULES" and str(path) in said
             if case["refused"] is not None:
                 assert said == f"{path}{case['refused']}"
             assert [(f.message_id, f.where, f.text) for f in tp.check_package(kit).findings["A"]] == [
                 ("PACKAGE_ASSEMBLY_RULES", "assembly_rules.path", said)]
-    assert seen == ([f"{path}: {case['warned']}"] if "warned" in case else [])
+    assert seen == ([f"{path}{case['warned']}"] if "warned" in case else [])
 
 
 @pytest.mark.parametrize("raw, message_id", [
@@ -175,14 +175,6 @@ def test_the_key_needs_major_2(kit, version):
                     "distances. Raise schema_version to 2.0.")
 
 
-def test_the_rules_need_the_adapter_they_belong_to(kit):
-    _edit(kit, adapters=None)
-    message_id, said = _refused(_load, kit)
-    assert message_id == "PACKAGE_SCHEMA_INVALID"
-    assert said.endswith("assembly_rules needs adapters beside it. A tool compares the interposer "
-                         "adapter in use with the one named there before it uses these rules.")
-
-
 def test_a_package_that_needs_a_newer_reader_is_refused(kit):
     """Before the schema: the newer key may stand inside a closed member."""
     _edit(kit, schema_version="2.1", requires_reader="2.1",
@@ -198,10 +190,8 @@ def test_a_package_that_needs_a_newer_reader_is_refused(kit):
     ("two", 'requires_reader "two" is not a version. Write it as "MAJOR.MINOR", for example "2.1".'),
     (2.0, 'requires_reader 2.0 is not a version. Write it as "MAJOR.MINOR", for example "2.1".'),
     ("2.1", "requires_reader 2.1 is above this package's schema_version 2.0. A package never needs "
-            "a newer reader than its own version. Lower requires_reader or raise schema_version."),
-    ("1.6", "requires_reader 1.6 says nothing for a package of schema_version 2.0, since a reader "
-            "of 1.x refuses it anyway. Leave requires_reader out, or state 2.0 or later.")])
-def test_a_floor_that_says_nothing_is_refused(kit, floor, words):
+            "a newer reader than its own version. Lower requires_reader or raise schema_version.")])
+def test_a_floor_that_is_no_version_of_this_package_is_refused(kit, floor, words):
     _edit(kit, requires_reader=floor)
     assert _refused(_load, kit) == (
         "PACKAGE_SCHEMA_INVALID", f"{tp.manifest_path(kit)}: {words}")
@@ -214,9 +204,14 @@ def test_the_floor_needs_major_2(tmp_path):
     assert "requires_reader needs schema_version 2.0 or later" in said
 
 
-def test_a_floor_this_reader_meets_is_read(kit):
-    _edit(kit, requires_reader="2.0")
-    assert _load(kit)["requires_reader"] == "2.0"
+def test_a_floor_this_reader_meets_is_read(kit, monkeypatch):
+    """No reader of a later minor exists yet, so the rule is held on an invented one."""
+    monkeypatch.setattr(tpv, "ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS", ("1.5", "2.1"))
+    _edit(kit, schema_version="2.1", requires_reader="2.1")
+    assert _load(kit)["requires_reader"] == "2.1"
+
+
+def test_a_newer_minor_that_needs_no_newer_reader_is_read(kit):
     _edit(kit, schema_version="2.1")
     with pytest.warns(tp.ContractVersionWarning):
         assert _rules(kit).values["ASM_b"] == 120.0
@@ -259,20 +254,6 @@ def test_a_package_of_2_says_which_rules_hold(kit):
     assert said == ("PACKAGE_SCHEMA_INVALID", f"{tp.manifest_path(kit)}: The package does not say "
                     f"which assembly rules hold. Add assembly_rules: {HOW}")
     assert _refused(tp.check_package, kit) == said
-
-
-@pytest.mark.parametrize("word", ["ADK", "", "none"])
-def test_another_word_is_refused(kit, word):
-    _edit(kit, assembly_rules=word)
-    assert _refused(_load, kit) == (
-        "PACKAGE_SCHEMA_INVALID",
-        f'{tp.manifest_path(kit)}: assembly_rules is "{word}". Write {HOW}')
-
-
-@pytest.mark.parametrize("form", [{}, [], 3, True, {"path": RULES, "note": "x"}])
-def test_another_form_is_refused(kit, form):
-    _edit(kit, assembly_rules=form)
-    assert _refused(_load, kit)[0] == "PACKAGE_SCHEMA_INVALID"
 
 
 def test_the_word_needs_no_adapter(kit):

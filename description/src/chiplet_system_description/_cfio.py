@@ -17,9 +17,9 @@ copy's types, not the reference's.
 have one placement and the classic import can reach it. Schema admission is
 not called from here: this tree has no schema, and nothing binds or validates
 a die contract. ``sheet_names.py`` is vendored so both sheet imports read a
-net name with the rule the generator writes it with. ``technology_package_version.py``
-is vendored so that the reader of a package's devices refuses the versions every
-other tool refuses. The other die-flow
+net name with the rule the generator writes it with. ``technology_package_manifest.py``
+and the three files it imports are vendored so that the reader of a package's devices
+opens a package as every other tool does. The other die-flow
 modules stay out; the identity test pins that.
 """
 from __future__ import annotations

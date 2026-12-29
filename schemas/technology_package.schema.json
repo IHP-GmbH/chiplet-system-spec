@@ -18,7 +18,7 @@
     "requires_reader": {
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+(?![\\s\\S])",
-      "description": "Optional, since 2.0. The lowest version of this format a tool must read to use the package; a tool that reads less refuses it. Not above schema_version. A package that states a key added after 2.0 which a tool must obey, in this file or in a file it names, states here the version that added it. Not the requires_reader of a routing descriptor, which counts the versions of that file."
+      "description": "Optional, since 2.0. The lowest version of this format a tool must read to use the package; a tool that reads less refuses it. Not above schema_version. A package that states a key added after 2.0 which a tool must obey states here the version that added it. Otherwise it is left out: a version every tool of this major reads is refused. Not the requires_reader of a routing descriptor, which counts the versions of that file."
     },
     "id": {
       "type": "string",
