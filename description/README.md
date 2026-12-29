@@ -119,8 +119,9 @@ elaborator refuses it until `packaging-flow place` fills it in, and
   their package (`devices`), and a device that differs is named as one. `scope="connections"` compares only
   what connects (nets, rails with their volts and routing requirement, external pad
   counts, die identity), so an unplaced classic file compares with a placed reference.
-  `scope="links"` compares only the die set and which die pads signal nets join, against a
-  reference that may leave out rails, external pads and ports on no link; two die ports
+  `scope="links"` compares only the die set and which die ports signal nets join, against a
+  reference that may leave out rails, external pads and ports on no link (`die_links` gives
+  the links of one file, and each difference is said by die port); two die ports
   that only carrier devices join are refused. A supply (a rail with a die port or an external
   pad) is not followed: `links_not_compared` names the ports that reach one through a device,
   where there are two or more.

@@ -29,8 +29,12 @@ and the voltage drop limit of a rail (format 1.8), which route nothing, so a cla
 ``packaging-flow place``, or not placed yet, equals the reference it was drawn
 from when it connects the same pins and its rails state the same requirements
 (the sheet shows none; a re-import carries the file's own).
-``links`` compares only which die pads are joined: the die set, and each signal
-net that joins pads of two or more die ports. The reference may leave out rails,
+``links`` compares only which die ports are joined: the die set, and the ports on each
+signal net that joins two or more, which :func:`die_links` gives. How the pads of one
+port are joined follows from the dies' pin tables and not from a link, so it is not
+compared. A difference is said by port and not by net, a row for each port joined
+otherwise unless the rows before it said the same from the other end, so two lanes
+exchanged between two dies are two rows. The reference may leave out rails,
 external pads and the ports on no link, as one taken from the simulation's own
 top does, which knows no rail, outside pad, name or volts: a port it does not
 account for is on no net. Net names, rails, external pads, a port on a net of its
@@ -68,7 +72,7 @@ from ..elaborate import elaborate
 from .document import Source, SourceError, check_text, entry_text, read_source
 from .elaborate import Resolver, build, with_entry_refusals
 from .items import Finding
-from .plan import Plan, planned_nets
+from .plan import Plan, natural, planned_nets
 from .plan_entries import PackageDevices, filled_entries
 from .rail_requirement import RailRequirement
 from .scalars import exact
@@ -78,7 +82,7 @@ if TYPE_CHECKING:
     from .patch import Patch
 
 __all__ = ["CompositionChange", "NetChange", "NetDifference", "SCOPES", "SheetImport",
-           "compare_nets", "composition_changes", "import_changes",
+           "compare_nets", "composition_changes", "die_links", "import_changes",
            "links_not_compared", "net_changes"]
 
 Terminal = Tuple[str, str]
@@ -117,7 +121,8 @@ class NetDifference:
     requirement),
     ``external_differs`` (another count of external pads on the net;
     connections scope), ``joined_otherwise`` (a net the reference does not
-    have) and ``not_connected`` (a port the reference connects); ``subject`` is
+    have; in the links scope a port on a link it does not have) and
+    ``not_connected`` (a port the reference connects); ``subject`` is
     the key, component, instance, net or port it is about."""
     code: str
     subject: str
@@ -204,6 +209,8 @@ class _Side:
     reach: Mapping[str, int] = field(default_factory=dict)  # net -> external pads on it
 
 
+#: The die-to-die links of a file, each as the ports it joins.
+Links = FrozenSet[FrozenSet[str]]
 #: A file to read, or a source already read (from text, at the file's path).
 Readable = Union[str, Path, Source]
 
@@ -277,9 +284,9 @@ def _die_ports(side: _Side, terms: Iterable[Terminal]) -> FrozenSet[str]:
     return frozenset(f"{term[0]}.{side.ports[term]}" for term in terms if term[0] in side.dies)
 
 
-def _listed(names: Iterable[str]) -> str:
-    """The names sorted, as a sentence lists them: ``C1, C2 and T1``."""
-    *most, last = sorted(names)
+def _listed(names: Iterable[str], key: Optional[Callable] = None) -> str:
+    """The names sorted, by ``key`` where given, as a sentence lists them: ``C1, C2 and T1``."""
+    *most, last = sorted(names, key=key)
     return f"{', '.join(most)} and {last}" if most else last
 
 
@@ -325,20 +332,65 @@ def links_not_compared(path: Readable, *,
     return AT_A_SUPPLY.format(ports=_listed(ports), rails=_listed(rails))
 
 
-def _links(path: Union[str, Path], side: _Side) -> _Side:
-    """``side`` with only the signal nets that join pads of two or more die
-    ports, each as its die pads, and its dies; nothing else. Refused where
-    carrier devices join two die ports, supplies not followed."""
+def _links(path: Readable, side: _Side) -> Links:
+    """The ports, ``<instance>.<port>``, on each signal net of ``side`` that joins pads of
+    two or more die ports, once where a port of several pads has a net for each. Refused
+    where carrier devices join two die ports, supplies not followed."""
     refused = [Finding(0, THROUGH_DEVICE.format(ports=_listed(ports), devices=_listed(devices)),
                        code="link_through_device")
                for devices, pads in _device_groups(side)
                if len(ports := _die_ports(side, pads)) > 1]
     if refused:
-        raise SourceError(path, refused)
-    nets = {name: (net_class, frozenset(term for term in terms if term[0] in side.dies))
-            for name, (net_class, terms) in side.nets.items()
-            if net_class == "signal" and len(_die_ports(side, terms)) > 1}
-    return _Side(nets, side.ports, dies=side.dies)
+        raise SourceError(path.path if isinstance(path, Source) else path, refused)
+    return frozenset(ports for net_class, terms in side.nets.values()
+                     if net_class == "signal" and len(ports := _die_ports(side, terms)) > 1)
+
+
+def die_links(path: Readable, *, devices: Optional[PackageDevices] = None) -> Links:
+    """The die-to-die links of the file at ``path``, each as the ports it joins,
+    ``<instance>.<port>``, and one link for two ports of several pads each. It is what the
+    ``links`` scope of :func:`compare_nets` compares, with its refusal of ports that only
+    carrier devices join. The file is read as that scope reads its reference: it may
+    state its dies and links alone."""
+    return _links(path, _connections(path, unwired=True, devices=devices))
+
+
+def _joined_to(links: Links) -> Dict[str, FrozenSet[str]]:
+    """The other ports each port of ``links`` is joined to."""
+    joined: Dict[str, FrozenSet[str]] = {}
+    for link in links:
+        for port in link:
+            joined[port] = joined.get(port, frozenset()) | (link - {port})
+    return joined
+
+
+def _compare_links(got: Links, ref: Links, say: Say) -> None:
+    """A row for each port joined otherwise, in the order of their names, unless the rows
+    before it said all of it: two lanes exchanged between two dies are two rows and not
+    four. Two sets of links that differ always have a row, also where every two ports are
+    joined on both sides."""
+    def order(port: str) -> Tuple:
+        return natural(port), port      # ``d1`` and ``d01`` are one to ``natural``
+
+    def words(ports: FrozenSet[str]) -> str:
+        return _listed(ports, key=order) if ports else "no die pad"
+
+    mine, theirs, said = _joined_to(got), _joined_to(ref), set()
+    for port in sorted(mine.keys() | theirs.keys(), key=order):
+        here, there = mine.get(port, frozenset()), theirs.get(port, frozenset())
+        pairs = {frozenset((port, other)) for other in here ^ there}
+        if pairs - said:
+            said |= pairs
+            say("joined_otherwise" if here else "not_connected", port,
+                f"{port} joins {words(here)}; the reference joins it to {words(there)}")
+    if got != ref and not said:
+        # Three ports joined two by two on one side, and all on one net on the other.
+        link = max(got ^ ref, key=lambda ports: (len(ports), sorted(ports)))
+        inside, outside = (("the file", "the reference") if link in got
+                           else ("the reference", "the file"))
+        say("joined_otherwise", min(link, key=order),
+            f"in {inside} one net joins {words(link)} and no other die port; "
+            f"in {outside} none does")
 
 
 def compare_nets(path: Union[str, Path], reference: Union[str, Path],
@@ -358,9 +410,11 @@ def compare_nets(path: Union[str, Path], reference: Union[str, Path],
         got, ref = (_connections(path, sheet_base=True, devices=devices),
                     _connections(reference, devices=devices))
     elif scope == "links":
-        got, ref = (_links(path, _connections(path, sheet_base=True, devices=devices)),
-                    _links(reference, _connections(reference, unwired=True, devices=devices)))
-        if not ref.nets:
+        got = _connections(path, sheet_base=True, devices=devices)
+        links = _links(path, got)
+        ref = _connections(reference, unwired=True, devices=devices)
+        wanted = _links(reference, ref)
+        if not wanted:
             raise SourceError(reference, [Finding(0, NO_LINK, code="reference_joins_nothing")])
     else:
         got, ref = (_elaborated(path, resolver, sheet_base=True, devices=devices),
@@ -378,18 +432,16 @@ def compare_nets(path: Union[str, Path], reference: Union[str, Path],
     def say(code: str, subject: str, message: str) -> None:
         found.append(NetDifference(code, subject, message))
 
-    matched = None
     if scope == "system":
         _compare_system(got.doc, ref.doc, say)
-    else:       # a side in the links scope has no device, rail or external pad to differ in
-        _compare_parts(got.dies, ref.dies, "die_differs", _die_words, "instance ", say)
-        _compare_parts(got.devices, ref.devices, "device_differs", _device_words, "", say)
-        matched = _connections_matched(got, ref, say)
-    # In the links scope a die pad alone or only on an external pad is left out, not unconnected.
-    unjoined = "joins no other die port" if scope == "links" else "is not connected"
-    _compare_netlists(got.nets, ref.nets, word, joined, say, matched, unjoined)
-    if scope == "links":        # this scope leaves net names out
-        return tuple(d for d in found if d.code != "named_otherwise")
+        _compare_netlists(got.nets, ref.nets, word, joined, say, None)
+        return tuple(found)
+    _compare_parts(got.dies, ref.dies, "die_differs", _die_words, "instance ", say)
+    if scope == "links":
+        _compare_links(links, wanted, say)
+        return tuple(found)
+    _compare_parts(got.devices, ref.devices, "device_differs", _device_words, "", say)
+    _compare_netlists(got.nets, ref.nets, word, joined, say, _connections_matched(got, ref, say))
     return tuple(found)
 
 
@@ -629,8 +681,7 @@ def _pads(count: int) -> str:
 
 def _compare_netlists(got: Nets, ref: Nets, word: Callable[[Terminal], str],
                       joined: Callable, say: Say,
-                      matched: Optional[Callable[[str, str], None]],
-                      unjoined: str) -> None:
+                      matched: Optional[Callable[[str, str], None]]) -> None:
     ref_by_terms = {terms: name for name, (_, terms) in ref.items()}
     matched_got, matched_ref = set(), set()
     for name, (cls, terms) in sorted(got.items()):
@@ -654,7 +705,7 @@ def _compare_netlists(got: Nets, ref: Nets, word: Callable[[Terminal], str],
     def in_reference(term: Terminal) -> str:
         net = ref_of.get(term)
         if net is None:
-            return f"{word(term)} {unjoined}"
+            return f"{word(term)} is not connected"
         peers = ref[net][1] - {term}
         return f"{word(term)} joins {joined(peers)} on {net}" if peers else \
             f"{word(term)} is alone on {net}"
@@ -670,6 +721,6 @@ def _compare_netlists(got: Nets, ref: Nets, word: Callable[[Terminal], str],
                 continue        # reported with the file's net it is on
             peers = ref[name][1] - {term}
             say("not_connected", word(term),
-                f"{word(term)} {unjoined}; the reference joins it to {joined(peers)} "
+                f"{word(term)} is not connected; the reference joins it to {joined(peers)} "
                 f"on {name}" if peers else
-                f"{word(term)} {unjoined}; the reference has it alone on {name}")
+                f"{word(term)} is not connected; the reference has it alone on {name}")
