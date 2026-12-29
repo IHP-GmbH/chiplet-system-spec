@@ -9,7 +9,6 @@ older reader refuses, and a later key of that kind comes with
 carrier; the copy with nothing changed is the control.
 """
 
-import copy
 import json
 import shutil
 import sys
@@ -242,8 +241,9 @@ def test_a_tool_that_does_not_use_the_rules_is_stopped(kit):
     message_id, said = _refused(tp.load_manifest, kit)
     assert message_id == "PACKAGE_SCHEMA_VERSION"
     assert said == (f"{tp.manifest_path(kit)} states assembly_rules, and this tool does not use "
-                    "it yet. It would skip it and use other distances. Use a newer version of the "
-                    "tool. In the tool's code: use assembly_rules, then name it in "
+                    "it yet. It would go on without it and could use values that this interposer "
+                    "does not have. Use a newer version of the tool. In the tool's "
+                    "code: use assembly_rules, then name it in "
                     'load_manifest(..., obeys=("assembly_rules",)).')
 
 

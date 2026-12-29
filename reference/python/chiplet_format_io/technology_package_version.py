@@ -96,9 +96,10 @@ def check_obeyed(path: Path, manifest: Dict[str, Any], obeys: Collection[str]) -
         if key in manifest and key != "requires_reader" and key not in obeys:
             raise TechnologyPackageError(
                 "PACKAGE_SCHEMA_VERSION",
-                f"{path} states {key}, and this tool does not use it yet. It would skip it"
-                f"{_IF_SKIPPED.get(key, '')}. Use a newer version of the tool. In the tool's "
-                f'code: use {key}, then name it in load_manifest(..., obeys=("{key}",)).')
+                f"{path} states {key}, and this tool does not use it yet. It would go on "
+                "without it and could use values that this interposer does not have. Use a newer "
+                f"version of the tool. In the tool's code: use {key}, then name it in "
+                f'load_manifest(..., obeys=("{key}",)).')
 
 
 def _reader_floor(path: Path, manifest: Dict[str, Any], stated: Tuple[int, int]) -> Tuple[int, int]:
