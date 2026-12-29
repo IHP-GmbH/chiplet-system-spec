@@ -39,8 +39,9 @@ class Landing(NamedTuple):
 
 def check_stated(path: Path, manifest: Dict[str, Any]) -> None:
     """Refuse the 2.x manifest read from ``path`` when it leaves out or misstates its assembly
-    rules or the outline's layer, misstates its adapters, or does not describe exactly its attach methods. Whole by
-    itself: a tool without the schema package has no other check of these keys."""
+    rules or the outline's layer, misstates its adapters, or does not describe exactly its
+    attach methods. Whole by itself: a tool without the schema package has no other check of
+    these keys."""
     problems = [*_rules_problems(manifest), *_adapter_problems(manifest),
                 *_outline_problems(manifest), *_attach_problems(manifest)]
     if problems:
