@@ -73,7 +73,12 @@ def _refused(call, *args, **kwargs):
 
 
 def _rules(root, **kwargs):
-    return tp.read_assembly_rules(root, tp.load_manifest(root), **kwargs)
+    return tp.read_assembly_rules(root, _load(root), **kwargs)
+
+
+def _load(root, **kwargs):
+    """The manifest, for a tool that uses the package's own rules."""
+    return tp.load_manifest(root, obeys=("assembly_rules",), **kwargs)
 
 
 # --- the file ----------------------------------------------------------------
@@ -151,7 +156,7 @@ def test_the_list_of_rules_is_the_schemas():
 @pytest.mark.parametrize("version", ["1.0", "1.5", "1.6"])
 def test_the_key_needs_major_2(kit, version):
     _edit(kit, schema_version=version)
-    message_id, said = _refused(tp.load_manifest, kit)
+    message_id, said = _refused(_load, kit)
     assert message_id == "PACKAGE_SCHEMA_VERSION"
     assert said == (f"{tp.manifest_path(kit)}: assembly_rules needs schema_version 2.0 or later, "
                     f"and this package states {version}. An older tool would skip it and use other "
@@ -160,7 +165,7 @@ def test_the_key_needs_major_2(kit, version):
 
 def test_the_rules_need_the_adapter_they_belong_to(kit):
     _edit(kit, adapters=None)
-    message_id, said = _refused(tp.load_manifest, kit)
+    message_id, said = _refused(_load, kit)
     assert message_id == "PACKAGE_SCHEMA_INVALID"
     assert said.endswith("assembly_rules needs adapters beside it. A tool compares the interposer "
                          "adapter in use with the one named there before it uses these rules.")
@@ -170,7 +175,7 @@ def test_a_package_that_needs_a_newer_reader_is_refused(kit):
     """Before the schema: the newer key may stand inside a closed member."""
     _edit(kit, schema_version="2.1", requires_reader="2.1",
           assembly_rules={"path": RULES, "by_method": {}})
-    message_id, said = _refused(tp.load_manifest, kit)
+    message_id, said = _refused(_load, kit)
     assert message_id == "PACKAGE_SCHEMA_VERSION"
     assert said == (f"{tp.manifest_path(kit)}: requires_reader: this package needs a reader of "
                     "schema 2.1 or later, and this chiplet_format_io reads up to 2.0. Use a newer "
@@ -181,10 +186,12 @@ def test_a_package_that_needs_a_newer_reader_is_refused(kit):
     ("two", 'requires_reader "two" is not a version. Write it as "MAJOR.MINOR", for example "2.1".'),
     (2.0, 'requires_reader 2.0 is not a version. Write it as "MAJOR.MINOR", for example "2.1".'),
     ("2.1", "requires_reader 2.1 is above this package's schema_version 2.0. A package never needs "
-            "a newer reader than its own version. Lower requires_reader or raise schema_version.")])
+            "a newer reader than its own version. Lower requires_reader or raise schema_version."),
+    ("1.6", "requires_reader 1.6 says nothing for a package of schema_version 2.0, since a reader "
+            "of 1.x refuses it anyway. Leave requires_reader out, or state 2.0 or later.")])
 def test_a_floor_that_says_nothing_is_refused(kit, floor, words):
     _edit(kit, requires_reader=floor)
-    assert _refused(tp.load_manifest, kit) == (
+    assert _refused(_load, kit) == (
         "PACKAGE_SCHEMA_INVALID", f"{tp.manifest_path(kit)}: {words}")
 
 
@@ -197,7 +204,7 @@ def test_the_floor_needs_major_2(tmp_path):
 
 def test_a_floor_this_reader_meets_is_read(kit):
     _edit(kit, requires_reader="2.0")
-    assert tp.load_manifest(kit)["requires_reader"] == "2.0"
+    assert _load(kit)["requires_reader"] == "2.0"
     _edit(kit, schema_version="2.1")
     with pytest.warns(tp.ContractVersionWarning):
         assert _rules(kit).values["ASM_b"] == 120.0
@@ -208,20 +215,46 @@ def test_a_later_key_to_obey_needs_the_floor(kit, monkeypatch):
     monkeypatch.setitem(tpv.OBEYED_SINCE, "invented", "2.1")
     monkeypatch.setattr(tpv, "ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS", ("1.5", "2.1"))
     _edit(kit, schema_version="2.1", invented={})
-    message_id, said = _refused(tp.load_manifest, kit)
+    message_id, said = _refused(_load, kit)
     assert message_id == "PACKAGE_SCHEMA_VERSION"
     assert said.endswith('a tool that does not know invented must not read this package, so the '
                          'package needs requires_reader "2.1" or later. Add it beside '
                          "schema_version.")
     _edit(kit, requires_reader="2.1")
-    assert _refused(tp.load_manifest, kit)[0] == "PACKAGE_SCHEMA_INVALID"  # past the guard
+    message_id, said = _refused(_load, kit)
+    assert message_id == "PACKAGE_SCHEMA_VERSION" and "this tool does not use it yet" in said
+    assert _refused(tp.load_manifest, kit, obeys=("assembly_rules", "invented"))[0] == (
+        "PACKAGE_SCHEMA_INVALID")  # past the guards
 
 
 def test_a_major_neither_knows_is_refused_with_both_named(kit):
     _edit(kit, schema_version="3.0")
-    message_id, said = _refused(tp.load_manifest, kit)
+    message_id, said = _refused(_load, kit)
     assert message_id == "PACKAGE_SCHEMA_VERSION"
     assert "1.5" in said and "2.0" in said
+
+
+# --- a tool that knows the reader and not the key ----------------------------
+
+def test_a_tool_that_does_not_use_the_rules_is_stopped(kit):
+    """Taking this reader is not using the key: without the guard such a tool works
+    with the ADK's distances."""
+    message_id, said = _refused(tp.load_manifest, kit)
+    assert message_id == "PACKAGE_SCHEMA_VERSION"
+    assert said == (f"{tp.manifest_path(kit)} states assembly_rules, and this tool does not use "
+                    "it yet. It would skip it and use other distances. Use a newer version of the "
+                    "tool. In the tool's code: use assembly_rules, then name it in "
+                    'load_manifest(..., obeys=("assembly_rules",)).')
+
+
+def test_a_package_without_such_a_key_asks_nothing_of_a_tool(tmp_path):
+    root = _copy(tmp_path, schema_version="2.0", requires_reader="2.0")
+    assert tp.load_manifest(root) == _load(root)
+
+
+def test_a_misspelled_key_of_a_tool_is_an_error_of_its_code(kit):
+    with pytest.raises(ValueError, match="obeys names asembly_rules; the keys a tool must obey"):
+        tp.load_manifest(kit, obeys=("asembly_rules",))
 
 
 # --- both majors side by side ------------------------------------------------

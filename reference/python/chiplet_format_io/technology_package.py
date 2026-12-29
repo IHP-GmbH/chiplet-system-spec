@@ -65,7 +65,8 @@ import traceback
 import warnings
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple
+from typing import (Any, Callable, Collection, Dict, Iterator, List, NamedTuple, Optional, Sequence,
+                    Tuple)
 
 from . import ContractVersionWarning, _parse_contract_version, check_contract_version
 from .die_contract import _read_packaged_schema
@@ -74,9 +75,10 @@ from .technology_package_assembly_rules import (SUPPORTED_ASSEMBLY_RULES_VERSION
 from .technology_package_devices import check_devices
 from .technology_package_routing import (RoutingChecks, _Unreadable, _Variant, _by_identity,
                                          _dig, _positive)
-from .technology_package_version import (ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS,
+from .technology_package_version import (ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS, OBEYED_SINCE,
                                          SUPPORTED_TECHNOLOGY_PACKAGE_VERSION,
-                                         TechnologyPackageError, check_package_version)
+                                         TechnologyPackageError, check_obeyed,
+                                         check_package_version)
 
 __all__ = [
     "MANIFEST_PATH",
@@ -360,8 +362,13 @@ def _warn(text: str, on_warn: Optional[Callable[[str], None]]) -> None:
     warnings.warn(text, ContractVersionWarning, stacklevel=4)
 
 
-def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
+def load_manifest(root, *, obeys: Collection[str] = (),
+                  on_warn: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
     """Read and schema-check the manifest of the package at ``root``.
+
+    ``obeys`` names the keys of ``OBEYED_SINCE`` the calling tool uses. A package that
+    states another of them is refused, so a tool that takes this reader and does not use
+    ``assembly_rules`` stops, and does not work with the ADK's distances in silence.
 
     Raises :class:`TechnologyPackageError` for every refusal listed in the
     module docstring. A manifest at a higher minor of the supported major is
@@ -395,6 +402,7 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
             "PACKAGE_MANIFEST_UNREADABLE", f"{path}: the manifest is not a JSON object")
 
     known_version, newer = check_package_version(path, manifest, on_warn)
+    check_obeyed(path, manifest, obeys)
     if "assembly_rules" in manifest and "adapters" not in manifest:
         raise TechnologyPackageError(
             "PACKAGE_SCHEMA_INVALID",
@@ -565,7 +573,7 @@ def read_assembly_rules(root, manifest: Dict[str, Any], *,
         raise TechnologyPackageError(
             message_id, f"{manifest_path(root)}: assembly_rules.path: {member!r} {reason}")
     return read_rules_file(path, member, json.loads(_schema_text(_RULES_SCHEMA_RESOURCE)),
-                           pads=bool(_external_methods(manifest.get("external", {}))),
+                           pads="wire_bond" in manifest.get("external", {}),
                            on_warn=on_warn)
 
 
@@ -899,7 +907,7 @@ def check_package(root, *, methods=None,
     ``methods`` is the path of an interconnect method registry, read for the
     pitches ``escape_capacity`` is held to."""
     root = Path(root)
-    manifest = load_manifest(root, on_warn=on_warn)
+    manifest = load_manifest(root, obeys=OBEYED_SINCE, on_warn=on_warn)
     pitches = load_method_pitches(methods, on_warn=on_warn) if methods is not None else None
     checker = _Checker(root, manifest, pitches, on_warn)
     checker.run()

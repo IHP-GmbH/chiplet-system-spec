@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Callable, Dict, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, NamedTuple, Optional, Tuple
 
 from . import (ChipletFormatError, ContractVersionError, _parse_contract_version,
                check_contract_version)
@@ -85,6 +85,22 @@ def check_package_version(path: Path, manifest: Dict[str, Any],
     return PackageVersion(known, stated > _parsed(known))
 
 
+def check_obeyed(path: Path, manifest: Dict[str, Any], obeys: Collection[str]) -> None:
+    """Refuse the manifest read from ``path`` when it states a key a tool must obey that is
+    not in ``obeys``, the keys the calling tool obeys. ``requires_reader`` is obeyed here."""
+    unknown = sorted(set(obeys) - set(OBEYED_SINCE))
+    if unknown:
+        raise ValueError(f"obeys names {', '.join(unknown)}; the keys a tool must obey are "
+                         f"{', '.join(sorted(OBEYED_SINCE))}")
+    for key in OBEYED_SINCE:
+        if key in manifest and key != "requires_reader" and key not in obeys:
+            raise TechnologyPackageError(
+                "PACKAGE_SCHEMA_VERSION",
+                f"{path} states {key}, and this tool does not use it yet. It would skip it"
+                f"{_IF_SKIPPED.get(key, '')}. Use a newer version of the tool. In the tool's "
+                f'code: use {key}, then name it in load_manifest(..., obeys=("{key}",)).')
+
+
 def _reader_floor(path: Path, manifest: Dict[str, Any], stated: Tuple[int, int]) -> Tuple[int, int]:
     """``requires_reader`` parsed, when it is a version, not above the package's own, and
     one this reader meets."""
@@ -94,6 +110,12 @@ def _reader_floor(path: Path, manifest: Dict[str, Any], stated: Tuple[int, int])
             "PACKAGE_SCHEMA_INVALID",
             f"{path}: requires_reader {json.dumps(floor)} is not a version. Write it as "
             '"MAJOR.MINOR", for example "2.1".')
+    if _parsed(floor)[0] < stated[0]:
+        raise TechnologyPackageError(
+            "PACKAGE_SCHEMA_INVALID",
+            f"{path}: requires_reader {floor} says nothing for a package of schema_version "
+            f"{manifest['schema_version']}, since a reader of {_parsed(floor)[0]}.x refuses it "
+            f"anyway. Leave requires_reader out, or state {stated[0]}.0 or later.")
     if _parsed(floor) > stated:
         raise TechnologyPackageError(
             "PACKAGE_SCHEMA_INVALID",

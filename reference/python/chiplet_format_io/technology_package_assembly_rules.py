@@ -16,7 +16,7 @@ import json
 import sys
 import warnings
 from pathlib import Path
-from typing import Any, Callable, Dict, NamedTuple, NoReturn, Optional
+from typing import Any, Callable, Dict, List, NamedTuple, NoReturn, Optional, Tuple
 
 from . import (ContractVersionError, ContractVersionWarning, _parse_contract_version,
                check_contract_version)
@@ -25,7 +25,7 @@ from .technology_package_version import TechnologyPackageError
 #: The form of a package's assembly rules file this reader reads. Not the ADK's release.
 SUPPORTED_ASSEMBLY_RULES_VERSION = "0.3"
 
-#: The rule that only a carrier with outside pads on its top has to state.
+#: The rule that only a carrier with wire-bond pads has to state.
 _PAD_RULE = "ASM_g"
 
 
@@ -49,13 +49,26 @@ def _listed(names) -> str:
     return f"{', '.join(most)} and {last}"
 
 
+def _once(path: Path, pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    """One JSON object, refused when it states a name twice: ``json`` keeps the last
+    value and does not say so."""
+    stated: Dict[str, Any] = {}
+    for name, value in pairs:
+        if name in stated:
+            _refuse(f"{path} states {name} twice. Nothing was run. Keep the one that holds.")
+        stated[name] = value
+    return stated
+
+
 def read_rules_file(path: Path, member: str, schema: Dict[str, Any], *, pads: bool,
                     on_warn: Optional[Callable[[str], None]] = None) -> AssemblyRules:
     """The rules in the file at ``path``, held to ``schema``; ``pads`` says whether the
     carrier has wire-bond pads. Refused with ``PACKAGE_ASSEMBLY_RULES``."""
     try:
         raw = path.read_bytes()
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=lambda pairs: _once(path, pairs))
+    except TechnologyPackageError:  # a ValueError too, with its own words
+        raise
     except (OSError, ValueError) as exc:
         _refuse(f"{path} cannot be read: {exc}")
     if not isinstance(data, dict):
