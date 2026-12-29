@@ -17,6 +17,16 @@ from .technology_package_version import (PackageVersion, TechnologyPackageError,
                                          check_package_version)
 
 
+def is_inside(root: Path, path: Path) -> bool:
+    """Whether ``path`` is in the package at ``root`` once every link in it is followed. A
+    file outside is not the package's own, and does not travel with it."""
+    try:
+        path.resolve().relative_to(root.resolve())
+    except ValueError:
+        return False
+    return True
+
+
 def open_manifest(path: Path, raw: bytes, *, obeys: Optional[Collection[str]],
                   on_warn: Optional[Callable[[str], None]] = None
                   ) -> Tuple[Dict[str, Any], PackageVersion]:

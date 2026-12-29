@@ -59,13 +59,11 @@ import argparse
 import functools
 import json
 import math
-import re
 import sys
 import traceback
 import warnings
-import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
-from typing import (Any, Callable, Collection, Dict, Iterator, List, NamedTuple, Optional, Sequence,
+from typing import (Any, Callable, Collection, Dict, List, NamedTuple, Optional, Sequence,
                     Tuple)
 
 from . import ContractVersionWarning, _parse_contract_version, check_contract_version
@@ -73,8 +71,10 @@ from .die_contract import _read_packaged_schema
 from .technology_package_assembly_rules import (SUPPORTED_ASSEMBLY_RULES_VERSION, AssemblyRules,
                                                 read_rules_file)
 from .technology_package_devices import check_devices
+from .technology_package_external import ExternalChecks
 from .technology_package_landings import Landing, read_landing
-from .technology_package_manifest import open_manifest
+from .technology_package_manifest import is_inside, open_manifest
+from .technology_package_members import member_paths, resolve_member
 from .technology_package_routing import (RoutingChecks, _Unreadable, _Variant, _by_identity,
                                          _dig, _positive)
 from .technology_package_version import (ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS, ADK_RULES,
@@ -243,25 +243,8 @@ def _home_sets() -> Dict[str, str]:
 
 _HOME_SET = _home_sets()
 
-#: The keys of an external method that name a layer of the layer sheet. Its
-#: profiles and their default are files and ids, not layers.
-_EXTERNAL_LAYER_ROLES = ("opening_layer", "pad_layer")
-
-
-def _external_methods(external: Dict[str, Any]) -> Dict[str, Any]:
-    """The connection methods of ``external``, without its default profile and without
-    the sentence on what is not described. Every reader of ``external`` goes through here."""
-    return {key: value for key, value in external.items()
-            if key not in ("default_profile", "not_described")}
-
 #: Keys of the stack file that consumers read for the body and the mount plane.
 _STACK_KEYS = (("substrate", "thickness_um"), ("beol", "attachment_surface_z_um"))
-
-#: The two schema definitions whose strings are member paths, and what each names.
-_PATH_KINDS = {"#/$defs/member_path": "file", "#/$defs/member_folder": "folder"}
-
-_DRIVE = re.compile(r"^[A-Za-z]:")
-
 
 class Finding(NamedTuple):
     """One fact a set is missing or has wrong; ``where`` is a dotted manifest location."""
@@ -385,13 +368,11 @@ def _read_manifest(root, obeys: Optional[Collection[str]],
             "PACKAGE_MANIFEST_MISSING",
             f"{path} does not exist; a technology package is a directory tree "
             f"with its manifest at {MANIFEST_PATH}")
-    try:
-        path.resolve().relative_to(Path(root).resolve())
-    except ValueError:
+    if not is_inside(Path(root), path):
         raise TechnologyPackageError(
             "PACKAGE_MANIFEST_MISSING",
             f"{path} leads out of the package root through a link; the manifest "
-            "is part of the package it describes") from None
+            "is part of the package it describes")
     try:
         raw = path.read_bytes()
     except OSError as exc:
@@ -588,11 +569,11 @@ def package_member(root, manifest: Dict[str, Any], key: str) -> Path:
     """
     raw = package_value(manifest, key, root=root)
     top, schema = key.split(".")[0], _schema()
-    kinds = {where: kind for where, _, kind in _member_paths(
+    kinds = {where: kind for where, _, kind in member_paths(
         manifest[top], schema["properties"].get(top, {}), schema["$defs"], top)}
     if key not in kinds:
         raise ValueError(f"{key} is not the path of a member of a technology package")
-    path, (message_id, reason) = _resolve(Path(root), raw, kinds[key])
+    path, (message_id, reason) = resolve_member(Path(root), raw, kinds[key])
     if path is None:
         raise TechnologyPackageError(message_id, f"{manifest_path(root)}: {key}: {raw!r} {reason}")
     return path
@@ -680,77 +661,9 @@ def method_fab_params(method: str, spec: Dict[str, Any], *, where: str) -> Dict[
     return params
 
 
-# --- member paths -------------------------------------------------------------
+# --- the check ----------------------------------------------------------------
 
-def _member_paths(value: Any, node: Dict[str, Any], defs: Dict[str, Any],
-                  where: str) -> Iterator[Tuple[str, str, str]]:
-    """Yield ``(where, raw, kind)`` for every member path in a schema-valid ``value``."""
-    ref = node.get("$ref")
-    if ref in _PATH_KINDS:
-        yield where, value, _PATH_KINDS[ref]
-        return
-    if ref:
-        node = defs[ref.rsplit("/", 1)[1]]
-    for branch in node.get("oneOf", ()):
-        if isinstance(value, dict) and branch.get("type") == "object":
-            yield from _member_paths(value, branch, defs, where)
-    if isinstance(value, list) and isinstance(node.get("items"), dict):
-        for k, item in enumerate(value):
-            yield from _member_paths(item, node["items"], defs, f"{where}[{k}]")
-    if isinstance(value, dict):
-        props = node.get("properties", {})
-        extra = node.get("additionalProperties")
-        for key, item in sorted(value.items()):
-            sub = props.get(key, extra if isinstance(extra, dict) else None)
-            if sub is not None:
-                yield from _member_paths(item, sub, defs, f"{where}.{key}")
-
-
-def _unportable(raw: str) -> Optional[str]:
-    """Why a member path would not travel with the package, as written, or None."""
-    if "\0" in raw:
-        return "carries a NUL byte, which no file system takes"
-    if "\\" in raw:
-        return "uses a backslash; member paths use forward slashes"
-    if "$" in raw or "%" in raw:
-        return "carries a variable; member paths are literal"
-    if raw.startswith("~"):
-        return "starts at a home folder; member paths are relative to the package root"
-    if _DRIVE.match(raw):
-        return "names a drive; member paths are relative to the package root"
-    path = PurePosixPath(raw)
-    if path.is_absolute():
-        return "is absolute; member paths are relative to the package root"
-    if ".." in path.parts:
-        return "climbs out of the package root"
-    return None
-
-
-def _resolve(root: Path, raw: str, kind: str) -> Tuple[Optional[Path], Tuple[str, str]]:
-    """A member's path inside ``root``, or None and (message id, reason)."""
-    reason = _unportable(raw)
-    if reason:
-        return None, ("PACKAGE_MEMBER_PATH", reason)
-    path = root.joinpath(*PurePosixPath(raw).parts)
-    try:
-        path.resolve().relative_to(root.resolve())
-    except ValueError:
-        return None, ("PACKAGE_MEMBER_PATH", "leads out of the package root through a link")
-    except (OSError, RuntimeError) as exc:
-        return None, ("PACKAGE_MEMBER_MISSING", f"cannot be resolved: {exc}")
-    try:
-        present = path.exists()
-        right_kind = path.is_dir() if kind == "folder" else path.is_file()
-    except OSError as exc:
-        return None, ("PACKAGE_MEMBER_MISSING", f"cannot be inspected: {exc}")
-    if not present:
-        return None, ("PACKAGE_MEMBER_MISSING", "does not exist under the package root")
-    if not right_kind:
-        return None, ("PACKAGE_MEMBER_MISSING", f"is not a {kind}")
-    return path, ("", "")
-
-
-class _Checker(RoutingChecks):
+class _Checker(RoutingChecks, ExternalChecks):
     """Collects the findings of one package.
 
     The order in :meth:`run` is the data flow: member paths are resolved once,
@@ -765,7 +678,6 @@ class _Checker(RoutingChecks):
         self.pitches = pitches
         self.on_warn = on_warn
         self.notes: List[Finding] = []
-        self.real_root = root.resolve()
         self.manifest = manifest
         self.findings: Dict[str, List[Finding]] = {name: [] for name in SET_MEMBERS}
         self.files: Dict[str, Path] = {}
@@ -811,8 +723,8 @@ class _Checker(RoutingChecks):
         schema = _schema()
         for key, value in sorted(self.manifest.items()):
             node = schema["properties"].get(key, {})
-            for where, raw, kind in _member_paths(value, node, schema["$defs"], key):
-                path, problem = _resolve(self.root, raw, kind)
+            for where, raw, kind in member_paths(value, node, schema["$defs"], key):
+                path, problem = resolve_member(self.root, raw, kind)
                 if path is not None:
                     self.files[where] = path
                 else:
@@ -844,68 +756,7 @@ class _Checker(RoutingChecks):
                      f"{default!r} is not one of the attach methods "
                      f"({', '.join(attach['methods'])})")
 
-    def check_outline(self) -> None:
-        """The profiles name the outline's layer too, for the readers of the terminals."""
-        layer = self.manifest.get("outline_layer")
-        if layer is None:
-            return
-        external = self.manifest.get("external") or {}
-        for method, spec in sorted(_external_methods(external).items()):
-            for name in sorted(spec.get("profiles", {})):
-                profile = self.json_file("external", f"external.{method}.profiles.{name}")
-                stated = _dig(profile or {}, ("gds_layers", "boundary"))
-                if isinstance(stated, str) and stated.split(".", 1)[0] != layer:
-                    self.add("PACKAGE_OUTLINE_LAYER", "A", "outline_layer",
-                             f"The package names two layers for its outline: {layer} in "
-                             f"technology.json and {stated.split('.', 1)[0]} in the wire-bond "
-                             f"profile {name}. Name the same layer in both.")
-
-    def check_not_described(self) -> None:
-        sentence = (self.manifest.get("external") or {}).get("not_described")
-        if sentence is not None:
-            self.note("PACKAGE_EXTERNAL_NOT_DESCRIBED", "A", "external.not_described",
-                      "This interposer has a way out that the package format cannot describe "
-                      f"yet, so it was not checked: {sentence}")
-
-    def check_default_profile(self) -> None:
-        """One default across the methods. While only wire_bond is modelled,
-        a profile id is unique across methods by construction."""
-        external = self.manifest.get("external") or {}
-        default = external.get("default_profile")
-        profiles = {pid for spec in _external_methods(external).values()
-                    for pid in spec.get("profiles", {})}
-        if default is not None and default not in profiles:
-            self.add("PACKAGE_DEFAULT_PROFILE", "A", "external.default_profile",
-                     f"{default!r} is not one of the profiles "
-                     f"({', '.join(sorted(profiles)) or 'none listed'})")
-
-    # Layer sheet, stack and pairs (set A) -------------------------------------
-
-    def check_layer_sheet(self) -> None:
-        lyp = self.files.get("layer_properties.lyp")
-        named = {f"external.{method}.{role}": spec[role] for method, spec
-                 in sorted(_external_methods(self.manifest.get("external") or {}).items())
-                 for role in _EXTERNAL_LAYER_ROLES}
-        if "outline_layer" in self.manifest:
-            named["outline_layer"] = self.manifest["outline_layer"]
-        if lyp is None or not named:
-            return
-        try:
-            tree = ET.parse(lyp)
-        except (OSError, ET.ParseError) as exc:
-            self.add("PACKAGE_MEMBER_UNREADABLE", "A", "layer_properties.lyp", str(exc))
-            return
-        # A layer's name is the part before its purpose: "Metal.drawing" is "Metal".
-        layers = {name.strip().split(".", 1)[0]
-                  for name in (p.findtext("name") for p in tree.getroot().iter("properties"))
-                  if name}
-        for where, name in named.items():
-            if name not in layers:
-                self.add("PACKAGE_LAYER_UNKNOWN", "A", where,
-                         f"The package names {name} as the layer of its outline, but its layer "
-                         f"file {self.manifest['layer_properties']['lyp']} has no such layer."
-                         if where == "outline_layer" else
-                         f"{name!r} is not a layer of the package's layer sheet")
+    # Stack and pairs (set A) --------------------------------------------------
 
     def check_stack(self) -> None:
         stack = self.json_file("stack", "stack.path")

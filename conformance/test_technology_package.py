@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / "reference" / "python"))
 
 from chiplet_format_io import ContractVersionWarning  # noqa: E402
 from chiplet_format_io import technology_package as tp  # noqa: E402
+from chiplet_format_io.technology_package_members import PATH_KINDS  # noqa: E402
 
 FIXTURE = ROOT / "conformance" / "fixtures" / "technology_package" / "synthetic_carrier"
 SCHEMA = ROOT / "schemas" / "technology_package.schema.json"
@@ -116,8 +117,8 @@ def _emitted_ids():
                  and getattr(node.target, "id", None) == "MESSAGE_IDS")
     listed = {id(node) for node in ast.walk(table)}
     nodes = list(ast.walk(tree)) + [
-        node for part in ("routing", "devices", "version", "assembly_rules", "landings")
-        for node in ast.walk(ast.parse(MODULE.with_name(f"technology_package_{part}.py").read_text()))]
+        node for module in MODULE.parent.glob("technology_package_*.py")
+        for node in ast.walk(ast.parse(module.read_text()))]
     return {node.value for node in nodes
             if id(node) not in listed and isinstance(node, ast.Constant)
             and isinstance(node.value, str) and re.fullmatch(r"PACKAGE_[A-Z_]+", node.value)}
@@ -142,7 +143,7 @@ def _reaches_a_member_path(node, defs, seen=()):
     if not isinstance(node, dict):
         return False
     ref = node.get("$ref")
-    if ref in tp._PATH_KINDS:
+    if ref in PATH_KINDS:
         return True
     if ref and ref not in seen:
         return _reaches_a_member_path(defs[ref.rsplit("/", 1)[1]], defs, seen + (ref,))
