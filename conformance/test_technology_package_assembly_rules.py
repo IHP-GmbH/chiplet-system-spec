@@ -190,8 +190,8 @@ def test_a_package_that_needs_a_newer_reader_is_refused(kit):
     message_id, said = _refused(_load, kit)
     assert message_id == "PACKAGE_SCHEMA_VERSION"
     assert said == (f"{tp.manifest_path(kit)}: requires_reader: this package needs a reader of "
-                    "schema 2.1 or later, and this chiplet_format_io reads up to 2.0. Use a newer "
-                    "chiplet_format_io.")
+                    "schema 2.1 or later, and this tool reads up to 2.0. Use a newer "
+                    "version of the tool.")
 
 
 @pytest.mark.parametrize("floor, words", [

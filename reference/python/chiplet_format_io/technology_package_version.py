@@ -150,7 +150,7 @@ def _reader_floor(path: Path, manifest: Dict[str, Any], stated: Tuple[int, int])
         raise TechnologyPackageError(
             "PACKAGE_SCHEMA_VERSION",
             f"{path}: requires_reader: this package needs a reader of schema {floor} or later, "
-            f"and this chiplet_format_io reads up to {newest}. Use a newer chiplet_format_io.")
+            f"and this tool reads up to {newest}. Use a newer version of the tool.")
     return _parsed(floor)
 
 
