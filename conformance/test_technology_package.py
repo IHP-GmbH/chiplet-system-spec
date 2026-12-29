@@ -31,8 +31,6 @@ from chiplet_format_io import technology_package as tp  # noqa: E402
 FIXTURE = ROOT / "conformance" / "fixtures" / "technology_package" / "synthetic_carrier"
 SCHEMA = ROOT / "schemas" / "technology_package.schema.json"
 MODULE = ROOT / "reference" / "python" / "chiplet_format_io" / "technology_package.py"
-ROUTING_MODULE = MODULE.with_name("technology_package_routing.py")
-DEVICES_MODULE = MODULE.with_name("technology_package_devices.py")
 DESCRIPTOR = "libs.tech/adk/routing/synthetic_carrier.routing_tech.json"
 BASE = "routing.variants.base"
 
@@ -111,14 +109,15 @@ def test_schema_sets_are_the_module_sets():
 
 
 def _emitted_ids():
-    """The ids the package check's code uses, in its three modules, outside
+    """The ids the package check's code uses, in all its modules, outside
     the MESSAGE_IDS table itself."""
     tree = ast.parse(MODULE.read_text())
     table = next(node for node in tree.body if isinstance(node, ast.AnnAssign)
                  and getattr(node.target, "id", None) == "MESSAGE_IDS")
     listed = {id(node) for node in ast.walk(table)}
-    nodes = (list(ast.walk(tree)) + list(ast.walk(ast.parse(ROUTING_MODULE.read_text())))
-             + list(ast.walk(ast.parse(DEVICES_MODULE.read_text()))))
+    nodes = list(ast.walk(tree)) + [
+        node for part in ("routing", "devices", "version", "assembly_rules")
+        for node in ast.walk(ast.parse(MODULE.with_name(f"technology_package_{part}.py").read_text()))]
     return {node.value for node in nodes
             if id(node) not in listed and isinstance(node, ast.Constant)
             and isinstance(node.value, str) and re.fullmatch(r"PACKAGE_[A-Z_]+", node.value)}
@@ -231,7 +230,7 @@ def test_manifest_not_an_object_is_refused(package, text):
 
 
 def test_unknown_major_is_refused(package):
-    _edit_manifest(package, lambda m: m.update(schema_version="2.0"))
+    _edit_manifest(package, lambda m: m.update(schema_version="3.0"))
     assert _refusal(package) == "PACKAGE_SCHEMA_VERSION"
     _edit_manifest(package, lambda m: m.update(schema_version="1.0"))
     assert tp.check_package(package).passes("A")
@@ -788,7 +787,7 @@ def test_command_exit_codes_and_report(package, tmp_path, capsys):
     assert (f"PACKAGE_MEMBER_ABSENT: set B, {tp.manifest_path(package)}: drc:"
             in capsys.readouterr().out)
 
-    _edit_manifest(package, lambda m: m.update(schema_version="2.0"))
+    _edit_manifest(package, lambda m: m.update(schema_version="3.0"))
     assert tp.main([str(package), "--report", str(out)]) == 2
     captured = capsys.readouterr()
     assert captured.out == "" and captured.err.startswith("PACKAGE_SCHEMA_VERSION:")

@@ -36,6 +36,10 @@
     {
       "release": "1.47.0",
       "digest": "90d7ba229fab6c1522852f367654f97554952ad3522a04e404b2bec44d4a8b9e"
+    },
+    {
+      "release": "1.48.0",
+      "digest": "dc7c103852aa18ffc40b9eaf6f7373ff89b6cda555d66bfd925fd9a04abb1e4c"
     }
   ]
 }

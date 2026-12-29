@@ -117,7 +117,7 @@ def test_intm4tm2_without_its_drc_entry_is_refused_naming_it(package):
 
 
 def test_intm4tm2_manifest_with_an_unknown_major_is_refused(package):
-    _edit_manifest(package, lambda m: m.update(schema_version="2.0"))
+    _edit_manifest(package, lambda m: m.update(schema_version="3.0"))
     with pytest.raises(tp.TechnologyPackageError) as caught:
         tp.check_package(package)
     assert caught.value.message_id == "PACKAGE_SCHEMA_VERSION"

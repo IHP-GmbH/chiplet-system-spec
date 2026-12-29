@@ -6,12 +6,18 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "schema_version", "id", "roles", "revision"],
+  "dependentRequired": {"assembly_rules": ["adapters"]},
   "properties": {
     "schema": {"const": "technology-package"},
     "schema_version": {
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?(?![\\s\\S])",
       "description": "Governed by docs/VERSION_POLICY.md: a major this reader does not accept is refused."
+    },
+    "requires_reader": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+(?![\\s\\S])",
+      "description": "Optional, since 2.0. The lowest version of this format a tool must read to use the package; a tool that reads less refuses it. Not above schema_version. A package that states a key added after 2.0 which a tool must obey, in this file or in a file it names, states here the version that added it. Not the requires_reader of a routing descriptor, which counts the versions of that file."
     },
     "id": {
       "type": "string",
@@ -155,6 +161,15 @@
           "description": "The run or test that measured the pairs."
         }
       }
+    },
+    "assembly_rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "x-capability-set": ["A"],
+      "x-capability-optional": true,
+      "description": "Set A, optional, since 2.0. The carrier's own assembly rules: the smallest distance between two dies, the smallest die area and the distance from a die to a wire-bond pad, in a file of the form of rule_params.schema.json. Every tool uses this file whole in place of the ADK's, and refuses the package when it cannot. A package that states none uses the ADK's. Needs adapters: a tool uses the rules only with the interposer adapter named there.",
+      "properties": {"path": {"$ref": "#/$defs/member_path"}}
     },
     "escape_capacity": {
       "type": "array",

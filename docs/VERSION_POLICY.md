@@ -323,8 +323,8 @@ three disagree.
 
 The technology package manifest (`libs.tech/adk/technology.json`, schema
 `technology_package.schema.json`, read by `chiplet_format_io.technology_package`)
-starts at `"1.0"` and follows the same rule. Its reader refuses another major, and
-at a higher minor than its own it ignores and reports each unknown top-level
+starts at `"1.0"` and follows the same rule. Its reader takes the majors 1 and 2 and
+refuses another, and at a higher minor than the one it implements of that major it ignores and reports each unknown top-level
 member before the schema check, so a later minor may add a member and an older
 reader still judges the sets it knows. A key added inside an existing member needs the
 reader's next minor, because those objects are closed; a derived value is open from
@@ -408,6 +408,34 @@ the manifest and is reported. It may say when the value holds, so a tool that fi
 it cannot show leaves the number out and says why. In a package of the reader's own
 format both are refused, as a mistake in the package.
 
+Major `"2.0"` adds two keys that a reader must obey, and changes nothing else.
+
+`assembly_rules` names the carrier's own assembly rules: the smallest distance between
+two dies, the smallest die area and the distance from a die to a wire-bond pad. The file
+has the form of the ADK's `rule_params.json` (`rule_params.schema.json`), and every tool
+uses it whole in place of the ADK's. A package that states none uses the ADK's, as
+before. It is a major because a reader that skips the key would place and check the dies
+by other distances and say nothing. The package then also states `adapters`, since the
+rules hold only with the interposer adapter named there. A file that cannot be used as it
+is written fails set A (`PACKAGE_ASSEMBLY_RULES`): one that leaves out a rule, states a
+rule or a key the reader does not know, or gives a value that is not a finite number
+above 0. A tool that needs the rules calls `read_assembly_rules`, which refuses such a
+file and a path that names nothing, and never takes them as a package without rules. The
+`version` in the file is that of its form, `0.3` at present, and not the ADK's release.
+
+`requires_reader` is the lowest version of this format that a reader must implement to
+use the package. It is what lets the next key of this kind come as a minor: a package
+that states a key added after `"2.0"` which a reader must obey states that key's version
+here, and an older reader refuses the package (`PACKAGE_SCHEMA_VERSION`) where it would
+otherwise report the key and go on. The same holds for new content that must be obeyed
+in a file the manifest names, such as one more assembly rule. A package that states such
+a key without it is refused.
+
+`"1.5"` is the last 1.x: a new key, also an ordinary one, is a minor of 2.x. A package
+states the lowest version its content needs, so one without a key of 2.x stays at 1.x
+while 1.x is read. The reader takes 1.x until the release after the first one whose tools
+all read 2.x; a package moves between the two.
+
 ## Reader releases
 
 `chiplet_format_io.__version__` / the C++ `READER_RELEASE` is the release of the
@@ -428,6 +456,7 @@ number too, so several rows below change nothing in the reader.
 
 | Release | What moved, and why it is a READER minor rather than a format one |
 |---|---|
+| 1.48.0 | Implements technology package 2.0 beside 1.5: a carrier can state its own assembly rules (`assembly_rules`), and a package can name the lowest reader it needs (`requires_reader`). `SUPPORTED_TECHNOLOGY_PACKAGE_VERSION` moves to `"2.0"` and the new `ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS` holds the newest minor of each major taken, `("1.5", "2.0")`; whether a package is newer than the reader is judged against its own major. New: `read_assembly_rules`, which gives the file, its bytes and its values, or None for a package that states none, and the finding `PACKAGE_ASSEMBLY_RULES`. `rule_params.schema.json` is shipped, and closed: it names the three rules and the four keys, where it took any. IMPACT ON CONSUMERS: no verdict moves for a 1.x package. A 2.0 package, refused until now, is read, so a tool that places or checks dies must not move to this reader before it uses `read_assembly_rules`; otherwise it would work with the ADK's distances. |
 | 1.47.0 | A build record can state the count of its PDK's second DRC file, as the part `drc_extra`, and `ready_die_names` lets a reader judge it; a source can say which files its links were read from. **The part.** `DRC_PARTS_IF_RECORDED` names it. `DRC_RUNSETS`, `DRC_OPTIONS` and `DRC_REQUIRED` have its row for ihp-sg13g2 and ihp-sg13cmos5l, and `NO_SECOND_FILE` says why gf180mcuD has none. It is the file `DRC_FLOW_RUNSETS` calls `maximal`; `DRC_FLOW_RUNSETS` and `DRC_FLOW_OPTIONS` are now made from `DRC_RUNSETS` and `DRC_OPTIONS`, with the same values. `DRC_PARTS` is unchanged, so a record without the count stays valid; a reader that judges the part reports the gap with `NOT_RUN_TOKEN`. **The version.** A `checks` block whose second count is not 0 has version `1.2`, `CHECKS_VERSION_DRC_EXTRA`. `CHECKS_VERSIONS` stays at `1.0` and `1.1`, so a reader that does not judge the part refuses the die; one that does takes `CHECKS_VERSIONS_WITH_DRC_EXTRA`. `run_check_not_counted` lets `ports` go unchecked under `1.2` where it does under `1.1`. **The LVS deck.** `LVS_DECK_TREES` gets its first row for ihp-sg13cmos5l, the deck of IHP-Open-PDK commit cc9afba5. **The content form.** `die_content` leaves out the three files of the second DRC step, two of which differ from run to run, and keeps the name `die-content/v2`. This is the one exception to the rule that a changed list takes a new form name. It holds only for a `leave` row on files that no record held before, because such a row moves no digest of an earlier record. A record with the three files gets one digest from this release and another from an older one, so a signature taken under one is asked for again under the other, and never accepted wrongly. **The source of links.** The schema of a `.chiplet` file accepts `_metadata.taken_from`, in which a tool records the files it read links from. No reader gives it a meaning, so the format version stays. **The pad vocabulary.** `schemas/chiplet_pads.json` is the ADK's copy again, version 0.3.1; only that number differs. IMPACT ON CONSUMERS: a verdict moves for a die on ihp-sg13cmos5l. Its LVS over the listed deck now counts, so level 1 can read `met`, with or without `drc_extra`. A reader that does not judge `drc_extra` shows no gap for it. No verdict moves on the other two PDKs until a reader judges the part. A tool that signs a die whose record holds the three files needs this release at least. A check against an older copy of the schema refuses a file that has `_metadata.taken_from`. |
 | 1.46.0 | `ready_die_names` gains `DRC_FLOW_RUNSETS` and `DRC_FLOW_OPTIONS`: the rule file `maximal` of ihp-sg13g2 and of ihp-sg13cmos5l, which holds rules their main file leaves out, and the options it runs with, for a flow that runs the DRC of a die itself. The first value a row allows is the one such a run gives. `DRC_PARTS`, `DRC_RUNSETS`, `DRC_OPTIONS` and `DRC_REQUIRED` are unchanged, so no build record has to state more than before and level 1 reads as it did. IMPACT ON CONSUMERS: none for a reader of a build record; a tool that runs the rule files can take the two new names. |
 | 1.45.0 | New module `carrier_device_groups`: `joined_terminals(nets, groups)` says, per net, which device terminals on it are joined for direct current to other terminals of the same device, and on which nets those are, from the `dc_groups` a technology package states for its carrier devices. One reading of `dc_groups` for the check of a source's rails and for a tool that adds up supply currents. IMPACT ON CONSUMERS: none for a reader that does not call it; no document and no verdict changes. The C++ reader changes only its release. |
@@ -497,6 +526,7 @@ names more than one content. A record that has to tell them apart names the comm
 
 | Release | What moved, and what a caller gets by taking it |
 |---|---|
+| 1.5.2 | A PATCH: the vendored reader is 1.48.0. The vendored files are the same but for that number, and nothing here behaves differently. |
 | 1.5.1 | A PATCH: the vendored reader is 1.47.0. The vendored files are the same but for that number, and nothing here behaves differently. |
 | 1.5.0 | A MINOR: `compare_nets` takes a third scope, `links`. It compares the die set and which die pads are joined on signal nets, and leaves out net names, rails, external pads, a port on a net of its own and the terminals of carrier devices. The reference may leave out rails, external pads and the ports on no link, as a list taken from the top of a simulation does. Two die ports that only carrier devices join, over signal nets or a rail that only devices are on and that reaches no external pad, are refused in either file (`link_through_device`), since what a device does is not read here. Any other rail is a supply and is not followed: `links_not_compared` names, in one sentence, the signal ports that reach one through a device, where there are two or more, since an exchange there gives no difference. A reference with no signal link between two die ports is refused (`reference_joins_nothing`), since no link would be compared. IMPACT ON CALLERS: none for the scopes `system` and `connections`; a caller that goes through `SCOPES` meets one more. |
 | 1.4.1 | A PATCH: the vendored reader is 1.46.0. The vendored files are the same but for that number, and nothing here behaves differently. |

@@ -67,27 +67,35 @@ import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
-from . import (ChipletFormatError, ContractVersionError, ContractVersionWarning,
-               _parse_contract_version, check_contract_version)
+from . import ContractVersionWarning, _parse_contract_version, check_contract_version
 from .die_contract import _read_packaged_schema
+from .technology_package_assembly_rules import (SUPPORTED_ASSEMBLY_RULES_VERSION, AssemblyRules,
+                                                read_rules_file)
 from .technology_package_devices import check_devices
 from .technology_package_routing import (RoutingChecks, _Unreadable, _Variant, _by_identity,
                                          _dig, _positive)
+from .technology_package_version import (ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS,
+                                         SUPPORTED_TECHNOLOGY_PACKAGE_VERSION,
+                                         TechnologyPackageError, check_package_version)
 
 __all__ = [
     "MANIFEST_PATH",
     "SUPPORTED_TECHNOLOGY_PACKAGE_VERSION",
+    "ACCEPTED_TECHNOLOGY_PACKAGE_VERSIONS",
+    "SUPPORTED_ASSEMBLY_RULES_VERSION",
     "MODELLED_ROLES",
     "SET_MEMBERS",
     "OPTIONAL_MEMBERS",
     "MESSAGE_IDS",
     "SUPPORTED_METHODS_VERSION",
     "TechnologyPackageError",
+    "AssemblyRules",
     "Finding",
     "PackageReport",
     "manifest_path",
     "load_manifest",
     "package_value",
+    "read_assembly_rules",
     "load_method_pitches",
     "FAB_PARAMS_RENAMED",
     "method_fab_params",
@@ -100,7 +108,6 @@ __all__ = [
 MANIFEST_PATH = PurePosixPath("libs.tech/adk/technology.json")
 
 TECHNOLOGY_PACKAGE_SCHEMA = "technology-package"
-SUPPORTED_TECHNOLOGY_PACKAGE_VERSION = "1.5"
 
 #: The package format from which ``carrier_devices`` needs ``manufacturing_grid_um``.
 _GRID_SINCE = "1.3"
@@ -141,9 +148,10 @@ SET_MEMBERS: Dict[str, Tuple[str, ...]] = {
 #: Members a set reads when present and does not need, with that set. Without
 #: ``pcells`` the export draws vias and pads as rectangles from the descriptor;
 #: without ``escape_capacity`` the bump planner says the escape is not measured;
+#: without ``assembly_rules`` the ADK's own distances between dies are used;
 #: without ``kicad_template`` the package has no KiCad view, which the report
 #: notes, because the flow still writes a KiCad board.
-OPTIONAL_MEMBERS: Dict[str, str] = {"pcells": "B", "escape_capacity": "A",
+OPTIONAL_MEMBERS: Dict[str, str] = {"pcells": "B", "escape_capacity": "A", "assembly_rules": "A",
                                     "kicad_template": "B", "adapters": "B",
                                     "default_top_cell": "B", "carrier_devices": "B"}
 
@@ -155,7 +163,7 @@ OPTIONAL_MEMBERS: Dict[str, str] = {"pcells": "B", "escape_capacity": "A",
 MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_MANIFEST_MISSING": ("refusal", "no manifest at libs.tech/adk/technology.json inside the root"),
     "PACKAGE_MANIFEST_UNREADABLE": ("refusal", "the manifest is not a JSON object"),
-    "PACKAGE_SCHEMA_VERSION": ("refusal", "the manifest's schema_version is malformed, of another major, or older than a key it states"),
+    "PACKAGE_SCHEMA_VERSION": ("refusal", "the manifest's schema_version is malformed, of another major, or older than a key it states, or asks for a newer reader"),
     "PACKAGE_SCHEMA_INVALID": ("refusal", "the manifest does not match the schema, or lacks what its format requires"),
     "PACKAGE_SCHEMA_ABSENT": ("refusal", "this installation cannot validate (schema or jsonschema missing)"),
     "PACKAGE_ROLE_NOT_MODELLED": ("refusal", "the manifest names a role this version does not model"),
@@ -177,6 +185,7 @@ MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
     "PACKAGE_DESCRIPTOR_READER": ("finding", "a descriptor's requires_reader names another major"),
     "PACKAGE_DESCRIPTOR_DISAGREES": ("finding", "a descriptor's dbu or grid differs from the manifest's"),
     "PACKAGE_DESCRIPTOR_NAME": ("finding", "two routing variants share one identity.name"),
+    "PACKAGE_ASSEMBLY_RULES": ("finding", "the package's assembly rules file cannot be used as it is written"),
     "PACKAGE_STACK_KEY": ("finding", "the stack file lacks a positive number the consumers read"),
     "PACKAGE_LAYER_UNKNOWN": ("finding", "a layer name is not in the package's layer sheet"),
     "PACKAGE_PAIRS_DECLARED": ("finding", "occupied pairs are not measured"),
@@ -207,6 +216,7 @@ MESSAGE_IDS: Dict[str, Tuple[str, str]] = {
 NOT_CHECKED_NOTES = frozenset({"PACKAGE_PITCH_NOT_CHECKED"})
 
 _SCHEMA_RESOURCE = "technology_package.schema.json"
+_RULES_SCHEMA_RESOURCE = "rule_params.schema.json"
 
 def _home_sets() -> Dict[str, str]:
     """The set a member's path and file findings go to: its first set. Set C
@@ -237,19 +247,6 @@ _STACK_KEYS = (("substrate", "thickness_um"), ("beol", "attachment_surface_z_um"
 _PATH_KINDS = {"#/$defs/member_path": "file", "#/$defs/member_folder": "folder"}
 
 _DRIVE = re.compile(r"^[A-Za-z]:")
-
-
-class TechnologyPackageError(ChipletFormatError):
-    """The package cannot be read, or a required set does not pass.
-
-    ``message_id`` is stable and leads the message, so a log reader and a GUI
-    can key on it without parsing prose.
-    """
-
-    def __init__(self, message_id: str, text: str):
-        super().__init__(f"{message_id}: {text}")
-        self.message_id = message_id
-        self.text = text
 
 
 class Finding(NamedTuple):
@@ -329,12 +326,12 @@ def manifest_path(root) -> Path:
 
 
 @functools.lru_cache(maxsize=None)
-def _schema_text() -> str:
-    text = _read_packaged_schema(_SCHEMA_RESOURCE)
+def _schema_text(resource: str = _SCHEMA_RESOURCE) -> str:
+    text = _read_packaged_schema(resource)
     if text is None:
         raise TechnologyPackageError(
             "PACKAGE_SCHEMA_ABSENT",
-            f"{_SCHEMA_RESOURCE} is not present in this installation of "
+            f"{resource} is not present in this installation of "
             "chiplet_format_io, so a package cannot be validated; refusing "
             "rather than passing on a partial check")
     return text
@@ -397,23 +394,21 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
         raise TechnologyPackageError(
             "PACKAGE_MANIFEST_UNREADABLE", f"{path}: the manifest is not a JSON object")
 
-    try:
-        version = check_contract_version(
-            manifest.get("schema_version"), SUPPORTED_TECHNOLOGY_PACKAGE_VERSION,
-            name=str(path), on_warn=on_warn)
-    except ContractVersionError as exc:
-        raise TechnologyPackageError("PACKAGE_SCHEMA_VERSION", str(exc)) from exc
+    known_version, newer = check_package_version(path, manifest, on_warn)
+    if "assembly_rules" in manifest and "adapters" not in manifest:
+        raise TechnologyPackageError(
+            "PACKAGE_SCHEMA_INVALID",
+            f"{path}: assembly_rules needs adapters beside it. A tool compares the interposer "
+            "adapter in use with the one named there before it uses these rules.")
 
     schema = _schema()
-    newer = _parse_contract_version(version) > _parse_contract_version(
-        SUPPORTED_TECHNOLOGY_PACKAGE_VERSION)
     # Only a higher minor may carry members this reader does not know; an
     # older minor is read by this minor's schema, whose additions are optional.
     if newer:
         known = schema["properties"]
         for key in sorted(set(manifest) - set(known)):
             _warn(f"{path}: member {key!r} is not known to technology package "
-                  f"{SUPPORTED_TECHNOLOGY_PACKAGE_VERSION} and is ignored", on_warn)
+                  f"{known_version} and is ignored", on_warn)
         manifest = {k: v for k, v in manifest.items() if k in known}
         _open_derived(schema)
     errors = sorted(_jsonschema().Draft202012Validator(schema).iter_errors(manifest),
@@ -426,7 +421,7 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
             + (f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""))
 
     if newer:
-        _report_new_derived(path, manifest, on_warn)
+        _report_new_derived(path, manifest, known_version, on_warn)
     _check_carrier_devices_format(path, manifest)
 
     unmodelled = sorted(set(manifest["roles"]) - MODELLED_ROLES)
@@ -434,7 +429,7 @@ def load_manifest(root, *, on_warn: Optional[Callable[[str], None]] = None) -> D
         raise TechnologyPackageError(
             "PACKAGE_ROLE_NOT_MODELLED",
             f"{path}: role {', '.join(unmodelled)} is not modelled by technology "
-            f"package {SUPPORTED_TECHNOLOGY_PACKAGE_VERSION}; only "
+            f"package {known_version}; only "
             f"{', '.join(sorted(MODELLED_ROLES))} is")
     return manifest
 
@@ -452,7 +447,7 @@ def _open_derived(schema: Dict[str, Any]) -> None:
     value["properties"]["backside"] = {"type": "string"}
 
 
-def _report_new_derived(path: Path, manifest: Dict[str, Any],
+def _report_new_derived(path: Path, manifest: Dict[str, Any], known_version: str,
                         on_warn: Optional[Callable[[str], None]]) -> None:
     """Report each key of a derived value, and each word for ``backside``, that
     only a newer format has. They stay in ``manifest``, for the tool that shows
@@ -466,7 +461,7 @@ def _report_new_derived(path: Path, manifest: Dict[str, Any],
                 new["backside"] = f"backside {word!r}"
             for key in sorted(new):
                 _warn(f"{path}: carrier_devices.{name}.derived.{value}.{new[key]} is not known "
-                      f"to technology package {SUPPORTED_TECHNOLOGY_PACKAGE_VERSION}", on_warn)
+                      f"to technology package {known_version}", on_warn)
 
 
 def _stated_at(row: Any, keys: Sequence[str]) -> Optional[str]:
@@ -551,6 +546,27 @@ def package_value(manifest: Dict[str, Any], key: str, *, root) -> str:
             f"where={key}: the package {manifest.get('id')} at {root} names no {key} "
             f"in {manifest_path(root)}")
     return found
+
+
+def read_assembly_rules(root, manifest: Dict[str, Any], *,
+                        on_warn: Optional[Callable[[str], None]] = None
+                        ) -> Optional[AssemblyRules]:
+    """The assembly rules the package at ``root`` states for itself, or None when it states
+    none and the ADK's own are used; ``manifest`` is the one read from it.
+
+    A file that is named and cannot be used is refused with the message id
+    :func:`check_package` reports for it, and never reads as no file.
+    """
+    if "assembly_rules" not in manifest:
+        return None
+    member = manifest["assembly_rules"]["path"]
+    path, (message_id, reason) = _resolve(Path(root), member, "file")
+    if path is None:
+        raise TechnologyPackageError(
+            message_id, f"{manifest_path(root)}: assembly_rules.path: {member!r} {reason}")
+    return read_rules_file(path, member, json.loads(_schema_text(_RULES_SCHEMA_RESOURCE)),
+                           pads=bool(_external_methods(manifest.get("external", {}))),
+                           on_warn=on_warn)
 
 
 def load_method_pitches(path, *, on_warn: Optional[Callable[[str], None]] = None
@@ -662,6 +678,30 @@ def _unportable(raw: str) -> Optional[str]:
     return None
 
 
+def _resolve(root: Path, raw: str, kind: str) -> Tuple[Optional[Path], Tuple[str, str]]:
+    """A member's path inside ``root``, or None and (message id, reason)."""
+    reason = _unportable(raw)
+    if reason:
+        return None, ("PACKAGE_MEMBER_PATH", reason)
+    path = root.joinpath(*PurePosixPath(raw).parts)
+    try:
+        path.resolve().relative_to(root.resolve())
+    except ValueError:
+        return None, ("PACKAGE_MEMBER_PATH", "leads out of the package root through a link")
+    except (OSError, RuntimeError) as exc:
+        return None, ("PACKAGE_MEMBER_MISSING", f"cannot be resolved: {exc}")
+    try:
+        present = path.exists()
+        right_kind = path.is_dir() if kind == "folder" else path.is_file()
+    except OSError as exc:
+        return None, ("PACKAGE_MEMBER_MISSING", f"cannot be inspected: {exc}")
+    if not present:
+        return None, ("PACKAGE_MEMBER_MISSING", "does not exist under the package root")
+    if not right_kind:
+        return None, ("PACKAGE_MEMBER_MISSING", f"is not a {kind}")
+    return path, ("", "")
+
+
 class _Checker(RoutingChecks):
     """Collects the findings of one package.
 
@@ -671,9 +711,11 @@ class _Checker(RoutingChecks):
     """
 
     def __init__(self, root: Path, manifest: Dict[str, Any],
-                 pitches: Optional[Dict[str, Optional[float]]] = None):
+                 pitches: Optional[Dict[str, Optional[float]]] = None,
+                 on_warn: Optional[Callable[[str], None]] = None):
         self.root = root
         self.pitches = pitches
+        self.on_warn = on_warn
         self.notes: List[Finding] = []
         self.real_root = root.resolve()
         self.manifest = manifest
@@ -696,6 +738,7 @@ class _Checker(RoutingChecks):
         self.check_layer_sheet()
         self.check_stack()
         self.check_pairs()
+        self.check_assembly_rules()
         self.check_default_method()
         self.check_default_profile()
         self.check_routing(variants, names)
@@ -719,34 +762,11 @@ class _Checker(RoutingChecks):
         for key, value in sorted(self.manifest.items()):
             node = schema["properties"].get(key, {})
             for where, raw, kind in _member_paths(value, node, schema["$defs"], key):
-                path, problem = self.resolve(raw, kind)
+                path, problem = _resolve(self.root, raw, kind)
                 if path is not None:
                     self.files[where] = path
                 else:
                     self.add(problem[0], _HOME_SET[key], where, f"{raw!r} {problem[1]}")
-
-    def resolve(self, raw: str, kind: str) -> Tuple[Optional[Path], Tuple[str, str]]:
-        """The member's path inside the root, or None and (message id, reason)."""
-        reason = _unportable(raw)
-        if reason:
-            return None, ("PACKAGE_MEMBER_PATH", reason)
-        path = self.root.joinpath(*PurePosixPath(raw).parts)
-        try:
-            path.resolve().relative_to(self.real_root)
-        except ValueError:
-            return None, ("PACKAGE_MEMBER_PATH", "leads out of the package root through a link")
-        except (OSError, RuntimeError) as exc:
-            return None, ("PACKAGE_MEMBER_MISSING", f"cannot be resolved: {exc}")
-        try:
-            present = path.exists()
-            right_kind = path.is_dir() if kind == "folder" else path.is_file()
-        except OSError as exc:
-            return None, ("PACKAGE_MEMBER_MISSING", f"cannot be inspected: {exc}")
-        if not present:
-            return None, ("PACKAGE_MEMBER_MISSING", "does not exist under the package root")
-        if not right_kind:
-            return None, ("PACKAGE_MEMBER_MISSING", f"is not a {kind}")
-        return path, ("", "")
 
     def json_file(self, member: str, where: str) -> Optional[Dict[str, Any]]:
         """The JSON object at a resolved path of ``member``, or None with a finding."""
@@ -825,6 +845,16 @@ class _Checker(RoutingChecks):
             self.add("PACKAGE_PAIRS_DECLARED", "A", "occupied_pairs",
                      "set A needs the pairs measured, with measured_by naming the run or test")
 
+    # Assembly rules of the carrier's own (set A, optional, since 2.0) ----------
+
+    def check_assembly_rules(self) -> None:
+        if "assembly_rules.path" not in self.files:
+            return  # none stated, or its path already has a finding
+        try:
+            read_assembly_rules(self.root, self.manifest, on_warn=self.on_warn)
+        except TechnologyPackageError as exc:
+            self.add(exc.message_id, "A", "assembly_rules.path", exc.text)
+
     # EM limits (set C) ---------------------------------------------------------
 
     def check_em_limits(self) -> None:
@@ -871,7 +901,7 @@ def check_package(root, *, methods=None,
     root = Path(root)
     manifest = load_manifest(root, on_warn=on_warn)
     pitches = load_method_pitches(methods, on_warn=on_warn) if methods is not None else None
-    checker = _Checker(root, manifest, pitches)
+    checker = _Checker(root, manifest, pitches, on_warn)
     checker.run()
     return PackageReport(manifest["id"], str(root), checker.findings, checker.notes)
 
