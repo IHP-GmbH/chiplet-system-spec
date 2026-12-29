@@ -656,11 +656,48 @@
     "metadata": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Intermediate-file marker written by a writer that cannot yet emit the canonical frame (notably the KiCad GUI export). A reader MUST refuse a file with finalize_required true unless intermediate files are explicitly allowed; that refusal is reader semantics, so such a file is still schema-valid. Canonical .chiplet files carry no _metadata block at all.",
+      "description": "Intermediate-file marker written by a writer that cannot yet emit the canonical frame (notably the KiCad GUI export). A reader MUST refuse a file with finalize_required true unless intermediate files are explicitly allowed; that refusal is reader semantics, so such a file is still schema-valid. A source written by a tool may also say here what it was taken from (taken_from). Canonical .chiplet files carry no _metadata block at all.",
       "properties": {
         "frame": {"type": "string", "description": "The frame the positions are actually in, e.g. pcb-bbox-corner. Any value other than the canonical frame is what makes the file intermediate."},
         "finalize_required": {"type": "boolean", "description": "True while the file still needs the finalizer. Boolean, not a string: a reader that treats the string \"false\" as truthy would refuse a finalized file."},
-        "finalizer": {"type": "string", "description": "The command that converts positions into the canonical frame and strips this block."}
+        "finalizer": {"type": "string", "description": "The command that converts positions into the canonical frame and strips this block."},
+        "taken_from": {
+          "type": "object",
+          "required": ["tool", "files"],
+          "additionalProperties": false,
+          "description": "What a reference of links was taken from. Written by a tool that reads the die-to-die links of another file, such as the Verilog top of a simulation, and read by whoever compares them, to tell whether that file has changed since. Not needed to read the document.",
+          "properties": {
+            "tool": {"type": "string", "minLength": 1, "description": "The command that wrote the file."},
+            "tool_version": {"type": "string", "description": "The version of the package the command is in; empty when the command ran from a checkout that is not installed."},
+            "simulator": {"type": "string", "minLength": 1, "description": "The simulator's own first line about its version."},
+            "top": {"type": "string", "minLength": 1, "description": "The Verilog module whose wires were read."},
+            "instances": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {"type": "string", "minLength": 1},
+              "description": "For each die id, the path of its instance below top."
+            },
+            "defines": {
+              "type": "array",
+              "items": {"type": "string", "minLength": 1},
+              "description": "The Verilog defines given, NAME or NAME=VALUE, sorted. An empty list states that none were given."
+            },
+            "files": {
+              "type": "array",
+              "minItems": 1,
+              "description": "Every file the simulator's compiler read, included ones too.",
+              "items": {
+                "type": "object",
+                "required": ["path", "sha256"],
+                "additionalProperties": false,
+                "properties": {
+                  "path": {"$ref": "#/definitions/system_relative_path"},
+                  "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])"}
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

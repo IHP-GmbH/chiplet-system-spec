@@ -26,5 +26,5 @@ authors:
     affiliation: "IHP - Leibniz-Institut für innovative Mikroelektronik, Frankfurt (Oder), Germany"
 repository-code: "https://github.com/IHP-GmbH/chiplet-system-spec"
 license: Apache-2.0
-version: "1.46.0"
+version: "1.47.0"
 date-released: "2027-01-08"

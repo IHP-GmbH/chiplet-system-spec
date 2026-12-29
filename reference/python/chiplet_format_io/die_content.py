@@ -49,7 +49,9 @@ The two digests, :func:`build_record_content_sha256` and
 :func:`contract_content_sha256`, hash the canonical JSON every signature in
 the flow hashes (:func:`canonical_json`). Changing any of the lists above is
 a new form name, never an edit in place: the shared-names golden pins them,
-and a signature records the form it was keyed under.
+and a signature records the form it was keyed under. The one exception is a
+``leave`` row for files that no record held before it: it moves no digest of an
+earlier record, so the name stays (docs/VERSION_POLICY.md, reader 1.47.0).
 
 Release 1.26.0 added this module, as ``die-content/v1``; release 1.27.0
 made it ``die-content/v2``, adding the digest map and the three canons.
@@ -166,6 +168,9 @@ BOUND_TABLE = (
     (BUILD_DIE, "klayout-drc/state_in.json", _LEAVE),
     (BUILD_DIE, "klayout-drc/state_out.json", _LEAVE),
     (BUILD_DIE, "klayout-drc/config.json", _LEAVE),
+    (BUILD_DIE, "chipletflow-seconddrc/state_in.json", _LEAVE),
+    (BUILD_DIE, "chipletflow-seconddrc/state_out.json", _LEAVE),
+    (BUILD_DIE, "chipletflow-seconddrc/config.json", _LEAVE),
     (BUILD_DIE, "klayout-density/state_in.json", _LEAVE),
     (BUILD_DIE, "klayout-density/state_out.json", _LEAVE),
     (BUILD_DIE, "klayout-density/config.json", _LEAVE),

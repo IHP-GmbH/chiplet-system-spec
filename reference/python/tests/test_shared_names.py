@@ -61,6 +61,8 @@ GOLDEN = {
                            "view_xor", "design_cdl", "deck_tree_at_build"),
         "CHECKS_VERSION_NOT_CHECKED": "1.1",
         "CHECKS_VERSIONS": ("1.0", "1.1"),
+        "CHECKS_VERSION_DRC_EXTRA": "1.2",
+        "CHECKS_VERSIONS_WITH_DRC_EXTRA": ("1.0", "1.1", "1.2"),
         "PASS": "pass",
         "NOT_NEEDED": "not_needed",
         "FAIL": "fail",
@@ -74,17 +76,25 @@ GOLDEN = {
                             "sg13g2.lvs"),),
             "gf180mcuD": (("e49f13a03fc3a0b53a3eb554b28c4206ec31a48de10d67b149c86b851f8e21b0",
                            "gf180mcu.lvs"),),
+            "ihp-sg13cmos5l": (("c113951b56e312f532ec6ff9ca094b65a8601bb8a476cfacb51a229b65a039e9",
+                                "sg13cmos5l.lvs"),),
         }),
         "NO_PORT_LABEL_CHECK": "no_port_label_check",
         "PORTS_NOT_CHECKED": MappingProxyType({
             "e49f13a03fc3a0b53a3eb554b28c4206ec31a48de10d67b149c86b851f8e21b0": "no_port_label_check",
         }),
         "DRC_PARTS": ("drc", "density", "antenna"),
+        "DRC_PARTS_IF_RECORDED": ("drc_extra",),
+        "NO_SECOND_FILE": MappingProxyType({
+            "gf180mcuD": "gf180mcu.drc includes every rule file of its rule_decks folder but density.drc "
+                         "and antenna.drc, which are checks of their own",
+        }),
         "DRC_RUNSETS": MappingProxyType({
             "ihp-sg13g2": MappingProxyType({
                 "drc": "ihp-sg13g2/libs.tech/klayout/tech/drc/ihp-sg13g2.drc",
                 "density": "ihp-sg13g2/libs.tech/klayout/tech/drc/rule_decks/density.drc",
                 "antenna": "ihp-sg13g2/libs.tech/klayout/tech/drc/rule_decks/antenna.drc",
+                "drc_extra": "ihp-sg13g2/libs.tech/klayout/tech/drc/rule_decks/sg13g2_maximal.drc",
             }),
             "gf180mcuD": MappingProxyType({
                 "drc": "gf180mcuD/libs.tech/klayout/tech/drc/gf180mcu.drc",
@@ -95,6 +105,8 @@ GOLDEN = {
                 "drc": "ihp-sg13cmos5l/libs.tech/klayout/tech/drc/ihp-sg13cmos5l.drc",
                 "density": "ihp-sg13cmos5l/libs.tech/klayout/tech/drc/rule_decks/density.drc",
                 "antenna": "ihp-sg13cmos5l/libs.tech/klayout/tech/drc/rule_decks/antenna.drc",
+                "drc_extra": "ihp-sg13cmos5l/libs.tech/klayout/tech/drc/rule_decks/"
+                             "sg13cmos5l_maximal.drc",
             }),
         }),
         "DRC_THREADS": MappingProxyType({"ihp-sg13g2": "threads", "gf180mcuD": "thr",
@@ -104,6 +116,8 @@ GOLDEN = {
                 "drc": MappingProxyType({"no_recommended": (True,), "run_mode": ("deep", "flat")}),
                 "density": MappingProxyType({}),
                 "antenna": MappingProxyType({}),
+                "drc_extra": MappingProxyType({"no_recommended": (True,),
+                                               "run_mode": ("deep", "flat")}),
             }),
             "gf180mcuD": MappingProxyType({
                 "drc": MappingProxyType({"feol": (True,), "beol": (True,), "dummy": (True,),
@@ -116,17 +130,21 @@ GOLDEN = {
                 "drc": MappingProxyType({"no_recommended": (True,), "run_mode": ("deep", "flat")}),
                 "density": MappingProxyType({}),
                 "antenna": MappingProxyType({}),
+                "drc_extra": MappingProxyType({"no_recommended": (True,),
+                                               "run_mode": ("deep", "flat")}),
             }),
         }),
         "DRC_REQUIRED": MappingProxyType({
-            "ihp-sg13g2": MappingProxyType({"drc": (), "density": (), "antenna": ()}),
+            "ihp-sg13g2": MappingProxyType({"drc": (), "density": (), "antenna": (),
+                                            "drc_extra": ()}),
             "gf180mcuD": MappingProxyType({
                 "drc": ("feol", "beol", "dummy", "dummy_no_sub_prev", "offgrid", "conn_drc", "wedge",
                         "run_mode"),
                 "density": ("run_mode",),
                 "antenna": ("run_mode",),
             }),
-            "ihp-sg13cmos5l": MappingProxyType({"drc": ("run_mode",), "density": (), "antenna": ()}),
+            "ihp-sg13cmos5l": MappingProxyType({"drc": ("run_mode",), "density": (), "antenna": (),
+                                                "drc_extra": ()}),
         }),
         "DRC_FLOW_RUNSETS": MappingProxyType({
             "ihp-sg13g2": MappingProxyType({
@@ -168,6 +186,7 @@ GOLDEN = {
                           "lvs_view_not_counted", "lvs_deck_not_official", "lvs_run_check",
                           "lvs_differs"),
         "NOT_CHECKED_TOKEN": "not_checked",
+        "NOT_RUN_TOKEN": "not_run",
         "LVS_FACT": "lvs",
         "LVS_SOURCE_FACT": "lvs_source",
         "LVS_VIEW_FACT": "lvs_view",
@@ -305,6 +324,9 @@ GOLDEN = {
             ("build-die", "klayout-drc/state_in.json", "leave"),
             ("build-die", "klayout-drc/state_out.json", "leave"),
             ("build-die", "klayout-drc/config.json", "leave"),
+            ("build-die", "chipletflow-seconddrc/state_in.json", "leave"),
+            ("build-die", "chipletflow-seconddrc/state_out.json", "leave"),
+            ("build-die", "chipletflow-seconddrc/config.json", "leave"),
             ("build-die", "klayout-density/state_in.json", "leave"),
             ("build-die", "klayout-density/state_out.json", "leave"),
             ("build-die", "klayout-density/config.json", "leave"),
@@ -494,9 +516,10 @@ def test_every_pdk_with_runsets_has_its_thread_key_options_and_required_keys():
     pdks = set(names.DRC_RUNSETS)
     assert set(names.DRC_THREADS) == set(names.DRC_OPTIONS) == set(names.DRC_REQUIRED) == pdks
     for pdk in pdks:
-        assert tuple(names.DRC_RUNSETS[pdk]) == names.DRC_PARTS
-        assert tuple(names.DRC_OPTIONS[pdk]) == tuple(names.DRC_REQUIRED[pdk]) == names.DRC_PARTS
-        for part in names.DRC_PARTS:
+        parts = names.DRC_PARTS + (() if pdk in names.NO_SECOND_FILE else names.DRC_PARTS_IF_RECORDED)
+        assert tuple(names.DRC_RUNSETS[pdk]) == parts
+        assert tuple(names.DRC_OPTIONS[pdk]) == tuple(names.DRC_REQUIRED[pdk]) == parts
+        for part in parts:
             options = names.DRC_OPTIONS[pdk][part]
             assert set(names.DRC_REQUIRED[pdk][part]) <= set(options)
             assert names.DRC_THREADS[pdk] not in options
@@ -511,13 +534,41 @@ def test_every_runset_sits_under_its_own_pdk_and_the_pdk_has_a_technology():
         assert {path.split("/")[0] for path in runsets.values()} == {pdk}
 
 
-def test_a_rule_file_only_a_flow_runs_is_no_check_a_build_record_must_state():
+def test_every_pdk_has_a_second_rule_file_or_says_why_not():
+    """Never both and never neither: a reader calls an absent count a gap for the one and not for the other."""
+    from chiplet_format_io import ready_die_names as names
+    assert not set(names.DRC_PARTS_IF_RECORDED) & set(names.DRC_PARTS)
+    for pdk, runsets in names.DRC_RUNSETS.items():
+        assert set(names.DRC_PARTS_IF_RECORDED) & set(runsets) == (
+            set() if pdk in names.NO_SECOND_FILE else set(names.DRC_PARTS_IF_RECORDED)), pdk
+    assert set(names.NO_SECOND_FILE) <= set(names.DRC_RUNSETS)
+    assert all(names.NO_SECOND_FILE.values())
+
+
+def test_a_reader_that_judges_the_first_parts_alone_refuses_a_block_of_version_1_2():
+    """A count that is not 0 is written under 1.2, which ``CHECKS_VERSIONS`` does not hold."""
+    from chiplet_format_io import ready_die_names as names
+    assert names.CHECKS_VERSION_DRC_EXTRA not in names.CHECKS_VERSIONS
+    assert names.CHECKS_VERSIONS_WITH_DRC_EXTRA == names.CHECKS_VERSIONS + (names.CHECKS_VERSION_DRC_EXTRA,)
+
+
+def test_a_check_that_was_not_run_is_a_gap_and_no_reason_to_refuse():
+    from chiplet_format_io import ready_die_names as names
+    assert names.NOT_RUN_TOKEN not in names.LEVEL1_TOKENS + (names.NOT_CHECKED_TOKEN,)
+
+
+def test_a_rule_file_a_flow_runs_is_no_check_a_build_record_must_state():
     from chiplet_format_io import ready_die_names as names
     assert set(names.DRC_FLOW_RUNSETS) == set(names.DRC_FLOW_OPTIONS) <= set(names.DRC_RUNSETS)
     for pdk, runsets in names.DRC_FLOW_RUNSETS.items():
         assert runsets and tuple(runsets) == tuple(names.DRC_FLOW_OPTIONS[pdk])
         assert not set(runsets) & set(names.DRC_PARTS)
-        assert not set(runsets.values()) & set(names.DRC_RUNSETS[pdk].values())
+        rows = names.DRC_RUNSETS[pdk]
+        assert not set(runsets.values()) & {rows[part] for part in names.DRC_PARTS}
+        # One file under two names: what a flow runs as maximal is what a record counts as drc_extra.
+        assert runsets["maximal"] == rows["drc_extra"]
+        assert all(set(values) <= set(names.DRC_OPTIONS[pdk]["drc_extra"][key])
+                   for key, values in names.DRC_FLOW_OPTIONS[pdk]["maximal"].items())
         assert {path.split("/")[0] for path in runsets.values()} == {pdk}
         for options in names.DRC_FLOW_OPTIONS[pdk].values():
             assert names.DRC_THREADS[pdk] not in options
@@ -525,7 +576,7 @@ def test_a_rule_file_only_a_flow_runs_is_no_check_a_build_record_must_state():
 
 
 def test_the_first_allowed_value_is_the_one_a_flow_runs_with():
-    """Only ``run_mode`` has a choice, on the IHP main files, and ``deep`` comes first."""
+    """Only ``run_mode`` has a choice, on the IHP main files and their second ones, and ``deep`` comes first."""
     from chiplet_format_io import ready_die_names as names
     rows = [(pdk, part, key, values)
             for table in (names.DRC_OPTIONS, names.DRC_FLOW_OPTIONS)
@@ -534,7 +585,7 @@ def test_the_first_allowed_value_is_the_one_a_flow_runs_with():
     assert {values[0] for _, _, key, values in rows if key != "run_mode"} == {True}
     assert {(pdk, part): values[0] for pdk, part, key, values in rows
             if key == "run_mode" and len(values) > 1} == {
-        ("ihp-sg13g2", "drc"): "deep", ("ihp-sg13cmos5l", "drc"): "deep"}
+        (pdk, part): "deep" for pdk in ("ihp-sg13g2", "ihp-sg13cmos5l") for part in ("drc", "drc_extra")}
 
 
 def test_a_not_checked_ports_row_names_an_official_deck_tree_and_is_no_level1_reason():

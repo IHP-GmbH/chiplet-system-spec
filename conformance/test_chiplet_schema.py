@@ -4,9 +4,9 @@
 
 Three things are proved here.
 
-1. The schema is well-formed draft-07 and the whole committed .chiplet corpus
-   (examples/ plus conformance/fixtures/) validates against it, except for the
-   four documents in DIVERGENCES below, which are pinned WITH a reason.
+1. The schema is well-formed draft-07 and every .chiplet file of the repository
+   validates against it, except for those in SCHEMA_NEGATIVE below, which are
+   pinned WITH a reason.
 2. Every closed key set and every closed vocabulary actually rejects: an unknown
    root key, an interposer.adapter that is a path, an unquoted format_version, an
    unknown component anchor, and the rest.
@@ -40,11 +40,15 @@ import chiplet_format_io as cfio  # noqa: E402
 CHIPLET_SCHEMA = json.loads(
     (SCHEMAS / "chiplet.schema.json").read_text(encoding="utf-8"))
 
-#: The complete .chiplet corpus committed in this repository.
+#: The files on which the schema and the reader are compared.
 CORPUS = sorted(EXAMPLES.glob("*.chiplet")) + sorted(FIXTURES.glob("*.chiplet"))
 
-#: Corpus documents the schema REFUSES, each with the reason. Everything else in
-#: the corpus must validate. Those the reader accepts are the deliberate
+#: Every .chiplet file of the repository, those in the subfolders of a test included.
+ALL_FILES = sorted(path for folder in (EXAMPLES, ROOT / "conformance", ROOT / "description")
+                   for path in folder.rglob("*.chiplet") if "build" not in path.relative_to(folder).parts)
+
+#: Files of conformance/fixtures the schema REFUSES, each with the reason. Every
+#: other file must validate. Those the reader accepts are the deliberate
 #: structure-vs-semantics divergences below; the reader refuses the rest as well.
 SCHEMA_NEGATIVE = {
     "v1_0_additive_unknown_key.chiplet": "an undeclared root key",
@@ -224,16 +228,18 @@ def test_component_metadata_stays_extensible():
 
 # --- (b) the whole committed corpus ----------------------------------------
 def test_every_committed_chiplet_validates_except_pinned_divergences():
-    assert CORPUS, "no .chiplet corpus found"
+    assert CORPUS and set(CORPUS) < set(ALL_FILES)
+    refused = {FIXTURES / name for name in SCHEMA_NEGATIVE}
+    assert refused < set(CORPUS)
     unexpected = []
-    for path in CORPUS:
+    for path in ALL_FILES:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        expected = path.name not in SCHEMA_NEGATIVE
+        expected = path not in refused
         ok = _valid(data)
         if ok != expected:
             detail = "; ".join(f"{list(e.path)}: {e.message}"
                                for e in _errors(data)[:3])
-            unexpected.append(f"{path.name}: schema={ok}, expected={expected} "
+            unexpected.append(f"{path.relative_to(ROOT)}: schema={ok}, expected={expected} "
                               f"({detail})")
     assert not unexpected, "\n".join(unexpected)
 
@@ -253,8 +259,8 @@ def test_all_blocks_fixture_exercises_every_root_key():
 
 
 def test_intermediate_metadata_block_validates():
-    # The KiCad GUI export shape: canonical files carry no _metadata, so no
-    # corpus document has one; the block still has to validate where it appears.
+    # The KiCad GUI export shape: the corpus holds no such file, and the block
+    # still has to validate where it appears.
     doc = copy.deepcopy(ALL_BLOCKS)
     doc["_metadata"] = {"frame": "pcb-bbox-corner", "finalize_required": True,
                         "finalizer": "hyp_to_gds.py --update-chiplet-file"}
