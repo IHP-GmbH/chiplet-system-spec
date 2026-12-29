@@ -11,7 +11,6 @@ carrier; the copy with nothing changed is the control.
 
 import copy
 import json
-import math
 import shutil
 import sys
 import warnings
@@ -23,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "reference" / "python"))
 
 from chiplet_format_io import technology_package as tp  # noqa: E402
+from chiplet_format_io import technology_package_assembly_rules as tpar  # noqa: E402
 from chiplet_format_io import technology_package_version as tpv  # noqa: E402
 
 FIXTURES = ROOT / "conformance" / "fixtures" / "technology_package"
@@ -94,75 +94,35 @@ def test_a_package_that_states_no_rules_has_none(tmp_path):
         assert tp.check_package(root).passes("A")
 
 
-def _with(change):
-    stated = copy.deepcopy(STATED)
-    change(stated)
-    return json.dumps(stated)
+CASES = json.loads((FIXTURES.parent / "assembly_rules_cases.json").read_text())
 
 
-NUMBER = " It must be a number larger than 0."
-WRONG_FILES = {
-    "invented rule": (_with(lambda f: f["rules"].update(ASM_h=1.0)),
-                      "states the rule ASM_h, which this tool does not know, so it could not be "
-                      "checked. Nothing was run. It knows ASM_b, ASM_e and ASM_g. Correct the "
-                      "name, or use a newer version of the tool."),
-    "invented rule described": (_with(lambda f: f["rule_descriptions"].update(ASM_h="x")),
-                                "states the rule ASM_h, which this tool does not know"),
-    "unknown key": (_with(lambda f: f.update(by_method={})),
-                    "has the key by_method, which this tool does not know. Nothing was run. The "
-                    "file may have description, version, rules and rule_descriptions."),
-    "zero": (_with(lambda f: f["rules"].update(ASM_b=0)), "states ASM_b as 0." + NUMBER),
-    "below zero": (_with(lambda f: f["rules"].update(ASM_e=-1.5)), "states ASM_e as -1.5." + NUMBER),
-    "text": (_with(lambda f: f["rules"].update(ASM_b="120")), 'states ASM_b as "120".' + NUMBER),
-    "true": (_with(lambda f: f["rules"].update(ASM_b=True)), "states ASM_b as true." + NUMBER),
-    "NaN": (_with(lambda f: f["rules"].update(ASM_g=math.nan)), "states ASM_g as NaN." + NUMBER),
-    "Infinity": (_with(lambda f: f["rules"].update(ASM_e=math.inf)),
-                 "states ASM_e as Infinity." + NUMBER),
-    "no distance": (_with(lambda f: f["rules"].pop("ASM_b")),
-                    "does not state ASM_b. An interposer's own file is used whole, and no value "
-                    "is taken from the ADK in its place. Add ASM_b."),
-    "no area": (_with(lambda f: f["rules"].pop("ASM_e")), "does not state ASM_e."),
-    "no pad distance": (_with(lambda f: f["rules"].pop("ASM_g")), "does not state ASM_g."),
-    "no rules": (_with(lambda f: f.pop("rules")), "has no object rules."),
-    "rules a list": (_with(lambda f: f.update(rules=[])), "has no object rules."),
-    "no version": (_with(lambda f: f.pop("version")), "missing required key: version"),
-    "another major": (_with(lambda f: f.update(version="1.0")), "unsupported version '1.0'"),
-    "no object": ("[]", "is not a JSON object."),
-    "no JSON": ("{", "cannot be read:"),
-}
+def test_the_cases_are_of_the_form_this_reader_reads():
+    assert CASES["form"] == tpar.SUPPORTED_ASSEMBLY_RULES_VERSION
 
 
-@pytest.mark.parametrize("case", WRONG_FILES)
-def test_a_wrong_file_is_refused_and_fails_set_a(kit, case):
-    text, words = WRONG_FILES[case]
-    (kit / RULES).write_text(text)
-    message_id, said = _refused(_rules, kit)
-    assert message_id == "PACKAGE_ASSEMBLY_RULES"
-    assert said.startswith(str(kit / RULES)) and words in said
-    report = tp.check_package(kit)
-    assert [(f.message_id, f.where, f.text) for f in report.findings["A"]] == [
-        ("PACKAGE_ASSEMBLY_RULES", "assembly_rules.path", said)]
-    assert report.passes("B") and report.passes("C")
-
-
-def test_the_pad_distance_may_be_missing_without_wire_bond_pads(kit):
-    (kit / RULES).write_text(_with(lambda f: f["rules"].pop("ASM_g")))
-    _edit(kit, external=None)
-    assert _rules(kit).values == {"ASM_b": 120.0, "ASM_e": 10000.0}
-
-
-def test_a_file_of_a_newer_form_is_read_with_a_warning_that_says_what_is_refused(kit):
-    (kit / RULES).write_text(_with(lambda f: f.update(version="0.4")))
+@pytest.mark.parametrize("case", CASES["cases"], ids=[case["name"] for case in CASES["cases"]])
+def test_a_file_is_read_or_refused_as_every_reader_does(kit, case):
+    """The cases other tools run on their own readers. A refusal also fails set A."""
+    path = kit / RULES
+    path.write_text(case["text"])
+    if not case.get("wire_bond_pads", True):
+        _edit(kit, external=None)
     seen = []
-    with pytest.warns(tp.ContractVersionWarning):
-        assert _rules(kit, on_warn=seen.append).values["ASM_b"] == 120.0
-    (text,) = seen
-    assert "version '0.4' is newer than the supported '0.3'" in text
-    assert text.endswith("; anything in it that this version does not know is refused")
-    (kit / RULES).write_text(_with(lambda f: (f.update(version="0.4"), f["rules"].update(ASM_h=1))))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        assert "ASM_h" in _refused(_rules, kit)[1]
+        if "values" in case:
+            assert _rules(kit, on_warn=seen.append).values == case["values"]
+            assert "PACKAGE_ASSEMBLY_RULES" not in [
+                f.message_id for f in tp.check_package(kit).findings["A"]]
+        else:
+            message_id, said = _refused(_rules, kit, on_warn=seen.append)
+            assert message_id == "PACKAGE_ASSEMBLY_RULES" and said.startswith(str(path))
+            if case["refused"] is not None:
+                assert said == f"{path}{case['refused']}"
+            assert [(f.message_id, f.where, f.text) for f in tp.check_package(kit).findings["A"]] == [
+                ("PACKAGE_ASSEMBLY_RULES", "assembly_rules.path", said)]
+    assert seen == ([f"{path}: {case['warned']}"] if "warned" in case else [])
 
 
 @pytest.mark.parametrize("raw, message_id", [
