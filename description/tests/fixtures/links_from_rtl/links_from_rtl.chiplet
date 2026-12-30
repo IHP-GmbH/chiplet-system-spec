@@ -1,0 +1,30 @@
+# Written by links-from-rtl; do not edit. The links are those of top.
+format_version: "1.1"
+_metadata:
+  taken_from:
+    tool: "links-from-rtl"
+    tool_version: "draft"
+    simulator: "Icarus Verilog version 12.0 (stable) ()"
+    top: "top"
+    instances: {"U1": "u_1", "U2": "u_2"}
+    defines: []
+    files:
+      - {"path": "two_die.v", "sha256": "6e18c5dae6360fa109819e551c32eec5a1ea525f08655648dee48428363a52c4"}
+  finalize_required: true
+assembly:
+  name: two_die
+  description: "Driver and echo on a carrier"
+  units: um
+interposer:
+  adapter: intm4tm2
+system:
+  carrier: {technology: intm4tm2, top_cell: CF_CARRIER, size: [2000, 3200]}
+  dies:
+    - {id: U1, die: dies/DRIVER, at: [1000, 2200], rotation: 0, method: cupillar_opt1, thickness: 750}
+    - {id: U2, die: dies/ECHO, at: [1000, 1000], rotation: 180, method: cupillar_opt1, thickness: 750}
+  links:
+    - {a: U1.d2d_f0, b: U2.d2d_f2}
+    - {a: U1.d2d_f1, b: U2.d2d_f1}
+    - {a: U1.d2d_f2, b: U2.d2d_f0}
+    - {a: U1.d2d_r0, b: U2.d2d_r0}
+    - {a: U1.d2d_r1, b: U2.d2d_r1}

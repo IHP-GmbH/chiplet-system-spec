@@ -9,7 +9,8 @@ that differs. Ports are named as the die serves them (``U1.d2d_f3``), not by
 pad. The comparison is of the systems, not of the text: two files that write
 the same connections as a bus and as links are equal. The file is read as a
 sheet base (:attr:`~.plan.Plan.sheet_base_refusals`), so one whose links are not
-drawn yet reports each port as not connected; the reference must be whole.
+drawn yet reports each port as not connected; the reference must be whole, but for
+the ``links`` scope.
 
 The scope says what else must be equal. ``system`` (the default) elaborates
 both files: everything outside the netlist (the dies, their placement, the
@@ -28,6 +29,22 @@ and the voltage drop limit of a rail (format 1.8), which route nothing, so a cla
 ``packaging-flow place``, or not placed yet, equals the reference it was drawn
 from when it connects the same pins and its rails state the same requirements
 (the sheet shows none; a re-import carries the file's own).
+``links`` compares only which die pads are joined: the die set, and each signal
+net that joins pads of two or more die ports. The reference may leave out rails,
+external pads and the ports on no link, as one taken from the simulation's own
+top does, which knows no rail, outside pad, name or volts: a port it does not
+account for is on no net. Net names, rails, external pads, a port on a net of its
+own and the terminals of carrier devices are left out. Pads are compared by name,
+so the dies of both files must name their pads alike. A signal pad put on a rail is
+refused when the file is read, and a reference with no such net is refused too,
+since no link would be compared.
+Two die ports that only carrier devices join are refused in either file: a pair
+exchanged behind a device would not be seen here. Devices are followed over signal
+nets and over a rail that only devices are on and that reaches no external pad; two
+pull-ups to such a rail are refused too. Any other rail is a supply and is not
+followed; :func:`links_not_compared` names the ports that reach one through a
+device, where there are two or more. What a device does between its terminals is
+not read.
 
 :func:`net_changes` lists a sheet against its source file as nets only, one
 :class:`NetChange` per net name that differs: one the sheet adds, one it
@@ -43,13 +60,14 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import (TYPE_CHECKING, Callable, Dict, FrozenSet, Iterator, List, Mapping, Optional,
+from typing import (TYPE_CHECKING, Callable, Dict, FrozenSet, Iterable, Iterator, List, Mapping, Optional,
                     Tuple, Union, TypeVar)
 
 from .._cfio import cfio
 from ..elaborate import elaborate
 from .document import Source, SourceError, check_text, entry_text, read_source
 from .elaborate import Resolver, build, with_entry_refusals
+from .items import Finding
 from .plan import Plan, planned_nets
 from .plan_entries import PackageDevices, filled_entries
 from .rail_requirement import RailRequirement
@@ -60,14 +78,28 @@ if TYPE_CHECKING:
     from .patch import Patch
 
 __all__ = ["CompositionChange", "NetChange", "NetDifference", "SCOPES", "SheetImport",
-           "compare_nets", "composition_changes", "import_changes", "net_changes"]
+           "compare_nets", "composition_changes", "import_changes",
+           "links_not_compared", "net_changes"]
 
 Terminal = Tuple[str, str]
 Nets = Dict[str, Tuple[str, FrozenSet[Terminal]]]
 Say = Callable[[str, str, str], None]
 _Part = TypeVar("_Part")
 #: What :func:`compare_nets` may compare, the default first.
-SCOPES = ("system", "connections")
+SCOPES = ("system", "connections", "links")
+#: Said of a reference in the ``links`` scope that has no link: a file with none
+#: either would be equal, and no link would have been compared.
+NO_LINK = ("this reference has no signal link between two die ports, so there are no links to "
+           "compare; write them under system.links, or name another reference")
+#: Said in the ``links`` scope of die ports that only carrier devices join.
+THROUGH_DEVICE = ("{ports} are joined through {devices} on the carrier, not by metal routing alone. "
+                  "The links scope does not follow carrier devices, so it cannot tell which of these "
+                  "ports are linked. Compare the whole design instead, with a full reference in the "
+                  "connections scope.")
+#: Said by :func:`links_not_compared` of the die ports that reach a supply through devices.
+AT_A_SUPPLY = ("Not compared: {ports} each reach a supply ({rails}) through a device on the carrier. "
+               "If two of them are meant to be linked there, compare the whole design in the "
+               "connections scope.")
 #: Top-level keys of an elaborated system the comparison leaves out.
 LEFT_OUT = ("netlist", "_metadata")
 
@@ -78,10 +110,10 @@ class NetDifference:
 
     ``code`` is one of ``system_differs`` (a top-level key), ``component_differs``,
     ``die_differs`` (an instance the other file lacks or serves from another
-    die; connections scope), ``device_differs`` (a carrier device the other
+    die; connections and links scopes), ``device_differs`` (a carrier device the other
     file lacks, or states another device or value for; connections scope),
     ``named_otherwise`` (the same ports, another net
-    name), ``class_differs`` (the net's class, or a rail's volts or routing
+    name; not in the links scope), ``class_differs`` (the net's class, or a rail's volts or routing
     requirement),
     ``external_differs`` (another count of external pads on the net;
     connections scope), ``joined_otherwise`` (a net the reference does not
@@ -241,20 +273,95 @@ def _connections(path: Readable, *, sheet_base: bool = False, unwired: bool = Fa
                  requirements=requirements, reach=reach)
 
 
+def _die_ports(side: _Side, terms: Iterable[Terminal]) -> FrozenSet[str]:
+    return frozenset(f"{term[0]}.{side.ports[term]}" for term in terms if term[0] in side.dies)
+
+
+def _listed(names: Iterable[str]) -> str:
+    """The names sorted, as a sentence lists them: ``C1, C2 and T1``."""
+    *most, last = sorted(names)
+    return f"{', '.join(most)} and {last}" if most else last
+
+
+def _is_supply(side: _Side, name: str) -> bool:
+    """Whether ``name`` is a rail with a die port or an external pad. A rail with
+    neither is a node between devices, written so since a link has two ends."""
+    net_class, terms = side.nets[name]
+    return net_class != "signal" and bool(_die_ports(side, terms) or side.reach.get(name))
+
+
+def _device_groups(side: _Side) -> List[Tuple[FrozenSet[str], FrozenSet[Terminal]]]:
+    """The devices and the die pads of each group of nets that carrier devices
+    join, supplies not followed."""
+    groups: List[Tuple[FrozenSet[str], FrozenSet[Terminal]]] = []
+    for name, (_, terms) in side.nets.items():
+        devices = frozenset(term[0] for term in terms if term[0] in side.devices)
+        if not devices or _is_supply(side, name):
+            continue
+        pads = frozenset(term for term in terms if term[0] in side.dies)
+        for group in [group for group in groups if devices & group[0]]:
+            groups.remove(group)
+            devices, pads = devices | group[0], pads | group[1]
+        groups.append((devices, pads))
+    return groups
+
+
+def links_not_compared(path: Readable, *,
+                       devices: Optional[PackageDevices] = None) -> Optional[str]:
+    """What the ``links`` scope of :func:`compare_nets` cannot see in the file at
+    ``path``, a compared file or its reference: the signal ports that reach a supply
+    through carrier devices, in one sentence, or None with fewer than two. It is no
+    difference: pull-ups look so too."""
+    side = _connections(path, unwired=True, devices=devices)
+    ports, rails = set(), set()
+    for ids, pads in _device_groups(side):
+        at = {name for name, (_, terms) in side.nets.items()
+              if _is_supply(side, name) and ids & {term[0] for term in terms}}
+        if at and pads:
+            ports |= _die_ports(side, pads)
+            rails |= at
+    if len(ports) < 2:
+        return None
+    return AT_A_SUPPLY.format(ports=_listed(ports), rails=_listed(rails))
+
+
+def _links(path: Union[str, Path], side: _Side) -> _Side:
+    """``side`` with only the signal nets that join pads of two or more die
+    ports, each as its die pads, and its dies; nothing else. Refused where
+    carrier devices join two die ports, supplies not followed."""
+    refused = [Finding(0, THROUGH_DEVICE.format(ports=_listed(ports), devices=_listed(devices)),
+                       code="link_through_device")
+               for devices, pads in _device_groups(side)
+               if len(ports := _die_ports(side, pads)) > 1]
+    if refused:
+        raise SourceError(path, refused)
+    nets = {name: (net_class, frozenset(term for term in terms if term[0] in side.dies))
+            for name, (net_class, terms) in side.nets.items()
+            if net_class == "signal" and len(_die_ports(side, terms)) > 1}
+    return _Side(nets, side.ports, dies=side.dies)
+
+
 def compare_nets(path: Union[str, Path], reference: Union[str, Path],
                  resolver: Optional[Resolver], *, scope: str = "system",
                  devices: Optional[PackageDevices] = None) -> Tuple[NetDifference, ...]:
     """How ``path`` differs from ``reference`` in ``scope`` (one of
     :data:`SCOPES`), one difference each; none when it connects what the
     reference connects. Either file failing to read raises its
-    :class:`SourceError`. The ``connections`` scope elaborates nothing, so
-    its ``resolver`` may be None. A file with carrier devices is read with
-    ``devices``, its package's, and refused without."""
+    :class:`SourceError`, and so does a reference without a link in the ``links``
+    scope (``reference_joins_nothing``) and, there, die ports that only carrier
+    devices join in either file (``link_through_device``). The ``connections`` and
+    ``links`` scopes elaborate nothing, so their ``resolver`` may be None. A file with
+    carrier devices is read with ``devices``, its package's, and refused without."""
     if scope not in SCOPES:
         raise ValueError(f"scope {scope!r} is not one of {', '.join(SCOPES)}")
     if scope == "connections":
         got, ref = (_connections(path, sheet_base=True, devices=devices),
                     _connections(reference, devices=devices))
+    elif scope == "links":
+        got, ref = (_links(path, _connections(path, sheet_base=True, devices=devices)),
+                    _links(reference, _connections(reference, unwired=True, devices=devices)))
+        if not ref.nets:
+            raise SourceError(reference, [Finding(0, NO_LINK, code="reference_joins_nothing")])
     else:
         got, ref = (_elaborated(path, resolver, sheet_base=True, devices=devices),
                     _elaborated(reference, resolver, devices=devices))
@@ -264,22 +371,25 @@ def compare_nets(path: Union[str, Path], reference: Union[str, Path],
         return f"{term[0]}.{ports.get(term, term[1])}"
 
     def joined(terms) -> str:
-        names = sorted({word(t) for t in terms})
-        return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]
+        return _listed({word(t) for t in terms})
 
     found: List[NetDifference] = []
 
     def say(code: str, subject: str, message: str) -> None:
         found.append(NetDifference(code, subject, message))
 
-    if scope == "connections":
+    matched = None
+    if scope == "system":
+        _compare_system(got.doc, ref.doc, say)
+    else:       # a side in the links scope has no device, rail or external pad to differ in
         _compare_parts(got.dies, ref.dies, "die_differs", _die_words, "instance ", say)
         _compare_parts(got.devices, ref.devices, "device_differs", _device_words, "", say)
         matched = _connections_matched(got, ref, say)
-    else:
-        _compare_system(got.doc, ref.doc, say)
-        matched = None
-    _compare_netlists(got.nets, ref.nets, word, joined, say, matched)
+    # In the links scope a die pad alone or only on an external pad is left out, not unconnected.
+    unjoined = "joins no other die port" if scope == "links" else "is not connected"
+    _compare_netlists(got.nets, ref.nets, word, joined, say, matched, unjoined)
+    if scope == "links":        # this scope leaves net names out
+        return tuple(d for d in found if d.code != "named_otherwise")
     return tuple(found)
 
 
@@ -519,7 +629,8 @@ def _pads(count: int) -> str:
 
 def _compare_netlists(got: Nets, ref: Nets, word: Callable[[Terminal], str],
                       joined: Callable, say: Say,
-                      matched: Optional[Callable[[str, str], None]]) -> None:
+                      matched: Optional[Callable[[str, str], None]],
+                      unjoined: str) -> None:
     ref_by_terms = {terms: name for name, (_, terms) in ref.items()}
     matched_got, matched_ref = set(), set()
     for name, (cls, terms) in sorted(got.items()):
@@ -543,7 +654,7 @@ def _compare_netlists(got: Nets, ref: Nets, word: Callable[[Terminal], str],
     def in_reference(term: Terminal) -> str:
         net = ref_of.get(term)
         if net is None:
-            return f"{word(term)} is not connected"
+            return f"{word(term)} {unjoined}"
         peers = ref[net][1] - {term}
         return f"{word(term)} joins {joined(peers)} on {net}" if peers else \
             f"{word(term)} is alone on {net}"
@@ -559,6 +670,6 @@ def _compare_netlists(got: Nets, ref: Nets, word: Callable[[Terminal], str],
                 continue        # reported with the file's net it is on
             peers = ref[name][1] - {term}
             say("not_connected", word(term),
-                f"{word(term)} is not connected; the reference joins it to {joined(peers)} "
+                f"{word(term)} {unjoined}; the reference joins it to {joined(peers)} "
                 f"on {name}" if peers else
-                f"{word(term)} is not connected; the reference has it alone on {name}")
+                f"{word(term)} {unjoined}; the reference has it alone on {name}")
