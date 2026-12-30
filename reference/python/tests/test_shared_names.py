@@ -75,13 +75,16 @@ GOLDEN = {
             "ihp-sg13g2": (("873c60eb53ffd5f5a7ab3e9fd755b31af21c9e38269588ed5454bf81f6c3f28b",
                             "sg13g2.lvs"),),
             "gf180mcuD": (("e49f13a03fc3a0b53a3eb554b28c4206ec31a48de10d67b149c86b851f8e21b0",
-                           "gf180mcu.lvs"),),
+                           "gf180mcu.lvs"),
+                          ("56f55fda31bc915102d5d463ae8d6ceb79110d5abee0b3afd379e81835ee838d",
+                           "gf180mcu.lvs")),
             "ihp-sg13cmos5l": (("c113951b56e312f532ec6ff9ca094b65a8601bb8a476cfacb51a229b65a039e9",
                                 "sg13cmos5l.lvs"),),
         }),
         "NO_PORT_LABEL_CHECK": "no_port_label_check",
         "PORTS_NOT_CHECKED": MappingProxyType({
             "e49f13a03fc3a0b53a3eb554b28c4206ec31a48de10d67b149c86b851f8e21b0": "no_port_label_check",
+            "56f55fda31bc915102d5d463ae8d6ceb79110d5abee0b3afd379e81835ee838d": "no_port_label_check",
         }),
         "DRC_PARTS": ("drc", "density", "antenna"),
         "DRC_PARTS_IF_RECORDED": ("drc_extra",),
@@ -586,6 +589,15 @@ def test_the_first_allowed_value_is_the_one_a_flow_runs_with():
     assert {(pdk, part): values[0] for pdk, part, key, values in rows
             if key == "run_mode" and len(values) > 1} == {
         (pdk, part): "deep" for pdk in ("ihp-sg13g2", "ihp-sg13cmos5l") for part in ("drc", "drc_extra")}
+
+
+def test_both_gf180mcud_deck_trees_name_the_same_script_and_ports_entry():
+    """The PDK's own folder, and the one without its test data."""
+    from chiplet_format_io import ready_die_names as names
+    rows = names.LVS_DECK_TREES["gf180mcuD"]
+    assert len({digest for digest, _ in rows}) == 2
+    assert {script for _, script in rows} == {"gf180mcu.lvs"}
+    assert {names.PORTS_NOT_CHECKED.get(digest) for digest, _ in rows} == {names.NO_PORT_LABEL_CHECK}
 
 
 def test_a_not_checked_ports_row_names_an_official_deck_tree_and_is_no_level1_reason():

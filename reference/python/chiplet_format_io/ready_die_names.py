@@ -176,14 +176,20 @@ XOR_ERROR = "error"
 
 #: The LVS deck trees whose verdicts count, per PDK name: each row is the digest
 #: of the directory holding the deck script, as the LVS step records it in
-#: ``deck-tree.json``, and the script's file name in it. A row is added only when
-#: a PDK release changes the deck. The ihp-sg13cmos5l row is the deck of
-#: IHP-Open-PDK commit cc9afba5.
+#: ``deck-tree.json``, and the script's file name in it. A row is added for a
+#: new PDK, when a PDK release changes the deck, or when a tool ships the same
+#: deck in another set of files; a deck of :data:`PORTS_NOT_CHECKED` needs its
+#: entry there per row. The two gf180mcuD rows are one deck: the first is the
+#: PDK's own directory, the second the one the adk-tools image ships, without
+#: the ``testing`` folder, which the deck does not read. The ihp-sg13cmos5l row
+#: is the deck of IHP-Open-PDK commit cc9afba5.
 LVS_DECK_TREES = MappingProxyType({
     "ihp-sg13g2": (("873c60eb53ffd5f5a7ab3e9fd755b31af21c9e38269588ed5454bf81f6c3f28b",
                     "sg13g2.lvs"),),
     "gf180mcuD": (("e49f13a03fc3a0b53a3eb554b28c4206ec31a48de10d67b149c86b851f8e21b0",
-                   "gf180mcu.lvs"),),
+                   "gf180mcu.lvs"),
+                  ("56f55fda31bc915102d5d463ae8d6ceb79110d5abee0b3afd379e81835ee838d",
+                   "gf180mcu.lvs")),
     "ihp-sg13cmos5l": (("c113951b56e312f532ec6ff9ca094b65a8601bb8a476cfacb51a229b65a039e9",
                         "sg13cmos5l.lvs"),),
 })
@@ -194,6 +200,7 @@ LVS_DECK_TREES = MappingProxyType({
 NO_PORT_LABEL_CHECK = "no_port_label_check"
 PORTS_NOT_CHECKED = MappingProxyType({
     "e49f13a03fc3a0b53a3eb554b28c4206ec31a48de10d67b149c86b851f8e21b0": NO_PORT_LABEL_CHECK,
+    "56f55fda31bc915102d5d463ae8d6ceb79110d5abee0b3afd379e81835ee838d": NO_PORT_LABEL_CHECK,
 })
 
 

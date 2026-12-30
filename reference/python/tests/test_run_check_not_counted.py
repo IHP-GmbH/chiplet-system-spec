@@ -105,6 +105,7 @@ def _as_gate(lvs, version, ports_may_go_unchecked=False):
 # --- The cases -----------------------------------------------------------------
 
 GF180_TREE = LVS_DECK_TREES["gf180mcuD"][0][0]
+GF180_TREE_WITHOUT_TEST_DATA = LVS_DECK_TREES["gf180mcuD"][1][0]
 SG13G2_TREE = LVS_DECK_TREES["ihp-sg13g2"][0][0]
 ABSENT = object()
 VALUES = (PASS, NOT_NEEDED, FAIL, NOT_CHECKED, XOR_DIFFERS, XOR_TIMEOUT, None, True, 1,
@@ -227,6 +228,7 @@ def test_letting_ports_go_moves_the_gate_only_where_admission_lets_them_go():
 @pytest.mark.parametrize("version,tree,counts", [
     (CHECKS_VERSION_NOT_CHECKED, GF180_TREE, True),
     (CHECKS_VERSION_DRC_EXTRA, GF180_TREE, True),
+    (CHECKS_VERSION_NOT_CHECKED, GF180_TREE_WITHOUT_TEST_DATA, True),
     (CHECKS_VERSION_DRC_EXTRA, SG13G2_TREE, False),
     ("1.3", GF180_TREE, False),
     (CHECKS_VERSION, GF180_TREE, False),
