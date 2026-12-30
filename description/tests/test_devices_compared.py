@@ -10,7 +10,8 @@ import pytest
 
 from chiplet_system_description.model import Tie
 from chiplet_system_description.source import SourceError
-from chiplet_system_description.source.compare import SCOPES, compare_nets, links_not_compared
+from chiplet_system_description.source.compare import (SCOPES, compare_nets, die_links,
+                                                       links_not_compared)
 from chiplet_system_description.source.convert import (ConversionError, same_design,
                                                        source_from_system)
 from tests.source_dies import SOURCE, write_source
@@ -166,6 +167,23 @@ def test_the_links_scope_refuses_a_link_through_devices(tmp_path, at):
         _compared(tmp_path, files["got"], files["reference"], "links")
     assert no.value.path == str(tmp_path / at / "system.chiplet")
     assert [f.code for f in no.value.findings] == ["link_through_device"]
+
+
+def test_a_link_through_devices_is_refused_before_the_reference_is_read(tmp_path):
+    (tmp_path / "package").mkdir()
+    with pytest.raises(SourceError) as refused:
+        compare_nets(write_source(tmp_path / "got", THROUGH), tmp_path / "none.chiplet",
+                     Resolver(), scope="links", devices=_devices(tmp_path))
+    assert [f.code for f in refused.value.findings] == ["link_through_device"]
+
+
+def test_the_links_of_a_file_with_devices_are_those_between_dies(tmp_path):
+    (tmp_path / "package").mkdir()
+    devices = _devices(tmp_path)
+    assert die_links(write_source(tmp_path / "placed", PLACED), devices=devices) == {
+        frozenset({f"U1.{lane}", f"U2.{lane}"}) for lane in LANES}
+    with pytest.raises(SourceError, match="U1.CLK and U2.STATUS are joined through C2 and X1"):
+        die_links(write_source(tmp_path / "through", THROUGH), devices=devices)
 
 
 #: :data:`PLACED` without its bus, and the rows of the lanes but the first two as links.

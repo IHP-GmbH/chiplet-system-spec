@@ -9,10 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from chiplet_system_description.source.compare import compare_nets, links_not_compared
+from chiplet_system_description.source.compare import (_compare_links, compare_nets, die_links,
+                                                       links_not_compared)
 from chiplet_system_description.source.document import SourceError
 
-from tests.source_dies import SOURCE, write_source
+from tests.source_dies import DRIVER, ECHO, SOURCE, write_die, write_source
 from tests.test_compare_connections import BUS, LANES, UNPLACED, _codes
 
 #: The dies and the links of :data:`SOURCE`, each lane on its own row and with
@@ -67,31 +68,92 @@ def test_a_reference_the_tool_wrote_is_read_on_every_path(tmp_path):
     written = (folder / "links_from_rtl.chiplet").read_text(encoding="utf-8")
     assert hashlib.sha256((folder / "two_die.v").read_bytes()).hexdigest() in written
     assert _codes(_compare(tmp_path, SOURCE, reference=written)) == [
-        ("joined_otherwise", "d2d_f0_n"), ("joined_otherwise", "d2d_f2_n")]
+        ("joined_otherwise", "U1.d2d_f0"), ("joined_otherwise", "U1.d2d_f2")]
     assert _compare(tmp_path, _crossed(UNPLACED, "d2d_f0", "d2d_f2"), reference=written) == ()
     assert links_not_compared(write_source(tmp_path / "alone", written)) is None
 
 
 def test_two_exchanged_lanes_are_named_and_no_other(tmp_path):
     found = _compare(tmp_path, _crossed(UNPLACED, "d2d_f0", "d2d_f2"))
-    assert _codes(found) == [("joined_otherwise", "d2d_f0_n"), ("joined_otherwise", "d2d_f2_n")]
-    assert "U1.d2d_f0 and U2.d2d_f2" in found[0].message
-    assert "U1.d2d_f0 joins U2.d2d_f0" in found[0].message
+    assert [(d.code, d.subject, d.message) for d in found] == [
+        ("joined_otherwise", "U1.d2d_f0",
+         "U1.d2d_f0 joins U2.d2d_f2; the reference joins it to U2.d2d_f0"),
+        ("joined_otherwise", "U1.d2d_f2",
+         "U1.d2d_f2 joins U2.d2d_f0; the reference joins it to U2.d2d_f2")]
 
 
 def test_a_lane_the_reference_lacks_is_reported(tmp_path):
     found = _compare(tmp_path, UNPLACED, reference=_links_only(ROWS.split("\n", 1)[1]))
-    assert _codes(found) == [("joined_otherwise", "d2d_f0_n")]
+    assert [(d.code, d.message) for d in found] == [
+        ("joined_otherwise", "U1.d2d_f0 joins U2.d2d_f0; the reference joins it to no die pad")]
 
 
-def test_a_lane_the_file_lacks_is_reported_at_both_ends(tmp_path):
+def test_a_lane_the_file_lacks_is_reported_once(tmp_path):
     alone = F0_UNLINKED.replace("  alone:\n", "  alone:\n    - U1.d2d_f0\n    - U2.d2d_f0\n")
     assert alone.count("d2d_f0") == 2
     found = _compare(tmp_path, alone)
-    assert _codes(found) == [("not_connected", "U1.d2d_f0"), ("not_connected", "U2.d2d_f0")]
     # The pad may well reach an external pad, so it is not said to be unconnected.
-    assert found[0].message.startswith(
-        "U1.d2d_f0 joins no other die port; the reference joins it to U2.d2d_f0")
+    assert [(d.code, d.subject, d.message) for d in found] == [
+        ("not_connected", "U1.d2d_f0",
+         "U1.d2d_f0 joins no die pad; the reference joins it to U2.d2d_f0")]
+
+
+@pytest.mark.parametrize("text", [SOURCE, UNPLACED, _links_only()],
+                         ids=["placed", "unplaced", "links-only"])
+def test_the_links_of_a_file_are_the_ports_each_joins(tmp_path, text):
+    """No rail, no external pad and no port alone is among them."""
+    links = die_links(write_source(tmp_path / "file", text))
+    assert links == {frozenset({f"U1.{lane}", f"U2.{lane}"}) for lane in LANES}
+
+
+def test_a_port_of_several_pads_is_on_one_link(tmp_path):
+    """Its pads are on a net each. Which pad meets which is the pin tables' to say: a die
+    folder that numbers them the other way round, or names them otherwise, has the same links."""
+    path = write_source(tmp_path / "file", SOURCE)
+    turned = write_source(tmp_path / "turned", SOURCE)
+    for file, pads in ((path, ("W0", "W1")), (turned, ("W1", "W0"))):
+        for die, table in (("DRIVER", DRIVER), ("ECHO", ECHO)):
+            table = [row[:4] + (2,) if row[0] == "d2d_f0" else row for row in table]
+            folder = write_die(file.parent / "dies" / die, die, table)
+            if die == "DRIVER":
+                for name in ("pins.json", "die-contract.json"):
+                    text = (folder / name).read_text()
+                    for ordinal, pad in enumerate(pads):
+                        assert f"PAD_d2d_f0_{ordinal}" in text
+                        text = text.replace(f"PAD_d2d_f0_{ordinal}", pad)
+                    (folder / name).write_text(text)
+    assert die_links(path) == {frozenset({f"U1.{lane}", f"U2.{lane}"}) for lane in LANES}
+    assert compare_nets(path, turned, None, scope="connections") != ()
+    assert compare_nets(path, turned, None, scope="links") == ()
+
+
+def test_a_net_of_three_ports_is_said_as_one_and_in_the_order_of_the_names():
+    """No file can write such a net yet, so the rows are asked for directly."""
+    rows = []
+    _compare_links(frozenset(map(frozenset, (("B.D2", "A.D3", "C.D10"), ("A.D10", "B.D1"),
+                                             ("B.d1", "C.d1"), ("B.d01", "C.d01")))),
+                   frozenset({frozenset({"A.D3", "B.D2"})}), lambda *row: rows.append(row))
+    assert rows == [
+        ("joined_otherwise", "A.D3", "A.D3 joins B.D2 and C.D10; the reference joins it to B.D2"),
+        ("joined_otherwise", "A.D10",
+         "A.D10 joins B.D1; the reference joins it to no die pad"),
+        ("joined_otherwise", "B.D2", "B.D2 joins A.D3 and C.D10; the reference joins it to A.D3"),
+        ("joined_otherwise", "B.d01", "B.d01 joins C.d01; the reference joins it to no die pad"),
+        ("joined_otherwise", "B.d1", "B.d1 joins C.d1; the reference joins it to no die pad")]
+
+
+def test_links_that_differ_have_a_row_where_every_two_ports_are_joined_on_both_sides():
+    """Ports of several pads, joined two by two or all on one net; no file can write it yet."""
+    pairs = frozenset(map(frozenset, (("A.x", "B.x"), ("B.x", "C.x"), ("A.x", "C.x"))))
+    whole = frozenset({frozenset({"A.x", "B.x", "C.x"})})
+    for got, ref, said in (
+            (whole, pairs, "in the file one net joins A.x, B.x and C.x and no other die port; "
+             "in the reference none does"),
+            (pairs, whole, "in the reference one net joins A.x, B.x and C.x and no other die port; "
+             "in the file none does")):
+        rows = []
+        _compare_links(got, ref, lambda *row: rows.append(row))
+        assert rows == [("joined_otherwise", "A.x", said)]
 
 
 def test_another_die_is_still_a_difference(tmp_path):
