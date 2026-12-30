@@ -123,7 +123,7 @@ components:              # optional
 | `netlist` | NO | Object | Optional assembly netlist (see [Netlist](#netlist)) |
 | `flow` | NO | Object | Optional, opaque build/flow block (see [Flow](#flow)) |
 | `system` | NO | Object | Format 1.1. Makes the document a SOURCE, not an assembly (see [System](#system-format-11)) |
-| `_metadata` | NO | Object | Intermediate-file marker (see [Intermediate files](#intermediate-files-_metadata)) |
+| `_metadata` | NO | Object | Intermediate-file marker, and what a source was taken from (see [Intermediate files](#intermediate-files-_metadata)) |
 | `unplaced` | NO | Object | Format 1.3, sources only, written after `system`: the external entries no edge carries yet (see [Format 1.3: the unplaced source](#format-13-the-unplaced-source)) |
 | `requires_reader` | NO | String | Format 1.6, sources only: the lowest reader minor that reads the file, stamped with a carrier device entry (see [Format 1.6: carrier device entries](#format-16-carrier-device-entries)) |
 
@@ -561,6 +561,40 @@ carries the same marker for a different reason: its finalizer does not re-frame
 an assembly, it derives one. It is written `finalize_required: true`, a
 `finalizer` naming the elaborating tool, and no `frame` key, because every
 position in a source is in the canonical frame already.
+
+A tool may write a source whose `links` it read from another design, such as the
+Verilog top of a simulation, so that the interposer's links can be compared with
+it. It says in `_metadata.taken_from` which files it read, with a hash of each, so
+that a later comparison can tell whether they have changed. Such a
+reference is only compared, so it has `finalize_required: true` and no
+`finalizer`. The block is not needed to read the document, and a reader gives it
+no meaning.
+
+```yaml
+_metadata:
+  finalize_required: true
+  taken_from:
+    tool: links-from-rtl
+    top: top
+    instances: {U1: u_1, U2: u_2}
+    files:
+      - {path: rtl/driver.v, sha256: d5e4e15cf699bdc856e981143b790213aee714b81903c36dc22601d000fd666d}
+      - {path: rtl/echo.v, sha256: 6ff46da05bba0d7689800f053bd6fe6c423bf4307e890c5f75e77266c312bab5}
+      - {path: rtl/pairing.vh, sha256: 236a3f93ddb30c93ecfffa51b5b46d9e1ae186272b161e742f3a4ff1322f1f51}
+      - {path: rtl/top.v, sha256: 272dc81f6d867acca81ce7eb8fb7eb4d8476c8b7edb571611f1008587da90f19}
+```
+
+| Key | Required | Type | Content |
+|---|---|---|---|
+| `tool` | YES | String | The command that wrote the file |
+| `files` | YES | List | Every file the simulator's compiler read, included ones too, at least one. `path` is relative to the `.chiplet` file, never absolute, without `..` and `${`; `sha256` is 64 lowercase hexadecimal digits |
+| `tool_version` | NO | String | The version of the package the command is in; empty when it ran from a checkout that is not installed |
+| `simulator` | NO | String | The simulator's own first line about its version |
+| `top` | NO | String | The Verilog module whose wires were read |
+| `instances` | NO | Map | For each die id, the path of its instance below `top` |
+| `defines` | NO | List | The Verilog defines given, `NAME` or `NAME=VALUE`, sorted; empty when none were given |
+
+No other key is allowed in the block.
 
 ### Component Example
 

@@ -158,7 +158,9 @@ def test_a_schema_other_than_the_two_maps_to_no_writer(schema):
 
 
 #: Paths the fixtures do not carry, one per pattern they leave unexercised.
-EXTRA_PATHS = {dc.BUILD_DIE: ("64-chipletflow-bondpadlvs/cell-cdls/0/sg13g2_stdcell.cdl",)}
+EXTRA_PATHS = {dc.BUILD_DIE: ("64-chipletflow-bondpadlvs/cell-cdls/0/sg13g2_stdcell.cdl",
+                              "61-chipletflow-seconddrc/state_in.json", "61-chipletflow-seconddrc/state_out.json",
+                              "61-chipletflow-seconddrc/config.json")}
 
 
 def _matches(writer, path):
@@ -836,6 +838,53 @@ def test_the_walk_reaches_every_place_of_the_form():
     assert places >= {"out", "leave sha256", "leave path", "project raw sha256", "project path",
                       "project content_sha256", "keep path", "keep sha256", "canon", "anchor", "keep",
                       "replaced"}
+
+
+# -- the files of the second DRC step ----------------------------------------------
+
+SECOND_DRC = tuple(f"chipletflow-seconddrc/{name}.json" for name in ("state_in", "state_out", "config"))
+
+
+def _with_second_drc(record, digest):
+    """The record as the die flow writes it once it runs the PDK's second DRC file."""
+    record = copy.deepcopy(record)
+    record["bound"] += [{"path": f"61-{path}", "sha256": digest} for path in SECOND_DRC]
+    record["checks"]["drc_extra"] = copy.deepcopy(record["checks"]["drc"])
+    return record
+
+
+def test_one_die_built_twice_with_the_second_drc_file_gives_one_digest():
+    """The two state files name their run, so their digests differ from run to run."""
+    record, contract = pair("build-die")
+    first, second = (_with_second_drc(record, digit * 64) for digit in "ab")
+    assert first != second and digests(first, contract) == digests(second, contract)
+    assert not [row for row in dc.build_record_content(first)["bound"] if "seconddrc" in row["path"]]
+
+
+def test_the_second_count_stays_in_the_form():
+    record, contract = pair("build-die")
+    clean = _with_second_drc(record, "a" * 64)
+    assert dc.build_record_content(clean)["checks"]["drc_extra"]["input_sha256"] == "layout"
+    broken = copy.deepcopy(clean)
+    broken["checks"]["drc_extra"]["errors"] = 3
+    assert len({digests(each, contract) for each in (record, clean, broken)}) == 3
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+def test_the_rows_of_the_second_drc_step_move_no_record_without_it(writer, monkeypatch):
+    """The rows came in without a new form name, so a record from before them must key as it did."""
+    before = tuple(row for row in dc.BOUND_TABLE if row[1] not in SECOND_DRC)
+    assert len(dc.BOUND_TABLE) - len(before) == len(SECOND_DRC)
+    now = digests(*pair(writer))
+    monkeypatch.setattr(dc, "BOUND_TABLE", before)
+    assert digests(*pair(writer)) == now
+
+
+def test_without_the_rows_of_the_second_drc_step_one_die_built_twice_gives_two_digests(monkeypatch):
+    monkeypatch.setattr(dc, "BOUND_TABLE", tuple(row for row in dc.BOUND_TABLE if row[1] not in SECOND_DRC))
+    record, contract = pair("build-die")
+    first, second = (_with_second_drc(record, digit * 64) for digit in "ab")
+    assert digests(first, contract) != digests(second, contract)
 
 
 def test_a_leave_row_moved_to_an_unmatched_path_becomes_keep():
