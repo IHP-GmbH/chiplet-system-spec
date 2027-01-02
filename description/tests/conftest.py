@@ -152,7 +152,11 @@ WRONG_6V4 = FIXTURES_DIR / "wrong_6v4.chiplet"
 #: that build them point it here, and a clean checkout builds them without the PDK.
 INTERPOSER_PDK_FIXTURE = FIXTURES_DIR / "interposer_pdk"
 
-ROUTING_TECH = "ihp_sg13g2_intm4tm2"
+#: The live cases route on two metal layers. On one, neighbouring wires of these
+#: designs come closer at the pads than the metal rule allows, and the router
+#: refuses the layout; test_route_parity.py holds that answer.
+ROUTING_TECH = "ihp_sg13g2_intm4tm2_rdl2"
+ONE_LAYER_TECH = "ihp_sg13g2_intm4tm2"
 
 
 SIBLING_MARKER = "needs_sibling_sources"
@@ -245,10 +249,8 @@ def run_ipnr(*args: str, cwd: Optional[Path] = None) -> subprocess.CompletedProc
     )
 
 
-def route_report(chiplet: Path, work: Path) -> dict:
-    """Run bumps + route on ``chiplet`` and return the parsed route report."""
-    import json
-
+def run_route(chiplet: Path, work: Path, tech: str) -> subprocess.CompletedProcess:
+    """Run bumps + route on ``chiplet`` in ``tech``; the report is ``work/route.json``."""
     work.mkdir(parents=True, exist_ok=True)
     bumps = work / "bumps.json"
     r = run_ipnr(
@@ -257,14 +259,18 @@ def route_report(chiplet: Path, work: Path) -> dict:
         "--out", str(bumps),
     )
     assert r.returncode == 0, f"bumps failed:\n{r.stdout}\n{r.stderr}"
-    report = work / "route.json"
-    r = run_ipnr(
-        "route", "--chiplet", str(chiplet), "--tech", ROUTING_TECH,
+    return run_ipnr(
+        "route", "--chiplet", str(chiplet), "--tech", tech,
         "--bumps", str(bumps), "--work-dir", str(work),
-        "--out", str(work / "traces.json"), "--report", str(report),
+        "--out", str(work / "traces.json"), "--report", str(work / "route.json"),
     )
+
+
+def route_report(chiplet: Path, work: Path) -> dict:
+    """Route ``chiplet`` in ``ROUTING_TECH`` and return the parsed route report."""
+    r = run_route(chiplet, work, ROUTING_TECH)
     assert r.returncode == 0, f"route failed:\n{r.stdout}\n{r.stderr}"
-    return json.loads(report.read_text())
+    return json.loads((work / "route.json").read_text())
 
 
 @pytest.fixture()
