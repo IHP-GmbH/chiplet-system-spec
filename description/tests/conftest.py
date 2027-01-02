@@ -152,7 +152,11 @@ WRONG_6V4 = FIXTURES_DIR / "wrong_6v4.chiplet"
 #: that build them point it here, and a clean checkout builds them without the PDK.
 INTERPOSER_PDK_FIXTURE = FIXTURES_DIR / "interposer_pdk"
 
-ROUTING_TECH = "ihp_sg13g2_intm4tm2"
+#: What route_report routes in: two metal layers.
+ROUTING_TECH = "ihp_sg13g2_intm4tm2_rdl2"
+#: On one metal layer the wires of the two-die fixtures come closer at the pads
+#: than the metal rule allows, and the router refuses the layout.
+ONE_LAYER_TECH = "ihp_sg13g2_intm4tm2"
 
 
 SIBLING_MARKER = "needs_sibling_sources"
@@ -228,6 +232,13 @@ def openroad_bin() -> Optional[str]:
     return find_openroad()
 
 
+def require_openroad() -> None:
+    """Skip outside strict-live mode, or when no openroad binary is found."""
+    require_strict_live_gate()
+    if openroad_bin() is None:
+        pytest.skip("openroad binary not found")
+
+
 def interposer_pnr_importable() -> bool:
     try:
         import interposer_pnr  # noqa: F401
@@ -245,10 +256,8 @@ def run_ipnr(*args: str, cwd: Optional[Path] = None) -> subprocess.CompletedProc
     )
 
 
-def route_report(chiplet: Path, work: Path) -> dict:
-    """Run bumps + route on ``chiplet`` and return the parsed route report."""
-    import json
-
+def run_route(chiplet: Path, work: Path, tech: str) -> subprocess.CompletedProcess:
+    """Run bumps + route on ``chiplet`` in ``tech``; the report is ``work/route.json``."""
     work.mkdir(parents=True, exist_ok=True)
     bumps = work / "bumps.json"
     r = run_ipnr(
@@ -257,14 +266,18 @@ def route_report(chiplet: Path, work: Path) -> dict:
         "--out", str(bumps),
     )
     assert r.returncode == 0, f"bumps failed:\n{r.stdout}\n{r.stderr}"
-    report = work / "route.json"
-    r = run_ipnr(
-        "route", "--chiplet", str(chiplet), "--tech", ROUTING_TECH,
+    return run_ipnr(
+        "route", "--chiplet", str(chiplet), "--tech", tech,
         "--bumps", str(bumps), "--work-dir", str(work),
-        "--out", str(work / "traces.json"), "--report", str(report),
+        "--out", str(work / "traces.json"), "--report", str(work / "route.json"),
     )
+
+
+def route_report(chiplet: Path, work: Path) -> dict:
+    """Route ``chiplet`` in ``ROUTING_TECH`` and return the parsed route report."""
+    r = run_route(chiplet, work, ROUTING_TECH)
     assert r.returncode == 0, f"route failed:\n{r.stdout}\n{r.stderr}"
-    return json.loads(report.read_text())
+    return json.loads((work / "route.json").read_text())
 
 
 @pytest.fixture()
@@ -295,9 +308,7 @@ def _on_the_pdk_fixture(build_system):
 def golden_route_report():
     """One strict-live golden route run, shared by the typed-parity and
     blindness-linkage tests so neither burns a redundant OpenROAD run."""
-    require_strict_live_gate()
-    if openroad_bin() is None:
-        pytest.skip("openroad binary not found")
+    require_openroad()
     return route_report(
         GOLDEN_CHIPLET, PACKAGE_ROOT / "build" / "parity" / "golden_r2"
     )
