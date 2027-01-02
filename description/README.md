@@ -168,7 +168,7 @@ chiplet-system-description show --json --json-out show.json path/to/system.chipl
 chiplet-system-description show --json --package path/to/package path/to/system.chiplet   # a source with carrier device entries, read with its technology package
 INTERPOSER_PDK_ROOT=../../interposer python examples/two_die_ihp.py --out build/two_die_ihp.chiplet
 python -m pytest -q                     # Tier 1: hermetic, starts no tool
-HCDP_STRICT_LIVE=1 python -m pytest -m live_openroad   # the live cases alone
+HCDP_STRICT_LIVE=1 python -m pytest -m live_openroad   # the live cases alone; interposer-pnr v2026.11.4 or later
 HCDP_STRICT_LIVE=1 scripts/checkpoint.sh   # Tier 2: strict-live route parity
 ```
 

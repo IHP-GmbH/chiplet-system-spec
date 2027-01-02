@@ -3,7 +3,8 @@
 """Tier 2 route parity: the same real interposer-pnr pipeline on
 the golden and on the emitted .chiplet must agree on the routed/failed
 accounting. The golden run is the answer key; absolute counts are never pinned
-in this repo. Strict-live only (needs OpenROAD)."""
+in this repo. One case holds the router's refusal of the golden design on one
+metal layer. Strict-live only (needs OpenROAD)."""
 from __future__ import annotations
 
 import pytest
@@ -14,8 +15,7 @@ from tests.conftest import (
     GOLDEN_CHIPLET,
     ONE_LAYER_TECH,
     WRONG_6V4,
-    openroad_bin,
-    require_strict_live_gate,
+    require_openroad,
     route_report,
     run_route,
 )
@@ -34,9 +34,7 @@ def _parity_tuple(report: dict):
 
 @pytest.fixture(scope="module")
 def golden_report():
-    require_strict_live_gate()
-    if openroad_bin() is None:
-        pytest.skip("openroad binary not found")
+    require_openroad()
     return route_report(GOLDEN_CHIPLET, conftest.PACKAGE_ROOT / "build" / "parity" / "golden")
 
 
@@ -61,9 +59,7 @@ def test_parity_oracle_rejects_wrong_6v4(golden_report):
 def test_one_layer_route_is_refused_for_its_gaps():
     """On one metal layer the golden design has wires closer than the metal rule
     allows. The router must refuse that layout with its finding, not accept it."""
-    require_strict_live_gate()
-    if openroad_bin() is None:
-        pytest.skip("openroad binary not found")
+    require_openroad()
     from interposer_pnr.cli import EXIT_FINDING
 
     r = run_route(GOLDEN_CHIPLET, conftest.PACKAGE_ROOT / "build" / "parity" / "one_layer",

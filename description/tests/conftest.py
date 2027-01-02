@@ -152,10 +152,10 @@ WRONG_6V4 = FIXTURES_DIR / "wrong_6v4.chiplet"
 #: that build them point it here, and a clean checkout builds them without the PDK.
 INTERPOSER_PDK_FIXTURE = FIXTURES_DIR / "interposer_pdk"
 
-#: The live cases route on two metal layers. On one, neighbouring wires of these
-#: designs come closer at the pads than the metal rule allows, and the router
-#: refuses the layout; test_route_parity.py holds that answer.
+#: What route_report routes in: two metal layers.
 ROUTING_TECH = "ihp_sg13g2_intm4tm2_rdl2"
+#: On one metal layer the wires of the two-die fixtures come closer at the pads
+#: than the metal rule allows, and the router refuses the layout.
 ONE_LAYER_TECH = "ihp_sg13g2_intm4tm2"
 
 
@@ -232,6 +232,13 @@ def openroad_bin() -> Optional[str]:
     return find_openroad()
 
 
+def require_openroad() -> None:
+    """Skip outside strict-live mode, or when no openroad binary is found."""
+    require_strict_live_gate()
+    if openroad_bin() is None:
+        pytest.skip("openroad binary not found")
+
+
 def interposer_pnr_importable() -> bool:
     try:
         import interposer_pnr  # noqa: F401
@@ -301,9 +308,7 @@ def _on_the_pdk_fixture(build_system):
 def golden_route_report():
     """One strict-live golden route run, shared by the typed-parity and
     blindness-linkage tests so neither burns a redundant OpenROAD run."""
-    require_strict_live_gate()
-    if openroad_bin() is None:
-        pytest.skip("openroad binary not found")
+    require_openroad()
     return route_report(
         GOLDEN_CHIPLET, PACKAGE_ROOT / "build" / "parity" / "golden_r2"
     )

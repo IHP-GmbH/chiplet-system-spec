@@ -30,9 +30,7 @@ from tests import conftest
 from tests.conftest import (
     PINS_JSON,
     WRONG_6V4,
-    ROUTING_TECH,
-    openroad_bin,
-    require_strict_live_gate,
+    require_openroad,
     run_ipnr,
     route_report,
 )
@@ -116,9 +114,7 @@ def test_correct_six_lane_connect_does_not_raise():
 def test_wrong_6v4_passes_every_existing_stage():
     """place-check is clean and route reports fully_routed on the hand-flattened
     wrong netlist: no flat-netlist consumer can tell six lanes were meant."""
-    require_strict_live_gate()
-    if openroad_bin() is None:
-        pytest.skip("openroad binary not found")
+    require_openroad()
 
     work = conftest.PACKAGE_ROOT / "build" / "wrong"
     work.mkdir(parents=True, exist_ok=True)
