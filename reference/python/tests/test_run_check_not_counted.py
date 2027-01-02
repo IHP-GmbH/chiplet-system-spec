@@ -11,20 +11,26 @@ it stands, as the oracle:
   ``_lvs_gate``.
 
 Over every case below, the function with ``ports_may_go_unchecked`` true,
-mapped to admission's tokens, equals admission's loop. With it false, mapped to
+mapped to admission's tokens, equals admission's loop. Under checks 1.2 it equals
+what that loop gives under 1.1. With it false, mapped to
 the gate's words, it equals the gate's loop: zero cases move. With it true the
 gate would move on exactly one kind of case, which the CDL gate left out on
-purpose: ``ports`` reading ``not_checked`` under checks 1.1 over a deck tree
+purpose: ``ports`` reading ``not_checked`` under checks 1.1 or 1.2 over a deck tree
 that does not check port labels. That difference is pinned too, so the move is
 known before the keyword is lifted.
+
+Checks 1.2, the version of a block whose second DRC count is not 0, came after
+both copies. Such a count says nothing about ports, so 1.2 lets ``ports`` go
+where 1.1 does. No PDK listed today has both a second DRC file and a deck that does not
+check port labels.
 """
 import re
 from collections.abc import Mapping
 
 import pytest
 
-from chiplet_format_io.ready_die_names import (CHECKS_VERSION, CHECKS_VERSION_NOT_CHECKED,
-                                               FAIL, FIELD_ABSENT, LVS_DECK_TREES,
+from chiplet_format_io.ready_die_names import (CHECKS_VERSION, CHECKS_VERSION_DRC_EXTRA,
+                                               CHECKS_VERSION_NOT_CHECKED, FAIL, FIELD_ABSENT, LVS_DECK_TREES,
                                                LVS_RUN_CHECK, LVS_RUN_CHECKS, NOT_CHECKED,
                                                NOT_NEEDED, PASS, PORTS_NOT_CHECKED, XOR_DIFFERS,
                                                XOR_TIMEOUT, run_check_not_counted)
@@ -99,11 +105,13 @@ def _as_gate(lvs, version, ports_may_go_unchecked=False):
 # --- The cases -----------------------------------------------------------------
 
 GF180_TREE = LVS_DECK_TREES["gf180mcuD"][0][0]
+GF180_TREE_WITHOUT_TEST_DATA = LVS_DECK_TREES["gf180mcuD"][1][0]
 SG13G2_TREE = LVS_DECK_TREES["ihp-sg13g2"][0][0]
 ABSENT = object()
 VALUES = (PASS, NOT_NEEDED, FAIL, NOT_CHECKED, XOR_DIFFERS, XOR_TIMEOUT, None, True, 1,
           "PASS", "pass ", ABSENT)
-VERSIONS = (CHECKS_VERSION, CHECKS_VERSION_NOT_CHECKED, None, "1.2", 1.1)
+VERSIONS = (CHECKS_VERSION, CHECKS_VERSION_NOT_CHECKED, None, CHECKS_VERSION_DRC_EXTRA, "1.3", 1.1)
+LETS_PORTS_GO = (CHECKS_VERSION_NOT_CHECKED, CHECKS_VERSION_DRC_EXTRA)
 ADMISSION_VIEWS = ("state_gds", "fill_flattened")
 RENAMED_VIEWS = ("masters_renamed", "fill_flattened+masters_renamed")
 OTHER_VIEWS = ("masters_unified", *RENAMED_VIEWS, None)
@@ -178,18 +186,19 @@ def _gate_lets_go(lvs, version):
     """The one kind of case the function counts and the CDL gate does not."""
     run_checks = lvs.get("run_checks")
     return (isinstance(run_checks, dict) and run_checks.get("ports") == NOT_CHECKED
-            and version == CHECKS_VERSION_NOT_CHECKED
+            and version in LETS_PORTS_GO
             and isinstance(lvs.get("deck_tree_sha256"), str)
             and lvs["deck_tree_sha256"] in PORTS_NOT_CHECKED)
 
 
 # --- The tests -------------------------------------------------------------------
 
-def test_admission_reads_the_function_as_it_read_its_own_loop():
+def test_admission_reads_the_function_as_it_read_its_own_loop_and_1_2_as_1_1():
     cases = list(_admission_cases())
     assert len(cases) > 5000
+    read_as = {CHECKS_VERSION_DRC_EXTRA: CHECKS_VERSION_NOT_CHECKED}
     moved = [(lvs, version) for lvs, version in cases
-             if _as_admission(lvs, version) != _admission_loop(lvs, version)]
+             if _as_admission(lvs, version) != _admission_loop(lvs, read_as.get(version, version))]
     assert not moved, f"{len(moved)} cases moved, first {moved[0]}"
 
 
@@ -218,12 +227,16 @@ def test_letting_ports_go_moves_the_gate_only_where_admission_lets_them_go():
 
 @pytest.mark.parametrize("version,tree,counts", [
     (CHECKS_VERSION_NOT_CHECKED, GF180_TREE, True),
+    (CHECKS_VERSION_DRC_EXTRA, GF180_TREE, True),
+    (CHECKS_VERSION_NOT_CHECKED, GF180_TREE_WITHOUT_TEST_DATA, True),
+    (CHECKS_VERSION_DRC_EXTRA, SG13G2_TREE, False),
+    ("1.3", GF180_TREE, False),
     (CHECKS_VERSION, GF180_TREE, False),
     (CHECKS_VERSION_NOT_CHECKED, SG13G2_TREE, False),
     (CHECKS_VERSION_NOT_CHECKED, None, False),
     (CHECKS_VERSION_NOT_CHECKED, ["list"], False),
 ])
-def test_not_checked_counts_only_for_ports_under_1_1_over_a_listed_tree(version, tree, counts):
+def test_not_checked_counts_only_for_ports_under_1_1_or_1_2_over_a_listed_tree(version, tree, counts):
     for view in ADMISSION_VIEWS:
         for may in (True, False):
             lvs = {"view": view, "deck_tree_sha256": tree,

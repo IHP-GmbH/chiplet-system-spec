@@ -10,9 +10,11 @@ and the base ``.chiplet``, and returns the sheet's nets. It writes nothing:
 run's ``system.chiplet`` (:func:`chiplet_system_description.source.edit.schematic_edits`),
 whose one writer is :func:`chiplet_system_description.source.patch.patch_system`.
 
-What it reads is connectivity only: which terminals share a named net. Only die
-terminals are edited. A terminal of any other component the generator drew (the
-carrier's pads) is fixed by the base, through the netlist where it is connected
+What it reads is connectivity only: which terminals share a named net. The
+terminals of the dies and of the carrier devices are edited. The report names the
+devices the sheet shows and their terminals; the sheet adds, removes and renames
+none, and a value shown on a symbol is not read. A terminal of any other component
+the generator drew (the carrier's pads) is fixed by the base, through the netlist where it is connected
 there and through ``io_pads[].net`` otherwise: the sheet must show it on that
 net, or the sheet is refused. A net bound to an io pad, marked external, or
 reaching a terminal the sheet cannot edit is held whole.
@@ -20,7 +22,8 @@ reaching a terminal the sheet cannot edit is held whole.
 A kept or renamed net keeps its position and every key it had; the connections
 that stay keep their order, and arriving ones follow, sorted. A moved terminal
 brings its own base connection record, ``layer`` included; a newly connected
-terminal takes the one layer its component uses in the base. New nets are
+terminal takes the one layer its component uses in the base, or, on a device, the
+metal its package gives it. New nets are
 appended in name order with no ``class`` key (the format's default, signal).
 
 Refusals are collected by stage, with the front end's own in the first. A
@@ -39,7 +42,7 @@ import csv
 import hashlib
 import io
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Tuple
 
@@ -59,6 +62,12 @@ from .connectivity import (
 from .errors import carrier_entries_not_handled
 
 Terminal = Tuple[str, str]
+
+TERMINALS_CHANGED = ("the sheet shows other terminals of carrier device {id} than its technology "
+                     "package has now; run the flow again, then edit the sheet it draws")
+
+DEVICE_GONE = ("the sheet shows carrier device {id}, which the .chiplet does not have now; run the "
+               "flow again, then edit the sheet it draws")
 
 
 # ---------------------------------------------------------------- inputs
@@ -85,7 +94,14 @@ class _Base:
     pads: Dict[Terminal, str]      # (component, io pad id): the pad's net
 
 
-def _read_base(path: Path, out: List[dict], raw: Optional[bytes] = None) -> Optional[_Base]:
+#: The metal of each terminal of each carrier device, by the device's id.
+DeviceMetals = Mapping[str, Mapping[str, str]]
+
+
+def _read_base(path: Path, out: List[dict], raw: Optional[bytes] = None,
+               device_metals: Optional[DeviceMetals] = None) -> Optional[_Base]:
+    """The design at ``path``. One with a device that is not in ``device_metals`` is
+    refused: with None the caller's sheet shows no device, else the file has lost it."""
     def unreadable(why):
         out.append(refusal("base_unreadable", f"base {path}: {why}"))
 
@@ -97,7 +113,11 @@ def _read_base(path: Path, out: List[dict], raw: Optional[bytes] = None) -> Opti
         unreadable(exc)
         return None
     entries = [comp["id"] for comp in doc.get("components") or []
-               if comp["type"] == cfio.CARRIER_DEVICE_TYPE]
+               if comp["type"] == cfio.CARRIER_DEVICE_TYPE and comp["id"] not in (device_metals or {})]
+    if entries and device_metals is not None:
+        out.extend(refusal("pin_list_changed", DEVICE_GONE.format(id=ident), component=ident)
+                   for ident in entries)
+        return None
     if entries:
         out.append(refusal("carrier_entries_not_handled", carrier_entries_not_handled(
             "schematic import", entries)))
@@ -159,12 +179,15 @@ class _Drawn:
     report_sha: Optional[str]
     components: Tuple[str, ...]
     terminals: Dict[str, FrozenSet[str]]
+    #: The metal of each device terminal, where the package gives one.
+    metals: Dict[Terminal, str] = field(default_factory=dict)
 
 
-def _read_report(form: ConnectivityForm, here: Path, base_sha: Optional[str],
-                 out: List[dict]) -> Optional[_Drawn]:
-    """Only four fields are read (word, chiplet_sha256, components, pins), under
-    any format and version: the report is the generator's, not this contract's."""
+def _read_report(form: ConnectivityForm, here: Path, base: Optional[_Base],
+                 out: List[dict], device_metals: DeviceMetals) -> Optional[_Drawn]:
+    """Only five fields are read (word, chiplet_sha256, components, pins and, where
+    the sheet shows devices, carrier_devices), under any format and version: the
+    report is the generator's, not this contract's."""
     path = _resolve(form.generator_report.path, here)
 
     def malformed(why):
@@ -194,11 +217,11 @@ def _read_report(form: ConnectivityForm, here: Path, base_sha: Optional[str],
             "generator_not_written",
             f"generator report {path} says {doc.get('word')!r}, not 'written'"))
         return None
-    if base_sha is not None and doc.get("chiplet_sha256") != base_sha:
+    if base is not None and doc.get("chiplet_sha256") != base.sha:
         out.append(refusal(
             "base_digest_mismatch",
             f"the generator drew from .chiplet sha256 {doc.get('chiplet_sha256')}, "
-            f"the base given is {base_sha}"))
+            f"the base given is {base.sha}"))
     comps, pins = doc.get("components"), doc.get("pins")
     if (not isinstance(comps, list) or not isinstance(pins, dict)
             or not all(isinstance(c, dict) and isinstance(c.get("id"), str) and c["id"]
@@ -232,9 +255,44 @@ def _read_report(form: ConnectivityForm, here: Path, base_sha: Optional[str],
             ok = False
             continue
         terminals[cid] = frozenset(n for n in names if isinstance(n, str))
+    shown = doc.get("carrier_devices", [])
+    if not isinstance(shown, list) or not all(
+            isinstance(d, dict) and isinstance(d.get("id"), str) and d["id"] not in terminals
+            and (d["id"] in device_metals or base is None) and isinstance(d.get("terminals"), list)
+            and all(isinstance(t, str) for t in d["terminals"]) for d in shown):
+        malformed("carrier_devices needs [{id, terminals}], each id a carrier device of the design")
+        return None
+    for dev in shown:
+        ident = dev["id"]
+        if ident not in device_metals:
+            ok = False  # refused with the base
+            continue
+        terminals[ident] = frozenset(dev["terminals"])
+        if terminals[ident] != set(device_metals[ident]):
+            out.append(refusal("pin_list_changed", TERMINALS_CHANGED.format(id=ident),
+                               component=ident))
+            ok = False
+    if base is not None:
+        for ident, net in sorted({(c["component"], row["name"]) for row in base.nets
+                                  for c in row["connections"]
+                                  if c["component"] in device_metals and c["component"] not in terminals}):
+            malformed(f"it lists no symbol for carrier device {ident}, which is on net {net}")
+            ok = False
     if not ok:
         return None
-    return _Drawn(path, _sha256(raw), ids, terminals)
+    drawn = ids + tuple(dev["id"] for dev in shown)
+    return _Drawn(path, _sha256(raw), drawn, terminals,
+                  {(cid, pin): metal for cid in drawn for pin, metal in device_metals.get(cid, {}).items()
+                   if metal})
+
+
+#: The kinds of component whose terminals a sheet edits.
+_EDITED = ("die", cfio.CARRIER_DEVICE_TYPE)
+
+
+def _editable(base: _Base, drawn: _Drawn) -> FrozenSet[str]:
+    """The drawn components whose terminals the sheet edits."""
+    return frozenset(cid for cid in drawn.components if base.kinds.get(cid) in _EDITED)
 
 
 
@@ -541,9 +599,9 @@ class _Edit:
 def _apply(base: _Base, drawn: _Drawn, named: Dict[str, FrozenSet[Terminal]],
            out: List[dict], phrases: Mapping[str, str] = _SHEET_PHRASES) -> Optional[_Edit]:
     start = len(out)
-    # Only die terminals are edited. Any other component's terminals stay where
-    # the base puts them: on their netlist net, else on their io pad's net.
-    editable = {cid for cid in drawn.components if base.kinds.get(cid) == "die"}
+    # Any other component's terminals stay where the base puts them: on their
+    # netlist net, else on their io pad's net.
+    editable = _editable(base, drawn)
     base_net = {(c["component"], c["pin"]): row["name"]
                 for row in base.nets for c in row["connections"]}
     sheet_net = {t: n for n, ts in named.items() for t in ts}
@@ -601,11 +659,13 @@ def _apply(base: _Base, drawn: _Drawn, named: Dict[str, FrozenSet[Terminal]],
         if term in record:
             arriving[term] = copy.deepcopy(record[term])
             continue
-        found = sorted(layers.get(term[0], ()))
-        if not found and term[0] in editable:
+        found = ([drawn.metals[term]] if term in drawn.metals
+                 else sorted(layers.get(term[0], ())))
+        if not found and base.kinds.get(term[0]) == "die":
             # A die the base connects nowhere (a blank sheet's given file may
             # state nothing of it) takes the one layer every die uses.
-            found = sorted({layer for cid in editable for layer in layers.get(cid, ())})
+            found = sorted({layer for cid in editable if base.kinds.get(cid) == "die"
+                            for layer in layers.get(cid, ())})
         if len(found) != 1:
             out.append(refusal(
                 "no_layer",
@@ -650,28 +710,31 @@ class Sheet:
     renamed: Dict[str, str]             # base net: its new name, terminals kept
 
 
-def read_sheet(form_path, base_name: str, base_raw: bytes) -> Sheet:
+def read_sheet(form_path, base_name: str, base_raw: bytes,
+               device_metals: Optional[DeviceMetals] = None) -> Sheet:
     """The nets of the generated sheet in ``form_path``, drawn from the base
     ``base_raw``, or :class:`SchematicImportRefused` with every reason the
     sheet cannot be read: the form, its report, the base's digest and the held
-    nets are all checked. Nothing is written."""
+    nets are all checked. ``device_metals`` gives the terminals of each carrier device
+    of the base and the metal each is on, from the technology package; a base
+    with a device it does not have is refused. Nothing is written."""
     form_path = Path(form_path)
     form = load_form(form_path, GENERATED)
     out: List[dict] = [dict(r) for r in form.refusals]
-    base = _read_base(Path(base_name), out, raw=base_raw)
+    base = _read_base(Path(base_name), out, raw=base_raw, device_metals=device_metals)
     if base is not None and base.sha != form.base_sha256:
         out.append(refusal(
             "base_digest_mismatch",
             f"the sheet was drawn from .chiplet sha256 {form.base_sha256}, the base "
             f"given is {base.sha}"))
-    drawn = _read_report(form, form_path.parent, base.sha if base else None, out)
+    drawn = _read_report(form, form_path.parent, base, out, device_metals or {})
     named = _sheet_nets(form, drawn, _generated_symbols(form, drawn, out), out) \
         if drawn else None
     edit = _apply(base, drawn, named, out) if base is not None and named is not None \
         and not out else None
     if out:
         raise SchematicImportRefused(out)
-    editable = {cid for cid in drawn.components if base.kinds.get(cid) == "die"}
+    editable = _editable(base, drawn)
     held = set(base.bound) | {row["name"] for row in base.nets
                               if any(c["component"] not in editable for c in row["connections"])}
     return Sheet(base.nets, edit.nets, frozenset(held), dict(edit.renamed))

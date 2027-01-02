@@ -31,11 +31,13 @@ class Case:
     """A base .chiplet, its pin lists, the generator's report and a form that a
     faithful front end would write for the unedited sheet. Paths in the report
     and the form are relative, as the generator writes them. With ``carrier``
-    the generator also drew the non-die components, their io pads as pins."""
+    the generator also drew the non-die components, their io pads as pins.
+    ``devices`` gives the terminals of each carrier device it drew, by id."""
 
     def __init__(self, root: Path, base_text: str, pins=None, base_name="design.chiplet",
-                 carrier=False):
+                 carrier=False, devices=None):
         self.root = root
+        self.devices = dict(devices or {})
         root.mkdir(parents=True, exist_ok=True)
         self.base = root / base_name
         self.base.write_bytes(base_text.encode("utf-8"))
@@ -61,6 +63,8 @@ class Case:
         self.form = self.faithful_form(doc)
 
     def terminals(self, cid):
+        if cid in self.devices:
+            return sorted(self.devices[cid])
         return sorted(p["name"] for p in json.loads(self.pin_files[cid].read_text())["pins"])
 
     def write_report(self, **override):
@@ -71,14 +75,18 @@ class Case:
                      for c, p in self.pin_files.items()},
             "components": [{"id": c} for c in self.drawn],
         }
+        if self.devices:
+            report["carrier_devices"] = [{"id": c, "device": "any", "terminals": list(t)}
+                                         for c, t in self.devices.items()]
         report.update(override)
         self.report_path.write_text(json.dumps(report, indent=2))
 
     def faithful_form(self, doc):
         nets, used = [], set()
+        shown = [*self.drawn, *self.devices]
         for row in doc["netlist"]["nets"]:
             eps = [[c["component"], c["pin"]] for c in row["connections"]
-                   if c["component"] in self.drawn]
+                   if c["component"] in shown]
             used.update(map(tuple, eps))
             nets.append({"name": row["name"], "auto_named": False, "endpoints": eps})
         for comp in doc["components"]:
@@ -91,7 +99,7 @@ class Case:
                 next(n for n in nets if n["name"] == pad["net"])["endpoints"].append(list(term))
                 used.add(term)
         nets = [n for n in nets if n["endpoints"]]
-        for cid in self.drawn:
+        for cid in shown:
             for pin in self.terminals(cid):
                 if (cid, pin) not in used:
                     nets.append({"name": f"unconnected-({cid}-Pad{pin})", "auto_named": True,
@@ -104,7 +112,7 @@ class Case:
             "front_end": {"tool": "kicad", "tool_version": "9.99", "reader": "test 1",
                           "inputs": []},
             "symbols": [{"ref": c, "identity": c, "pins": self.terminals(c)}
-                        for c in self.drawn],
+                        for c in shown],
             "nets": nets,
         }
 

@@ -22,15 +22,16 @@ from __future__ import annotations
 
 import difflib
 import os
+from dataclasses import replace
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import AbstractSet, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
-from ..errors import SystemSpecError, carrier_devices_not_handled
+from ..errors import SystemSpecError
 from ..model import Link, PortRef, System
-from .document import Carrier, DieItem, EdgeItem, External, read_source
-from .macros import refuse_entries
+from .document import Carrier, DieItem, EdgeItem, External, MacroItem
 from .inventory import DieFolder, read_die_folder
 from .plan import natural, nearest_edge
+from .plan_entries import PackageDevices
 from .writer import _bus_affixes, dumps_source
 
 class ConversionError(SystemSpecError):
@@ -46,8 +47,17 @@ def _pads(folder: DieFolder) -> Dict[str, str]:
     return {pad: port.name for port in folder.ports for pad in port.pads}
 
 
-def _lift_links(links: Sequence[Link]):
-    """Buses for the leading run of links a bus can name, then links for the rest."""
+def _turned(what: str, rotation_z: float) -> int:
+    """A rotation as a source writes it."""
+    turned = rotation_z % 360.0
+    if turned not in (0.0, 90.0, 180.0, 270.0):
+        raise ConversionError(f"{what}: rotation {rotation_z:g} is not 0, 90, 180 or 270")
+    return int(turned)
+
+
+def _lift_links(links: Sequence[Link], device_ids: AbstractSet[str] = frozenset()):
+    """Buses for the leading run of links a bus can name, then links for the
+    rest. A bus is between two dies, so a link to one of ``device_ids`` ends the run."""
     buses: List[Tuple[Tuple[str, str], List[str], str, str]] = []
     rest: List[Tuple[PortRef, PortRef, Optional[str]]] = []
     run: List[Link] = []
@@ -60,7 +70,8 @@ def _lift_links(links: Sequence[Link]):
             run.clear()
 
     for link in links:
-        if not rest and link.a.port == link.b.port:
+        if (not rest and link.a.port == link.b.port
+                and not {link.a.instance, link.b.instance} & device_ids):
             same_ends = run and ({link.a.instance, link.b.instance}
                                  == {run[0].a.instance, run[0].b.instance})
             if same_ends and _bus_affixes([l.a.port for l in run] + [link.a.port],
@@ -93,9 +104,6 @@ def source_from_system(system: System, folders: Mapping[str, Union[str, Path]], 
     ``fill_keepout`` is the halo width per metal, um, as a mapping or as
     (metal, width) pairs, written in the order given.
     """
-    if system.devices:
-        raise ConversionError(carrier_devices_not_handled(
-            "convert", (device.id for device in system.devices)), "carrier_entries_not_handled")
     base = Path(base)
     read: Dict[str, DieFolder] = {}
     rel: Dict[str, str] = {}
@@ -107,33 +115,43 @@ def source_from_system(system: System, folders: Mapping[str, Union[str, Path]], 
         loaded = read_die_folder(absolute)
         read[inst.id] = loaded
         rel[inst.id] = Path(os.path.relpath(absolute, base)).as_posix()
+    # A terminal of a carrier device is a port of one pad, both of its name.
+    placed = {device.id: device for device in system.devices}
     port_of = {i: _pads(f) for i, f in read.items()}
+    port_of.update((i, {pin: pin for pin in device.terminals}) for i, device in placed.items())
 
     def port(instance: str, pad: str, what: str) -> str:
         try:
             return port_of[instance][pad]
         except KeyError:
+            where = (read[instance].inventory if instance in read
+                     else f"carrier device {instance}")
             raise ConversionError(f"{what}: {instance} pad {pad} serves no port in "
-                                  f"{read[instance].inventory}") from None
+                                  f"{where}") from None
+
+    def pads_of(ref: PortRef) -> Tuple[str, ...]:
+        return ((ref.port,) if ref.instance in placed
+                else tuple(read[ref.instance].port(ref.port).pads))
 
     carrier = system.interposer
     dies = []
     for inst in system.instances:
-        turned = inst.rotation_z % 360.0
-        if turned not in (0.0, 90.0, 180.0, 270.0):
-            raise ConversionError(f"instance {inst.id}: rotation {inst.rotation_z:g} is not "
-                                  "0, 90, 180 or 270")
+        turned = _turned(f"instance {inst.id}", inst.rotation_z)
         # 0.0 is the model's "not given": the line is left out, and elaboration
         # gives 0.0 back with its note, rather than the file stating a 0 um die.
         thickness = inst.die.dimensions.thickness or None
         dies.append(DieItem(inst.id, rel[inst.id], (inst.position.x, inst.position.y),
-                            inst.die.connection, int(turned), thickness, 0))
+                            inst.die.connection, turned, thickness, 0))
+    macros = [MacroItem(device.id, device.device, dict(device.params),
+                        (device.position.x, device.position.y),
+                        _turned(f"carrier device {device.id}", device.rotation_z), 0)
+              for device in system.devices]
 
-    accounted: Dict[str, set] = {i: set() for i in read}
+    accounted: Dict[str, set] = {i: set() for i in port_of}
     for link in system.links:
         for ref in (link.a, link.b):
             accounted[ref.instance].add(ref.port)
-    buses, links = _lift_links(system.links)
+    buses, links = _lift_links(system.links, placed.keys())
 
     # ties: by the port their pad serves
     pad_nets = {pad.net for pad in carrier.io_pads}
@@ -144,7 +162,7 @@ def source_from_system(system: System, folders: Mapping[str, Union[str, Path]], 
     for tie in system.ties:
         name = port(tie.instance, tie.pin, f"tie {tie.net}")
         ref = PortRef(tie.instance, name)
-        pads = read[tie.instance].port(name).pads
+        pads = pads_of(ref)
         if tie.net_class != "signal":
             if len(pads) != 1:
                 raise ConversionError(f"tie {tie.net}: a {tie.net_class} tie on one of "
@@ -152,6 +170,9 @@ def source_from_system(system: System, folders: Mapping[str, Union[str, Path]], 
                                       "takes every pad of a port")
             tie_rails.append((tie.net, tie.net_class, [ref]))
         else:
+            if tie.instance in placed:
+                raise ConversionError(f"tie {tie.net}: a source has no line for a terminal of carrier "
+                                      f"device {tie.instance} alone on a net; leave it on no net")
             if tie.net != f"{tie.instance}_{tie.pin}":
                 raise ConversionError(f"tie {tie.net}: {tie.instance} pad {tie.pin} is tied to "
                                       f"a net not named {tie.instance}_{tie.pin}; a source "
@@ -163,10 +184,10 @@ def source_from_system(system: System, folders: Mapping[str, Union[str, Path]], 
             tied.setdefault((tie.instance, name), []).append(tie.pin)
         accounted[tie.instance].add(name)
     for (instance, name), pins in tied.items():
-        if sorted(pins) != sorted(read[instance].port(name).pads):
+        pads = pads_of(PortRef(instance, name))
+        if sorted(pins) != sorted(pads):
             raise ConversionError(f"port {instance}.{name}: ties take pads {sorted(pins)} of "
-                                  f"{list(read[instance].port(name).pads)}; a lone port ties "
-                                  "every pad")
+                                  f"{list(pads)}; a lone port ties every pad")
 
     rails: List[Tuple[str, str, List[PortRef]]] = []
     for supply in system.supplies:
@@ -179,10 +200,10 @@ def source_from_system(system: System, folders: Mapping[str, Union[str, Path]], 
             taken.setdefault(ref, []).append(end.pin)
             accounted[end.instance].add(ref.port)
         for ref, pins in taken.items():
-            if sorted(pins) != sorted(read[ref.instance].port(ref.port).pads):
+            if sorted(pins) != sorted(pads_of(ref)):
                 raise ConversionError(f"supply {supply.net}: takes pads {sorted(pins)} of "
                                       f"{ref.instance}.{ref.port}, which has "
-                                      f"{list(read[ref.instance].port(ref.port).pads)}")
+                                      f"{list(pads_of(ref))}")
         rails.append((supply.net, supply.net_class, refs))
     rails += tie_rails
     rail_names = {name for name, _, _ in rails}
@@ -222,23 +243,33 @@ def source_from_system(system: System, folders: Mapping[str, Union[str, Path]], 
         name=system.name, description=system.description,
         carrier=Carrier(carrier.technology, carrier.top_cell,
                         (carrier.dimensions.width, carrier.dimensions.height), 0),
-        dies=dies, registry=registry, buses=buses, links=links, rails=rails, alone=alone,
+        dies=dies, macros=macros, registry=registry, buses=buses, links=links, rails=rails, alone=alone,
         open=open_refs, external=external, interposer_adapter=interposer_adapter,
         fill_keepout=(list(fill_keepout.items()) if isinstance(fill_keepout, Mapping)
                       else list(fill_keepout) if fill_keepout is not None else None),
         flow_text=flow_text, comment=comment)
 
 
-def same_design(system: System, path: Union[str, Path], resolver) -> Optional[str]:
+def _plain_values(system: System) -> System:
+    """``system`` with each device value as a float: 3 and 3.0 are one value,
+    and which of the two is held depends on how it was written."""
+    return replace(system, devices=tuple(
+        replace(device, params={name: float(value) for name, value in device.params.items()})
+        for device in system.devices))
+
+
+def same_design(system: System, path: Union[str, Path], resolver, *,
+                devices: Optional[PackageDevices] = None) -> Optional[str]:
     """None when the source at ``path`` elaborates to ``system``'s design bytes,
-    else the unified diff (System first)."""
+    else the unified diff (System first). A source with carrier devices is read
+    with ``devices``, its package's."""
     from .._cfio import cfio
     from ..elaborate import elaborate
     from .elaborate import elaborate_source
 
-    refuse_entries(read_source(path), "convert")
-    written, _ = elaborate_source(path, resolver)
-    want, got = cfio.dumps(elaborate(system)), cfio.dumps(elaborate(written))
+    written, _ = elaborate_source(path, resolver, devices=devices)
+    want, got = (cfio.dumps(elaborate(_plain_values(side)))
+                 for side in (system, written))
     if want == got:
         return None
     return "".join(difflib.unified_diff(want.splitlines(True), got.splitlines(True),

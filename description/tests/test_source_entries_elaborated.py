@@ -12,19 +12,19 @@ import json
 from dataclasses import replace
 
 import pytest
-import yaml
 
 from chiplet_system_description import elaborate
 from chiplet_system_description._cfio import cfio
 from chiplet_system_description.connectivity import SchematicImportRefused
 from chiplet_system_description.errors import DuplicateId, SystemSpecError, UnknownPin
-from chiplet_system_description.interposer_reference import (InterposerReferenceRefused,
-                                                              reference_text)
+from chiplet_system_description.interposer_reference import (EXIT_REFUSED,
+                                                              InterposerReferenceRefused)
+from chiplet_system_description.interposer_reference import main as reference_main
+from chiplet_system_description.interposer_reference import reference_text
 from chiplet_system_description.model import PlacedDevice, Position
 from chiplet_system_description.revision import BoardRevisionError, revise_system
 from chiplet_system_description.source import SourceError, read_source
 from chiplet_system_description.source.checked import read_package_devices
-from chiplet_system_description.source.convert import ConversionError, source_from_system
 from chiplet_system_description.source.elaborate import elaborate_provisional, elaborate_source
 from chiplet_system_description.source.patch import EditRefused
 from chiplet_system_description.source.place import placement_edits
@@ -272,13 +272,6 @@ def test_board_revision_refuses_a_system_with_a_device(tmp_path):
                                                            ids="C1, C2, X1, T1")
 
 
-def test_convert_refuses_a_system_with_a_device(tmp_path):
-    with pytest.raises(ConversionError) as refused:
-        source_from_system(_system(tmp_path), {}, base=tmp_path)
-    assert str(refused.value) == DESIGN_NOT_HANDLED.format(command="convert",
-                                                           ids="C1, C2, X1, T1")
-
-
 def test_schematic_import_refuses_a_base_with_a_device(tmp_path):
     document = elaborate(_system(tmp_path))
     pins = {die: sorted({pin for _, component, pin, _ in _connections(document)
@@ -291,30 +284,130 @@ def test_schematic_import_refuses_a_base_with_a_device(tmp_path):
                               ids="C1, C2, X1, T1") in str(refused.value)
 
 
-def test_the_interposer_reference_refuses_a_net_that_ends_at_a_device(tmp_path):
-    document = cfio.dumps(elaborate(_system(tmp_path)))
+#: What each row must derive for its device to have a line, by device.
+DERIVED = {"cap_cmim": ["F"], "tst_shunt": ["ohm"], "tst_tap": ["ohm", "H"]}
+
+
+def _reference_devices(tmp_path, **stated):
+    rows = {name: {**row, "derived": {unit: {"file": "f.py", "function": "f", "args": [],
+                                              "unit": unit} for unit in DERIVED[name]}}
+            for name, row in DEVICES.items()}
+    return _devices(tmp_path, **{"carrier_devices": rows, **stated})
+
+
+def _reference(tmp_path, document, **stated):
+    return reference_text(cfio.dumps(document).encode("utf-8"), "CF_CARRIER",
+                          _reference_devices(tmp_path, **stated))
+
+
+def _reference_codes(tmp_path, document, **stated):
     with pytest.raises(InterposerReferenceRefused) as refused:
-        reference_text(document.encode("utf-8"), "CF_CARRIER")
-    assert set(refused.value.codes) == {"connection_off_carrier", "carrier_entries_not_handled"}
-    for id in ("C1", "X1", "T1"):
-        assert id in str(refused.value)
-    assert yaml.safe_load(document)["components"][-4]["id"] == "C1"
+        _reference(tmp_path, document, **stated)
+    return refused.value.codes
 
 
-def test_the_interposer_reference_refuses_a_device_on_no_net(tmp_path):
+def _device_of(document, id):
+    return next(comp for comp in document["components"] if comp["id"] == id)
+
+
+def test_the_interposer_reference_has_a_line_for_each_device(tmp_path):
     document = elaborate(_system(tmp_path))
-    taken = {component for _, component, _, _ in _connections(document)}
-    alone = {**document["components"][-1], "id": "C9"}
-    document["components"] = [comp for comp in document["components"]
-                              if comp["type"] != cfio.CARRIER_DEVICE_TYPE] + [alone]
-    for net in document["netlist"]["nets"]:
-        net["connections"] = [end for end in net["connections"]
-                              if end["component"] in ("U1", "U2")]
-    assert "C9" not in taken
+    clock = next(net for net, comp, pin, _ in _connections(document) if (comp, pin) == ("X1", "A"))
+    lines = _reference(tmp_path, document).splitlines()
+    assert lines[2:] == [
+        "C1 VDD VSS cap_cmim w=10u l=6.99u m=1",
+        "C2 C2.PLUS C2.MINUS cap_cmim w=6.99u l=6.99u m=1",
+        f"R_X1 {clock} X1.B tst_shunt l=2u",
+        "L_T1 VDD T1.B T1.T tst_tap w=3u",
+        ".ENDS CF_CARRIER"]
+    ports = lines[1].split()[2:]
+    assert {"VDD", "VSS", clock} <= set(ports)
+    assert not [port for port in ports if "." in port]
+
+
+def test_a_net_between_devices_only_is_no_port(tmp_path):
+    document = elaborate(_system(tmp_path))
+    document["netlist"]["nets"].append({"name": "MID", "connections": [
+        {"component": "C2", "pin": "PLUS", "layer": "R2"},
+        {"component": "X1", "pin": "B", "layer": "R2"}]})
+    lines = _reference(tmp_path, document).splitlines()
+    assert "MID" not in lines[1].split()
+    assert lines[3].startswith("C2 MID C2.MINUS ") and lines[4].split()[2] == "MID"
+
+
+def test_a_free_terminal_never_takes_the_name_of_a_net(tmp_path):
+    document = elaborate(_system(tmp_path))
+    next(net for net in document["netlist"]["nets"] if net["name"] == "VDD")["name"] = "c2.plus"
+    lines = _reference(tmp_path, document).splitlines()
+    assert lines[2].startswith("C1 c2.plus VSS ")
+    assert lines[3].startswith("C2 C2.PLUS_ C2.MINUS ")
+
+
+def test_a_free_terminal_never_takes_the_name_of_a_port_with_no_connection(tmp_path):
+    document = elaborate(_system(tmp_path))
+    document["netlist"]["nets"].append({"name": "C2.PLUS", "connections": []})
+    carrier = next(comp for comp in document["components"] if comp["type"] == "interposer")
+    carrier.setdefault("io_pads", []).append({"id": "PAD_1", "net": "C2.PLUS"})
+    lines = _reference(tmp_path, document).splitlines()
+    assert "C2.PLUS" in lines[1].split()
+    assert lines[3].startswith("C2 C2.PLUS_ C2.MINUS ")
+
+
+def test_the_interposer_reference_needs_the_package_of_the_devices(tmp_path):
+    document = elaborate(_system(tmp_path))
+    raw = cfio.dumps(document).encode("utf-8")
     with pytest.raises(InterposerReferenceRefused) as refused:
-        reference_text(cfio.dumps(document).encode("utf-8"), "CF_CARRIER")
-    assert refused.value.codes == ["carrier_entries_not_handled"]
-    assert str(refused.value) == NOT_HANDLED.format(command="interposer reference", ids="C9")
+        reference_text(raw, "CF_CARRIER")
+    assert refused.value.codes == ["package_not_given"]
+    assert "C1, C2, X1, T1" in str(refused.value)
+    assert _reference_codes(tmp_path, document, revision="2.2") == ["package_other"]
+    assert _reference_codes(tmp_path, document, id="other") == ["package_other"]
+
+
+def test_the_interposer_reference_refuses_what_the_package_does_not_know(tmp_path):
+    def changed(id, **more):
+        document = elaborate(_system(tmp_path))
+        _device_of(document, id).update(more)
+        return _reference_codes(tmp_path, document)
+    assert changed("C2", device="tst_none") == ["device_unknown"]
+    assert changed("C2", params={"w": 6.99, "l": 6.99}) == ["device_not_of_package"]
+    assert changed("C2", params={"w": 6.99, "l": 6.99, "m": 1, "z": 1}) == ["device_not_of_package"]
+    assert changed("C1", device="tst_shunt", params={"l": 2.0}) == ["device_not_of_package"]
+    # A row that derives no value has no letter.
+    assert _reference_codes(tmp_path, elaborate(_system(tmp_path)),
+                            carrier_devices=DEVICES) == ["device_unknown"]
+
+
+def test_two_devices_never_share_a_line_name(tmp_path):
+    document = elaborate(_system(tmp_path))
+    clash = {**_device_of(document, "X1"), "id": "R_X1"}
+    document["components"].append(clash)
+    assert _reference_codes(tmp_path, document) == ["device_name"]
+
+
+def test_a_device_named_by_its_letter_alone_gets_a_longer_line_name(tmp_path):
+    # KLayout's SPICE reader refuses an element that is only its letter.
+    document = elaborate(_system(tmp_path))
+    _device_of(document, "X1")["id"] = "R"
+    for net in document["netlist"]["nets"]:
+        for end in net["connections"]:
+            if end["component"] == "X1":
+                end["component"] = "R"
+    text = _reference(tmp_path, document)
+    assert [line.split()[0] for line in text.splitlines() if "tst_shunt" in line] == ["R_R"]
+
+
+def test_the_interposer_reference_command_reads_the_package(tmp_path, capsys):
+    design, out = tmp_path / "design.chiplet", tmp_path / "reference.cir"
+    design.write_text(cfio.dumps(elaborate(_system(tmp_path))), encoding="utf-8")
+    _reference_devices(tmp_path)
+    argv = ["--design", str(design), "--top", "CF_CARRIER", "--out", str(out)]
+    assert reference_main(argv) == EXIT_REFUSED and not out.exists()
+    assert "refused (package_not_given)" in capsys.readouterr().err
+    assert reference_main([*argv, "--package", str(tmp_path / "nowhere")]) == EXIT_REFUSED
+    assert "refused (package_unreadable)" in capsys.readouterr().err
+    assert reference_main([*argv, "--package", str(tmp_path / "package")]) == 0
+    assert "\nC1 VDD VSS cap_cmim " in out.read_text(encoding="ascii")
 
 
 # The model.

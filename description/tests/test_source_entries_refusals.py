@@ -12,9 +12,6 @@ from chiplet_system_description.connectivity import SchematicImportRefused
 from chiplet_system_description.errors import DuplicateId, SystemSpecError
 from chiplet_system_description.model import Position
 from chiplet_system_description.source import SourceError, read_source, sheet_net_names
-from chiplet_system_description.source.compare import compare_nets
-from chiplet_system_description.source.convert import (ConversionError, same_design,
-                                                       source_from_system)
 from chiplet_system_description.source.edit import revision_edits, table_edits
 from chiplet_system_description.source.elaborate import build
 from chiplet_system_description.source.lift import Wanted, item_edits
@@ -38,9 +35,7 @@ IDS = ", ".join(ENTRIES)
 # One code for one refusal.
 
 READERS = {
-    "compare": lambda path, tmp: compare_nets(path, path, Resolver()),
     "supply pins": lambda path, tmp: supply_pins(path),
-    "same design": lambda path, tmp: same_design(None, path, Resolver()),
     "table edit": lambda path, tmp: table_edits(
         path.read_bytes(), path=path, resolver=Resolver(), table=b"die,pin,net\n",
         table_name="pins.csv"),
@@ -54,13 +49,6 @@ def test_every_reader_that_does_not_handle_entries_gives_one_code(tmp_path, read
     with pytest.raises((SourceError, EditRefused)) as refused:
         READERS[reader](path, tmp_path)
     assert [f.code for f in refused.value.findings] == [CODE]
-
-
-def test_convert_gives_the_code_with_a_system(tmp_path):
-    with pytest.raises(ConversionError) as refused:
-        source_from_system(_system(tmp_path), {}, base=tmp_path)
-    assert refused.value.code == CODE
-    assert str(refused.value) == DESIGN_NOT_HANDLED.format(command="convert", ids=IDS)
 
 
 # A revision of a design with devices.

@@ -37,6 +37,8 @@ __all__ = [
     "LVS_RUN_CHECKS",
     "CHECKS_VERSION_NOT_CHECKED",
     "CHECKS_VERSIONS",
+    "CHECKS_VERSION_DRC_EXTRA",
+    "CHECKS_VERSIONS_WITH_DRC_EXTRA",
     "PASS",
     "NOT_NEEDED",
     "FAIL",
@@ -50,10 +52,14 @@ __all__ = [
     "PORTS_NOT_CHECKED",
     "run_check_not_counted",
     "DRC_PARTS",
+    "DRC_PARTS_IF_RECORDED",
+    "NO_SECOND_FILE",
     "DRC_RUNSETS",
     "DRC_THREADS",
     "DRC_OPTIONS",
     "DRC_REQUIRED",
+    "DRC_FLOW_RUNSETS",
+    "DRC_FLOW_OPTIONS",
     "LEVEL1_FACT",
     "LEVEL1_DETAIL_FACT",
     "LEVEL1_MET",
@@ -74,6 +80,7 @@ __all__ = [
     "LVS_DIFFERS",
     "LEVEL1_TOKENS",
     "NOT_CHECKED_TOKEN",
+    "NOT_RUN_TOKEN",
     "LVS_FACT",
     "LVS_SOURCE_FACT",
     "LVS_VIEW_FACT",
@@ -134,10 +141,21 @@ CHECKS_VERSION = "1.0"
 LVS_RUN_CHECKS = ("deck_log", "options", "deck_input", "ports", "view_receipt",
                   "view_rehash", "view_xor", "design_cdl", "deck_tree_at_build")
 #: Version 1.1 is 1.0 with one more value, :data:`NOT_CHECKED`. The emitter
-#: writes it only for a block in which some run check reads that value, so every
-#: other block stays 1.0. Admission reads the versions of :data:`CHECKS_VERSIONS`.
+#: writes it only for a block in which some run check reads that value. A reader
+#: that judges the parts of :data:`DRC_PARTS` alone takes the versions of
+#: :data:`CHECKS_VERSIONS`.
 CHECKS_VERSION_NOT_CHECKED = "1.1"
 CHECKS_VERSIONS = (CHECKS_VERSION, CHECKS_VERSION_NOT_CHECKED)
+#: Version 1.2 is the version of a block whose count for a part of
+#: :data:`DRC_PARTS_IF_RECORDED` is not 0, and only of such a block: a count of
+#: 0, or no such part, leaves the version at 1.0 or 1.1. In a 1.2 block a run
+#: check may read :data:`NOT_CHECKED` where 1.1 lets it. The version makes a
+#: reader that does not judge those parts refuse the die instead of passing its
+#: errors by. So 1.2 is not in :data:`CHECKS_VERSIONS`, which such readers take:
+#: a reader that judges the parts reads :data:`CHECKS_VERSIONS_WITH_DRC_EXTRA`, and
+#: refuses a count that is not 0 under another version.
+CHECKS_VERSION_DRC_EXTRA = "1.2"
+CHECKS_VERSIONS_WITH_DRC_EXTRA = CHECKS_VERSIONS + (CHECKS_VERSION_DRC_EXTRA,)
 #: The values a run check reads: :data:`PASS` or :data:`FAIL`, and
 #: :data:`NOT_NEEDED` for ``view_xor`` over the state layout, where no view file
 #: was written. ``view_xor`` over a view file reads the XOR script's ``pass`` or
@@ -158,13 +176,22 @@ XOR_ERROR = "error"
 
 #: The LVS deck trees whose verdicts count, per PDK name: each row is the digest
 #: of the directory holding the deck script, as the LVS step records it in
-#: ``deck-tree.json``, and the script's file name in it. A row is added only when
-#: a PDK release changes the deck.
+#: ``deck-tree.json``, and the script's file name in it. A row is added for a
+#: new PDK, when a PDK release changes the deck, or when a tool ships the same
+#: deck in another set of files; a deck of :data:`PORTS_NOT_CHECKED` needs its
+#: entry there per row. The two gf180mcuD rows are one deck: the first is the
+#: PDK's own directory, the second the one the adk-tools image ships, without
+#: the ``testing`` folder, which the deck does not read. The ihp-sg13cmos5l row
+#: is the deck of IHP-Open-PDK commit cc9afba5.
 LVS_DECK_TREES = MappingProxyType({
     "ihp-sg13g2": (("873c60eb53ffd5f5a7ab3e9fd755b31af21c9e38269588ed5454bf81f6c3f28b",
                     "sg13g2.lvs"),),
     "gf180mcuD": (("e49f13a03fc3a0b53a3eb554b28c4206ec31a48de10d67b149c86b851f8e21b0",
-                   "gf180mcu.lvs"),),
+                   "gf180mcu.lvs"),
+                  ("56f55fda31bc915102d5d463ae8d6ceb79110d5abee0b3afd379e81835ee838d",
+                   "gf180mcu.lvs")),
+    "ihp-sg13cmos5l": (("c113951b56e312f532ec6ff9ca094b65a8601bb8a476cfacb51a229b65a039e9",
+                        "sg13cmos5l.lvs"),),
 })
 #: The deck trees of :data:`LVS_DECK_TREES` whose deck does not check the
 #: top-level port labels, by digest, each with its reason. The build record
@@ -173,6 +200,7 @@ LVS_DECK_TREES = MappingProxyType({
 NO_PORT_LABEL_CHECK = "no_port_label_check"
 PORTS_NOT_CHECKED = MappingProxyType({
     "e49f13a03fc3a0b53a3eb554b28c4206ec31a48de10d67b149c86b851f8e21b0": NO_PORT_LABEL_CHECK,
+    "56f55fda31bc915102d5d463ae8d6ceb79110d5abee0b3afd379e81835ee838d": NO_PORT_LABEL_CHECK,
 })
 
 
@@ -188,7 +216,8 @@ def run_check_not_counted(lvs: Any, version: Any, *,
     ``view`` is the state layout, where no view file was written, and
     :data:`PASS` for every other check. When ``ports_may_go_unchecked`` is
     true, :data:`NOT_CHECKED` counts too, but only for ``ports``, only under
-    checks :data:`CHECKS_VERSION_NOT_CHECKED`, and only when the block's
+    checks :data:`CHECKS_VERSION_NOT_CHECKED` or
+    :data:`CHECKS_VERSION_DRC_EXTRA`, and only when the block's
     ``deck_tree_sha256`` is a deck tree :data:`PORTS_NOT_CHECKED` lists. Any
     other value is the one, with ``absent`` false. Then a key that is not a run
     check is the one, the first in sorted order, with ``absent`` false.
@@ -215,7 +244,7 @@ def run_check_not_counted(lvs: Any, version: Any, *,
             return check, True
         value = run_checks[check]
         if (ports_may_go_unchecked and value == NOT_CHECKED and check == "ports"
-                and version == CHECKS_VERSION_NOT_CHECKED
+                and version in (CHECKS_VERSION_NOT_CHECKED, CHECKS_VERSION_DRC_EXTRA)
                 and isinstance(deck_tree, str) and deck_tree in PORTS_NOT_CHECKED):
             continue
         if value != (NOT_NEEDED if (check, lvs.get("view")) == ("view_xor", "state_gds") else PASS):
@@ -223,17 +252,31 @@ def run_check_not_counted(lvs: Any, version: Any, *,
     other = sorted(str(key) for key in run_checks if key not in LVS_RUN_CHECKS)
     return (other[0], False) if other else None
 
-#: The KLayout checks whose counts level 1 reads, in the order it reports them,
-#: and per PDK name the runset each must have run, relative to the run's PDK
-#: root. The deck content is named here, not digested. The ihp-sg13cmos5l rows
-#: of these tables were read off its decks at IHP-Open-PDK 22f43352; they are its
-#: own, not the ihp-sg13g2 rows, and move with its decks alone.
+#: The KLayout checks whose counts level 1 asks of every die, in the order it
+#: reports them. :data:`DRC_PARTS_IF_RECORDED` are the checks it judges only when
+#: the record states them: ``drc_extra`` is the count of the PDK's second DRC
+#: file, which holds rules the main file leaves out. Some rules stand in both
+#: files, so the two counts are never added up. A record without the part is a
+#: gap (:data:`NOT_RUN_TOKEN`), except for a PDK of :data:`NO_SECOND_FILE`,
+#: which has no such file, for the reason given there.
+#:
+#: Per PDK name, :data:`DRC_RUNSETS` is the runset each check must have run,
+#: relative to the run's PDK root. The deck content is named here, not digested.
+#: The ihp-sg13cmos5l rows of these tables were read off its decks at
+#: IHP-Open-PDK 22f43352; they are its own, not the ihp-sg13g2 rows, and move
+#: with its decks alone.
 DRC_PARTS = ("drc", "density", "antenna")
+DRC_PARTS_IF_RECORDED = ("drc_extra",)
+NO_SECOND_FILE = MappingProxyType({
+    "gf180mcuD": "gf180mcu.drc includes every rule file of its rule_decks folder but density.drc "
+                 "and antenna.drc, which are checks of their own",
+})
 DRC_RUNSETS = MappingProxyType({
     "ihp-sg13g2": MappingProxyType({
         "drc": "ihp-sg13g2/libs.tech/klayout/tech/drc/ihp-sg13g2.drc",
         "density": "ihp-sg13g2/libs.tech/klayout/tech/drc/rule_decks/density.drc",
         "antenna": "ihp-sg13g2/libs.tech/klayout/tech/drc/rule_decks/antenna.drc",
+        "drc_extra": "ihp-sg13g2/libs.tech/klayout/tech/drc/rule_decks/sg13g2_maximal.drc",
     }),
     "gf180mcuD": MappingProxyType({
         "drc": "gf180mcuD/libs.tech/klayout/tech/drc/gf180mcu.drc",
@@ -244,12 +287,17 @@ DRC_RUNSETS = MappingProxyType({
         "drc": "ihp-sg13cmos5l/libs.tech/klayout/tech/drc/ihp-sg13cmos5l.drc",
         "density": "ihp-sg13cmos5l/libs.tech/klayout/tech/drc/rule_decks/density.drc",
         "antenna": "ihp-sg13cmos5l/libs.tech/klayout/tech/drc/rule_decks/antenna.drc",
+        "drc_extra": "ihp-sg13cmos5l/libs.tech/klayout/tech/drc/rule_decks/sg13cmos5l_maximal.drc",
     }),
 })
 #: The options each check may run with, per PDK name: the thread key of
 #: :data:`DRC_THREADS` at a positive int, and per check the other keys it may
 #: take, each with the values it may take. A key not listed, or a value not
 #: allowed, is a run the counts do not speak for.
+#: The first value of each key is the one a flow gives when it runs the check
+#: itself, so the order of the values is part of the table. The second DRC files
+#: also read ``fillerRules``, ``latchUpRules`` and, for ihp-sg13cmos5l,
+#: ``no_offgrid``. No row lists them: each can switch rules off.
 DRC_THREADS = MappingProxyType({"ihp-sg13g2": "threads", "gf180mcuD": "thr",
                                 "ihp-sg13cmos5l": "threads"})
 DRC_OPTIONS = MappingProxyType({
@@ -257,6 +305,7 @@ DRC_OPTIONS = MappingProxyType({
         "drc": MappingProxyType({"no_recommended": (True,), "run_mode": ("deep", "flat")}),
         "density": MappingProxyType({}),
         "antenna": MappingProxyType({}),
+        "drc_extra": MappingProxyType({"no_recommended": (True,), "run_mode": ("deep", "flat")}),
     }),
     "gf180mcuD": MappingProxyType({
         "drc": MappingProxyType({"feol": (True,), "beol": (True,), "dummy": (True,),
@@ -269,6 +318,7 @@ DRC_OPTIONS = MappingProxyType({
         "drc": MappingProxyType({"no_recommended": (True,), "run_mode": ("deep", "flat")}),
         "density": MappingProxyType({}),
         "antenna": MappingProxyType({}),
+        "drc_extra": MappingProxyType({"no_recommended": (True,), "run_mode": ("deep", "flat")}),
     }),
 })
 #: Per PDK name and check, the keys of :data:`DRC_OPTIONS` a run must carry. A
@@ -282,17 +332,35 @@ DRC_OPTIONS = MappingProxyType({
 #: deep. Both main decks read an absent ``no_recommended`` as the recommended
 #: rules run, which neither row allows, and neither requires the key all the
 #: same: that run checks every rule the allowed one does and more, so its zero
-#: count speaks for the allowed run.
+#: count speaks for the allowed run. The second DRC files read both absent keys
+#: as the ihp-sg13g2 main deck does, on both PDKs, so their rows require no key.
 DRC_REQUIRED = MappingProxyType({
-    "ihp-sg13g2": MappingProxyType({"drc": (), "density": (), "antenna": ()}),
+    "ihp-sg13g2": MappingProxyType({"drc": (), "density": (), "antenna": (), "drc_extra": ()}),
     "gf180mcuD": MappingProxyType({
         "drc": ("feol", "beol", "dummy", "dummy_no_sub_prev", "offgrid", "conn_drc", "wedge",
                 "run_mode"),
         "density": ("run_mode",),
         "antenna": ("run_mode",),
     }),
-    "ihp-sg13cmos5l": MappingProxyType({"drc": ("run_mode",), "density": (), "antenna": ()}),
+    "ihp-sg13cmos5l": MappingProxyType({"drc": ("run_mode",), "density": (), "antenna": (),
+                                        "drc_extra": ()}),
 })
+#: The rule files a PDK has beside those of :data:`DRC_PARTS`, in the form of
+#: :data:`DRC_RUNSETS`, for a flow that runs the DRC of a die itself. ``maximal``
+#: holds rules the main file leaves out, the enclosure of a via by its metal
+#: among them. It is the file whose count a build record states as ``drc_extra``:
+#: one file, called ``maximal`` where a flow runs it and ``drc_extra`` where a
+#: die's record counts it. A PDK with no such file has no row.
+DRC_FLOW_RUNSETS = MappingProxyType({
+    pdk: MappingProxyType({"maximal": runsets["drc_extra"]})
+    for pdk, runsets in DRC_RUNSETS.items() if "drc_extra" in runsets})
+#: The options of those files, in the form of :data:`DRC_OPTIONS`, each key at
+#: its first value there. A run gives every one; the thread key is the PDK's in
+#: :data:`DRC_THREADS`.
+DRC_FLOW_OPTIONS = MappingProxyType({
+    pdk: MappingProxyType({"maximal": MappingProxyType(
+        {key: values[:1] for key, values in DRC_OPTIONS[pdk]["drc_extra"].items()})})
+    for pdk in DRC_FLOW_RUNSETS})
 
 #: Level 1 as admission records it on the row it passes: the two facts, their
 #: three results, and the detail of a die built elsewhere.
@@ -325,6 +393,12 @@ LEVEL1_TOKENS = (NO_CHECKS_RECORDED, LEVEL1_ABSENT, FIELD_ABSENT, CHECK_NOT_ON_L
 #: run check that read :data:`NOT_CHECKED`. A gap is not a reason level 1 is not
 #: verified, so it is not in :data:`LEVEL1_TOKENS`.
 NOT_CHECKED_TOKEN = "not_checked"
+#: The gap a met level 1 carries for each part of :data:`DRC_PARTS_IF_RECORDED`
+#: that the record does not state, ``<prefix>:<part>``, on a PDK that is not in
+#: :data:`NO_SECOND_FILE`. Not :data:`NOT_CHECKED_TOKEN`: the PDK has the check,
+#: and it was not run. Nor :data:`LVS_NOT_RUN_TOKEN`, which is a reason level 1
+#: is not verified.
+NOT_RUN_TOKEN = "not_run"
 
 # The die LVS verdict as the build row records it: the die's own layout against
 # its own netlist, from the build that made it. No assembly check reads as one.

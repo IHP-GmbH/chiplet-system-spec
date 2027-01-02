@@ -1,0 +1,17 @@
+format_version: "1.3"
+_metadata:
+  finalize_required: true
+assembly:
+  name: two_die
+  description: "Driver and echo on a carrier"
+  units: um
+interposer:
+  adapter: intm4tm2
+system:
+  carrier: {technology: intm4tm2, top_cell: CARRIER, size: [2000, 3200]}
+  dies:
+    - {id: U1, die: dies/DRIVER, at: [1000, 2200], rotation: 0, method: cupillar_opt1, thickness: 750}
+    - {id: U2, die: dies/ECHO, at: [1000, 1000], rotation: 180, method: cupillar_opt1, thickness: 750}
+  rails:
+    - {name: VDD, class: power, ports: [U1.VDD, U2.VDD]}
+    - {name: VSS, class: ground, ports: [U1.VSS, U2.VSS]}

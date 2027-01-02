@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
+from typing import (Callable, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Sequence,
+                    Tuple)
 
 from .document import Finding, Source, check_text
 from .plan import Plan, Suggestion, plan
@@ -130,10 +131,16 @@ def read_package_devices(root: Path
         unmetalled = [terminal for terminal, metal in metals.items() if not _named(metal)]
         if unmetalled:
             return refused(f"has carrier_devices.{name}.terminals.{unmetalled[0]} with no layer")
+        groups = row.get("dc_groups")
+        if groups is not None and not _groups_of(groups, metals):
+            return refused(f"has carrier_devices.{name}.dc_groups that is not a list of sets of "
+                           "its terminals, each terminal in one set at most")
         read[name] = CarrierDevice(name, metals,
                                    {param: spec["default"] for param, spec in params.items()},
                                    {param: spec["unit"] for param, spec in params.items()
-                                    if _named(spec.get("unit"))})
+                                    if _named(spec.get("unit"))},
+                                   None if groups is None else tuple(map(tuple, groups)),
+                                   _derived_units(row.get("derived")))
 
     technology, revision = document.get("id"), document.get("revision")
     grid = document.get("manufacturing_grid_um")
@@ -141,6 +148,24 @@ def read_package_devices(root: Path
         read, root=str(root), technology=technology if _named(technology) else None,
         revision=revision if _named(revision) else None,
         grid=grid if is_number(grid) and grid > 0 else None), None
+
+
+def _groups_of(groups: object, terminals: Mapping[str, object]) -> bool:
+    """Whether ``groups`` is a ``dc_groups`` of ``terminals``. A wrong name here
+    would hide a short circuit, so it refuses the package."""
+    if not isinstance(groups, list) or not all(isinstance(group, list) and len(group) > 1
+                                               for group in groups):
+        return False
+    names = [name for group in groups for name in group]
+    return (all(isinstance(name, str) and name in terminals for name in names)
+            and len(set(names)) == len(names))
+
+
+def _derived_units(derived: object) -> FrozenSet[str]:
+    """The units a row's ``derived`` values state."""
+    values = derived.values() if isinstance(derived, dict) else ()
+    return frozenset(value["unit"] for value in values
+                     if isinstance(value, dict) and _named(value.get("unit")))
 
 
 def _named(value: object) -> bool:

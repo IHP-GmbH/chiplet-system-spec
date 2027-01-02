@@ -22,6 +22,7 @@ from chiplet_system_description._cfio import cfio
 from chiplet_system_description.source import SourceError, read_source
 from chiplet_system_description.source.check import main
 from chiplet_system_description.source.patch import EditRefused
+from chiplet_system_description.source.plan_entries import CarrierDevice
 from chiplet_system_description.source.plan import plan
 
 from tests.conftest import PACKAGE_ROOT, READER_1_3, run_frozen
@@ -96,7 +97,7 @@ IMPLEMENTED = cfio.ACCEPTED_FORMAT_VERSIONS[0]
 #: component (tests/test_source_entries_elaborated.py), place judges each on its anchor
 #: (tests/test_source_entries_placed.py), and show gives each as an instance
 #: (tests/test_source_show_entries.py).
-COMMANDS = ("convert", "lift", "compare", "edit", "supply pins")
+COMMANDS = ("lift", "edit", "supply pins")
 UNKNOWN_PARAM = "macros: {id}: device {device} has no parameter {name!r} (its parameters: {names})"
 NO_REQUIRES_READER = ('macros: this file has carrier entries and no requires_reader; write '
                       'requires_reader: "{minor}" after format_version, so a reader before {minor} '
@@ -424,17 +425,13 @@ def test_the_macro_kind_is_refused(tmp_path):
 # J10. No silent drop: every command that does not handle entries refuses the file.
 
 def _refusal_of(command: str, path: Path, tmp_path: Path) -> str:
-    from chiplet_system_description.source.compare import compare_nets
-    from chiplet_system_description.source.convert import same_design
     from chiplet_system_description.source.edit import table_edits
     from chiplet_system_description.source.lift import Wanted, item_edits
     from chiplet_system_description.source.supply import supply_pins
 
     calls = {
         "supply pins": lambda: supply_pins(path),
-        "convert": lambda: same_design(None, path, Resolver()),
         "lift": lambda: item_edits(read_source(path), Wanted({}, {}, [], []), None),
-        "compare": lambda: compare_nets(path, path, Resolver()),
         "edit": lambda: table_edits(path.read_bytes(), path=path, resolver=Resolver(),
                                     table=b"die,pin,net\n", table_name="pins.csv"),
     }
@@ -567,3 +564,11 @@ def test_the_writer_refuses_an_entry_turned_and_not_placed(tmp_path):
         dumps_source(name="two_die", carrier=source.carrier, dies=source.dies,
                      interposer_adapter="intm4tm2",
                      macros=[MacroItem("C1", "cap_cmim", {}, None, 90, 0)])
+
+
+@pytest.mark.parametrize("derived, units, letter, metal", [
+    ({"F"}, {}, "C", True), ({"H", "ohm"}, {}, "L", True), ({"ohm"}, {}, "R", False),
+    ({"ohm"}, {"l": "H"}, "L", True), (set(), {"w": "um"}, None, True)])
+def test_the_short_check_and_the_reference_know_a_device_by_one_rule(derived, units, letter, metal):
+    device = CarrierDevice("d", {}, {}, units, None, frozenset(derived))
+    assert (device.letter, device.is_metal) == (letter, metal)

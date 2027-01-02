@@ -83,6 +83,72 @@
   ],
   null
  ],
+ "conformance/fixtures/taken_from/reference.chiplet": [
+  1,
+  [
+   {
+    "line": 25,
+    "tier": 1,
+    "note": false,
+    "message": "2 die port(s) are not accounted for: U1.VDD, U2.VDD"
+   },
+   {
+    "line": 25,
+    "tier": 1,
+    "note": false,
+    "message": "2 die port(s) are not accounted for: U1.VSS, U2.VSS"
+   },
+   {
+    "line": 25,
+    "tier": 1,
+    "note": false,
+    "message": "1 die port(s) are not accounted for: U1.CLK"
+   },
+   {
+    "line": 25,
+    "tier": 1,
+    "note": false,
+    "message": "1 die port(s) are not accounted for: U2.STATUS"
+   }
+  ],
+  null
+ ],
+ "conformance/fixtures/taken_from/system.chiplet": [
+  1,
+  [
+   {
+    "line": 12,
+    "tier": 1,
+    "note": false,
+    "message": "10 die port(s) are not accounted for: U1.d2d_f0, U2.d2d_f0, U1.d2d_f1, U2.d2d_f1, U1.d2d_f2, U2.d2d_f2, U1.d2d_r0, U2.d2d_r0, U1.d2d_r1, U2.d2d_r1"
+   },
+   {
+    "line": 12,
+    "tier": 1,
+    "note": false,
+    "message": "1 die port(s) are not accounted for: U1.CLK"
+   },
+   {
+    "line": 12,
+    "tier": 1,
+    "note": false,
+    "message": "1 die port(s) are not accounted for: U2.STATUS"
+   },
+   {
+    "line": 16,
+    "tier": 1,
+    "note": true,
+    "message": "rails: voltage not checked for VDD: the rail declares no volts; U1, U2 declare no supply_domains"
+   },
+   {
+    "line": 17,
+    "tier": 1,
+    "note": true,
+    "message": "rails: voltage not checked for VSS: U1, U2 declare no supply_domains"
+   }
+  ],
+  null
+ ],
  "conformance/fixtures/v0_9_lower_major.chiplet": [
   1,
   [
@@ -925,6 +991,24 @@
     "message": "technologies.sg13g2.stackup: bare '${CHIPLET_STUDIO_ROOT}/configs/stackups/ihp-sg13g2.yaml' is not a bare word ([A-Za-z_][A-Za-z0-9_./-]*); write the line as: stackup: \"${CHIPLET_STUDIO_ROOT}/configs/stackups/ihp-sg13g2.yaml\"",
     "note": false,
     "tier": 0
+   }
+  ],
+  null
+ ],
+ "description/tests/fixtures/links_from_rtl/links_from_rtl.chiplet": [
+  1,
+  [
+   {
+    "line": 23,
+    "message": "dies: U1: <spec>/description/tests/fixtures/links_from_rtl/dies/DRIVER/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
+   },
+   {
+    "line": 24,
+    "message": "dies: U2: <spec>/description/tests/fixtures/links_from_rtl/dies/ECHO/die-contract.json: cannot be read: No such file or directory",
+    "note": false,
+    "tier": 1
    }
   ],
   null

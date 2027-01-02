@@ -123,7 +123,7 @@ components:              # optional
 | `netlist` | NO | Object | Optional assembly netlist (see [Netlist](#netlist)) |
 | `flow` | NO | Object | Optional, opaque build/flow block (see [Flow](#flow)) |
 | `system` | NO | Object | Format 1.1. Makes the document a SOURCE, not an assembly (see [System](#system-format-11)) |
-| `_metadata` | NO | Object | Intermediate-file marker (see [Intermediate files](#intermediate-files-_metadata)) |
+| `_metadata` | NO | Object | Intermediate-file marker, and what a source was taken from (see [Intermediate files](#intermediate-files-_metadata)) |
 | `unplaced` | NO | Object | Format 1.3, sources only, written after `system`: the external entries no edge carries yet (see [Format 1.3: the unplaced source](#format-13-the-unplaced-source)) |
 | `requires_reader` | NO | String | Format 1.6, sources only: the lowest reader minor that reads the file, stamped with a carrier device entry (see [Format 1.6: carrier device entries](#format-16-carrier-device-entries)) |
 
@@ -561,6 +561,40 @@ carries the same marker for a different reason: its finalizer does not re-frame
 an assembly, it derives one. It is written `finalize_required: true`, a
 `finalizer` naming the elaborating tool, and no `frame` key, because every
 position in a source is in the canonical frame already.
+
+A tool may write a source whose `links` it read from another design, such as the
+Verilog top of a simulation, so that the interposer's links can be compared with
+it. It says in `_metadata.taken_from` which files it read, with a hash of each, so
+that a later comparison can tell whether they have changed. Such a
+reference is only compared, so it has `finalize_required: true` and no
+`finalizer`. The block is not needed to read the document, and a reader gives it
+no meaning.
+
+```yaml
+_metadata:
+  finalize_required: true
+  taken_from:
+    tool: links-from-rtl
+    top: top
+    instances: {U1: u_1, U2: u_2}
+    files:
+      - {path: rtl/driver.v, sha256: d5e4e15cf699bdc856e981143b790213aee714b81903c36dc22601d000fd666d}
+      - {path: rtl/echo.v, sha256: 6ff46da05bba0d7689800f053bd6fe6c423bf4307e890c5f75e77266c312bab5}
+      - {path: rtl/pairing.vh, sha256: 236a3f93ddb30c93ecfffa51b5b46d9e1ae186272b161e742f3a4ff1322f1f51}
+      - {path: rtl/top.v, sha256: 272dc81f6d867acca81ce7eb8fb7eb4d8476c8b7edb571611f1008587da90f19}
+```
+
+| Key | Required | Type | Content |
+|---|---|---|---|
+| `tool` | YES | String | The command that wrote the file |
+| `files` | YES | List | Every file the simulator's compiler read, included ones too, at least one. `path` is relative to the `.chiplet` file, never absolute, without `..` and `${`; `sha256` is 64 lowercase hexadecimal digits |
+| `tool_version` | NO | String | The version of the package the command is in; empty when it ran from a checkout that is not installed |
+| `simulator` | NO | String | The simulator's own first line about its version |
+| `top` | NO | String | The Verilog module whose wires were read |
+| `instances` | NO | Map | For each die id, the path of its instance below `top` |
+| `defines` | NO | List | The Verilog defines given, `NAME` or `NAME=VALUE`, sorted; empty when none were given |
+
+No other key is allowed in the block.
 
 ### Component Example
 
@@ -1120,8 +1154,8 @@ version of the technology package format.
 An entry's terminals are port references `<id>.<terminal>`, written in `links`
 and `rails` as a die's ports are. A terminal has no direction, so a link with an
 entry end pairs it with one pad and checks no direction, and a terminal may sit
-on a rail of either class. Buses, `alone`, `external` and `unplaced` take die
-ports only. A terminal on no net is legal. The key `macro` is reserved for a
+on a rail of either class. Buses, `alone`, `open`, `external` and `unplaced`
+take die ports only. A terminal on no net is legal. The key `macro` is reserved for a
 later minor; a 1.6 reader refuses an entry that uses it.
 
 ```yaml
@@ -1160,19 +1194,34 @@ no grid. A die's `at` is not held to the grid here. An entry parameter the devic
 is refused, and so is a file with entries that does not state
 `requires_reader`. A file with entries and no package is refused at tier 1, and so is
 one read with a package whose `id` is not the carrier's technology.
+
+The check also follows direct current from rail to rail through the entries on nets, by
+each device's `dc_groups` in the package. An entry on a net whose device states no
+`dc_groups` is refused. Two rails joined by metal (a coil, or any device that is not a
+resistor) are refused when their volts differ or one is a ground and the other a supply,
+and a supply on such a path has to state its volts. A path through a resistor is a note.
+A rail that such a path joins to a rail on an external edge, both of one class, needs no
+edge of its own when the two have the same volts, or when a resistor joins them and one of
+the two states no volts.
+
 `chiplet-system-description show` takes `--package` too, and gives each entry
 as an instance beside the dies. `elaborate` writes each entry into the design as a
 component (see [Format 1.7](#format-17-carrier-devices-in-a-design)); it needs every
 entry's `at`, and a package that states its `revision`. Until each command handles
-entries, a command that does not (the base of a blank sheet, convert, compare, an edit
-drawn from a board, a generated or a blank sheet or a pin table, supply pins)
-refuses a file with one rather than leaving them out.
+entries, a command that does not (the base of a blank sheet, an edit drawn from a
+board, a blank sheet or a pin table, supply pins) refuses a file with one rather than
+leaving them out.
+
+A generated sheet that shows the entries is read back with their terminals. A person
+connects and disconnects a terminal there as a die's pin, and the import writes it to the
+file's links and rails. A terminal on no net is left out of the file. The sheet does not
+add, remove or rename an entry, and a value shown on it is not read back.
 
 A classic sheet shows each entry and gives its values back. The view it is drawn from
 holds a symbol per entry with every parameter, the defaults filled in, and the import
 writes each value that differs as a number, as `edit --param` does. A sheet does not
 add, remove, rename or wire an entry: each is refused by name. A file that names an
-entry's terminal on a net, or as left open, is not drawn on a sheet and no sheet is read
+entry's terminal on a net is not drawn on a classic sheet and no classic sheet is read
 into it, because the sheet could not show that connection. The sheet digest covers each
 entry's device and the values the file states, and not its place.
 
@@ -1251,10 +1300,11 @@ design therefore refuses a component type it does not handle, rather than leavin
 out.
 
 **Who reads it.** `chiplet_system_description` writes it: `elaborate_source` takes the
-package's devices (`devices=`) and writes one component for each entry. Board
-revision, schematic import and conversion back to a source refuse a design with a
-carrier device by name, and so does the interposer's LVS reference, whether the device
-is on a net or on none.
+package's devices (`devices=`) and writes one component for each entry. Conversion back
+to a source writes each device as an entry, with its terminals. The interposer's LVS
+reference holds one element per device; it takes the package (`--package`) and refuses a
+design with devices without it. Board revision and the import of a blank sheet refuse a
+design with a carrier device by name.
 
 ## Top-level block grammar (normative)
 
